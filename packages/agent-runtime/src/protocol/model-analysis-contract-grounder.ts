@@ -39,6 +39,14 @@ export type AnalysisContractGroundingInput = {
   datasourceRevision: string;
 };
 
+export type AnalysisFilterValueAlias = {
+  datasourceId: string;
+  table: string;
+  column: string;
+  label: string;
+  value: string;
+};
+
 export type AnalysisContractGroundingFinding = {
   requirementId: string;
   code: "CONTRACT_MISSING" | "CONTRACT_INVALID_OUTPUT" | "CONTRACT_UNKNOWN_TABLE" | "CONTRACT_UNKNOWN_COLUMN";
@@ -55,7 +63,10 @@ export type AnalysisContractGrounder = (
 ) => Promise<AnalysisContractGroundingResult>;
 
 /** Build a schema-bound prompt for converting logical requirements into physical assertions. */
-export const createAnalysisContractGroundingPrompt = (input: AnalysisContractGroundingInput): string => [
+export const createAnalysisContractGroundingPrompt = (
+  input: AnalysisContractGroundingInput,
+  aliases: readonly AnalysisFilterValueAlias[] = []
+): string => [
   "你是数据分析 Contract grounding 器，不执行 SQL，也不回答用户问题。",
   "根据已检查的物理 schema 和语义解析结果，把每个用户 requirement 转为可验证的结构化 assertions。",
   "不得发明表名或字段名；sourceTables、dimensions 和 sqlConstraints 中的物理标识必须逐字存在于 schema。",
@@ -64,6 +75,7 @@ export const createAnalysisContractGroundingPrompt = (input: AnalysisContractGro
   `requirements: ${JSON.stringify(logicalRequirements(input.requirements))}`,
   `physicalSchema: ${JSON.stringify(input.physicalSchema)}`,
   `semanticResolution: ${JSON.stringify(input.semanticResolution)}`,
+  ...filterValueAliasInstructions(input.physicalSchema, aliases),
   "只返回合法 JSON 对象，不要 Markdown。顶层字段为 contracts。",
   "contracts 每项包含 requirementId 和 assertions；requirementId 必须来自输入，不得生成新 ID。",
   "每个 assertion 必须包含 kind 和 description；可选字段为 sourceTables、dimensions、sqlConstraints、",
@@ -87,16 +99,18 @@ export const createAnalysisContractGroundingPrompt = (input: AnalysisContractGro
 export const parseAnalysisContractGroundingText = (
   text: string,
   requirements: AnalysisRequirement[],
-  physicalSchema: unknown
+  physicalSchema: unknown,
+  aliases: readonly AnalysisFilterValueAlias[] = []
 ): AnalysisContractGroundingResult => {
   const trimmed = text.trim();
   const unfenced = trimmed.startsWith("```")
     ? trimmed.replace(/^```(?:json)?\s*/iu, "").replace(/\s*```$/u, "")
     : trimmed;
   const parsed = groundingSchema.parse(JSON.parse(unfenced) as unknown);
+  const scopedAliases = filterValueAliasesForSchema(physicalSchema, aliases);
   const contracts = new Map(parsed.contracts.map((contract) => [
     contract.requirementId,
-    contract.assertions.map(normalizeAssertionDraft)
+    contract.assertions.map((assertion) => normalizeAssertionDraft(assertion, scopedAliases))
   ]));
   const schema = inspectPhysicalSchema(physicalSchema);
   const findings: AnalysisContractGroundingFinding[] = [];
@@ -153,7 +167,8 @@ export const createFallbackAnalysisContractGrounding = (
 
 /** Create a tool-free model grounder backed by the configured run model. */
 export const createModelAnalysisContractGrounder = (
-  provider: Exclude<ModelProvider, { kind: "mock" }>
+  provider: Exclude<ModelProvider, { kind: "mock" }>,
+  aliases: readonly AnalysisFilterValueAlias[] = []
 ): AnalysisContractGrounder => {
   const agent = new Agent({
     id: "analysis-contract-grounder",
@@ -162,7 +177,7 @@ export const createModelAnalysisContractGrounder = (
     model: provider.model as never
   });
   return async (input) => {
-    const prompt = createAnalysisContractGroundingPrompt(input);
+    const prompt = createAnalysisContractGroundingPrompt(input, aliases);
     let retryInstruction = "";
     let lastError: unknown;
     for (let attempt = 0; attempt < AGENT_RUNTIME_LIMITS.contractGrounderMaxAttempts; attempt += 1) {
@@ -174,7 +189,7 @@ export const createModelAnalysisContractGrounder = (
         }
       });
       try {
-        return parseAnalysisContractGroundingText(output.text, input.requirements, input.physicalSchema);
+        return parseAnalysisContractGroundingText(output.text, input.requirements, input.physicalSchema, aliases);
       } catch (error) {
         lastError = error;
         retryInstruction = createAnalysisContractGroundingRetryInstruction(error);
@@ -194,8 +209,54 @@ const logicalRequirements = (requirements: AnalysisRequirement[]): unknown[] => 
   }));
 
 const normalizeAssertionDraft = (
-  draft: z.infer<typeof analysisAssertionDraftSchema>
-): AnalysisAssertionDraft => structuredClone(draft) as AnalysisAssertionDraft;
+  draft: z.infer<typeof analysisAssertionDraftSchema>,
+  aliases: readonly AnalysisFilterValueAlias[]
+): AnalysisAssertionDraft => {
+  const assertion = structuredClone(draft) as AnalysisAssertionDraft;
+  if (!assertion.sqlConstraints || aliases.length === 0) return assertion;
+  const sources = new Set([
+    ...(assertion.sourceTables ?? []),
+    ...assertion.sqlConstraints.flatMap((constraint) => constraint.kind === "source" ? [constraint.table] : [])
+  ]);
+  if (sources.size !== 1) return assertion;
+
+  return {
+    ...assertion,
+    sqlConstraints: assertion.sqlConstraints.map((constraint) => {
+      if (constraint.kind !== "filter" || constraint.operator !== "eq") return constraint;
+      const alias = aliases.find((entry) =>
+        sources.has(entry.table) && entry.column === constraint.column && entry.label === constraint.value);
+      return alias ? { ...constraint, value: alias.value } : constraint;
+    })
+  };
+};
+
+const filterValueAliasInstructions = (physicalSchema: unknown, aliases: readonly AnalysisFilterValueAlias[]): string[] => {
+  const scopedAliases = filterValueAliasesForSchema(physicalSchema, aliases);
+  return scopedAliases.length === 0 ? [] : [
+    "匹配下列 table、column 和 label 时，过滤条件必须使用对应的物理存储值 value。",
+    `filterValueAliases: ${JSON.stringify(scopedAliases)}`
+  ];
+};
+
+const filterValueAliasesForSchema = (
+  physicalSchema: unknown,
+  aliases: readonly AnalysisFilterValueAlias[]
+): AnalysisFilterValueAlias[] => {
+  const datasourceId = recordString(physicalSchema, "datasource_id");
+  const tables = recordValue(physicalSchema, "tables");
+  if (aliases.length === 0 || !datasourceId || !Array.isArray(tables)) return [];
+  const scopedAliases = aliases.filter((alias) => alias.datasourceId === datasourceId && tables.some((table) => {
+    const columns = recordValue(table, "columns");
+    return recordString(table, "name", "table_name") === alias.table
+      && Array.isArray(columns)
+      && columns.some((column) =>
+        (typeof column === "string" ? column : recordString(column, "name", "column_name")) === alias.column);
+  }));
+  return scopedAliases.filter((alias) => !scopedAliases.some((other) =>
+    other.table === alias.table && other.column === alias.column && other.label === alias.label
+    && other.value !== alias.value));
+};
 
 const describeAnalysisContractGroundingError = (error: unknown): string => error instanceof z.ZodError
   ? error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`).join("; ")

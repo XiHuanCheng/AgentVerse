@@ -529,8 +529,58 @@ const createEvidenceBindings = (
   }));
 };
 
+const hasDeclaredClaimValues = (requirement: AnalysisRequirement): boolean =>
+  (requirement.assertions ?? []).some((assertion) => assertion.claimValues.length > 0);
+
+/** Prepare claim inputs from SQL results that have already passed validation and been audited. */
+export const analysisClaimCommitGuidance = (state: DataAnalysisState, artifactId: string, auditLogId: string) => {
+  const auditedBindings = normalizedEvidenceBindings(state).filter((binding) =>
+    binding.validationStatus === "passed" && binding.artifactId && binding.auditLogId);
+  const resultRequirementIds = new Set(auditedBindings
+    .filter((binding) => binding.artifactId === artifactId && binding.auditLogId === auditLogId)
+    .map((binding) => binding.requirementId));
+
+  return normalizedRequirements(state)
+    .filter((requirement) => requirement.source === "user" && resultRequirementIds.has(requirement.id))
+    .map((requirement) => {
+      const bindings = auditedBindings.filter((binding) => binding.requirementId === requirement.id);
+      const verifiedValues = verifiedClaimValues(state, bindings, requirement.id);
+      const missing = missingRequiredClaimValues(requiredClaimValueSpecs(requirement), verifiedValues);
+      const valuesByName = new Map<string, AnalysisClaimValue>();
+      for (const { name, value, unit } of verifiedValues) {
+        if (!valuesByName.has(name)) valuesByName.set(name, { name, value, ...(unit === undefined ? {} : { unit }) });
+      }
+      return {
+        requirement_id: requirement.id,
+        status: !hasDeclaredClaimValues(requirement) ? "prose_only" : missing.length > 0 ? "needs_required_values" : "ready",
+        verified_values: [...valuesByName.values()],
+        ...(missing.length > 0 ? {
+          missing_required_fields: missing.map(({ assertionId, name }) => ({ assertion_id: assertionId, name }))
+        } : {})
+      };
+    });
+};
+
+/** Keep only the prose and evidence for claims without a value contract. */
+export const omitUncontractedClaimValues = (state: DataAnalysisState, result: unknown): unknown => {
+  if (!isRecord(result) || !Array.isArray(result.claims)) return result;
+  const requirementsWithoutClaimValues = new Set(normalizedRequirements(state)
+    .filter((requirement) => !hasDeclaredClaimValues(requirement))
+    .map((requirement) => requirement.id));
+  return {
+    ...result,
+    claims: result.claims.map((claim: unknown) => {
+      if (!isRecord(claim) || !requirementsWithoutClaimValues.has(recordString(claim, "requirement_id") ?? "")) {
+        return claim;
+      }
+      const { values: _values, ...evidencedClaim } = claim;
+      return evidencedClaim;
+    })
+  };
+};
+
 const commitReportedClaims = (state: DataAnalysisState, result: unknown): DataAnalysisState => {
-  const claims = recordArray(result, "claims");
+  const claims = recordArray(omitUncontractedClaimValues(state, result), "claims");
   let next = { ...state, reportedClaims: [...normalizedReportedClaims(state)] };
   for (const value of claims) {
     const requirementId = recordString(value, "requirement_id");
@@ -566,29 +616,14 @@ const commitReportedClaims = (state: DataAnalysisState, result: unknown): DataAn
       );
     }
     const values = recordArray(value, "values").map(parseClaimValue);
-    const boundAttemptIds = new Set(validBindings.map((binding) => binding.queryAttemptId));
-    const boundAttempts = normalizedQueryAttempts(next).filter((attempt) => boundAttemptIds.has(attempt.id));
-    const requirementAssertionIds = new Set(boundAttempts.flatMap((attempt) => attempt.assertions
-      .filter((assertion) => assertion.requirementId === requirementId)
-      .map((assertion) => assertion.id)));
-    const verifiedValues = boundAttempts.flatMap((attempt) => attempt.verifiedValues ?? [])
-      .filter((verifiedValue) => requirementAssertionIds.has(verifiedValue.assertionId));
-    const requiredValueSpecs = (requirement?.assertions ?? []).flatMap((assertion) =>
-      assertion.required && assertion.kind !== "manual"
-        ? assertion.claimValues.filter((spec) => spec.required).map((spec) => ({
-            assertionId: assertion.id,
-            name: spec.name
-          }))
-        : []);
-    for (const spec of requiredValueSpecs) {
-      const verified = verifiedValues.some((value) =>
-        value.assertionId === spec.assertionId && value.name === spec.name);
-      if (!verified) {
-        throw new Error(
-          `ANALYSIS_CLAIM_VALUE_NOT_VERIFIED:${requirementId}:${spec.name}: execute and bind evidence for assertion `
-          + `${spec.assertionId} before committing.`
-        );
-      }
+    const verifiedValues = verifiedClaimValues(next, validBindings, requirementId);
+    const requiredValueSpecs = requiredClaimValueSpecs(requirement);
+    const [missing] = missingRequiredClaimValues(requiredValueSpecs, verifiedValues);
+    if (missing) {
+      throw new Error(
+        `ANALYSIS_CLAIM_VALUE_NOT_VERIFIED:${requirementId}:${missing.name}: execute and bind evidence for assertion `
+        + `${missing.assertionId} before committing.`
+      );
     }
     const requiredValueNames = unique(requiredValueSpecs.map((spec) => spec.name));
     validateClaimValues(requirementId, values, verifiedValues, requiredValueNames);
@@ -612,6 +647,31 @@ const commitReportedClaims = (state: DataAnalysisState, result: unknown): DataAn
 const uniqueBindings = (bindings: AnalysisEvidenceBinding[]): AnalysisEvidenceBinding[] => [...new Map(
   bindings.map((binding) => [binding.id, binding])
 ).values()];
+
+const verifiedClaimValues = (
+  state: DataAnalysisState,
+  bindings: AnalysisEvidenceBinding[],
+  requirementId: string
+): AnalysisVerifiedValue[] => {
+  const boundAttemptIds = new Set(bindings.map((binding) => binding.queryAttemptId));
+  const boundAttempts = normalizedQueryAttempts(state).filter((attempt) => boundAttemptIds.has(attempt.id));
+  const requirementAssertionIds = new Set(boundAttempts.flatMap((attempt) => attempt.assertions
+    .filter((assertion) => assertion.requirementId === requirementId)
+    .map((assertion) => assertion.id)));
+  return boundAttempts.flatMap((attempt) => attempt.verifiedValues ?? [])
+    .filter((value) => requirementAssertionIds.has(value.assertionId));
+};
+
+type ClaimValueSpecRef = { assertionId: string; name: string };
+
+const requiredClaimValueSpecs = (requirement?: AnalysisRequirement): ClaimValueSpecRef[] =>
+  (requirement?.assertions ?? []).flatMap((assertion) =>
+    assertion.required && assertion.kind !== "manual"
+      ? assertion.claimValues.filter((spec) => spec.required).map((spec) => ({ assertionId: assertion.id, name: spec.name }))
+      : []);
+
+const missingRequiredClaimValues = (specs: ClaimValueSpecRef[], verified: AnalysisVerifiedValue[]): ClaimValueSpecRef[] =>
+  specs.filter((spec) => !verified.some((value) => value.assertionId === spec.assertionId && value.name === spec.name));
 
 const linkTasksToRequirements = (state: DataAnalysisState, result: unknown): DataAnalysisState => {
   const tasks = recordArray(result, "tasks");
@@ -682,10 +742,10 @@ const nestedString = (value: unknown, parent: string, key: string): string | und
 const nestedStrings = (value: unknown, parent: string, key: string): string[] =>
   recordStrings(recordValue(value, parent), key);
 
-const recordValue = (value: unknown, key: string): unknown =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const recordValue = (value: unknown, key: string): unknown => isRecord(value) ? value[key] : undefined;
 
 const recordString = (value: unknown, key: string): string | undefined => {
   const field = recordValue(value, key);

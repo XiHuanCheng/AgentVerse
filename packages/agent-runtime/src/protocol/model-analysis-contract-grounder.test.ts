@@ -7,6 +7,7 @@ import {
   createAnalysisContractGroundingRetryInstruction,
   parseAnalysisContractGroundingText
 } from "./model-analysis-contract-grounder.js";
+import { validateSqlSemantics } from "./sql-semantic-validator.js";
 
 const requirements = createUserAnalysisRequirements([{
   kind: "metric",
@@ -24,6 +25,33 @@ const physicalSchema = {
     ]
   }]
 };
+
+const orderRequirements = createUserAnalysisRequirements([{
+  kind: "metric",
+  description: "统计天猫订单数",
+  acceptanceCriteria: ["报告订单总数"]
+}]);
+const orderSchema = {
+  datasource_id: "dtc-growth-demo",
+  tables: ["orders", "ad_spend"].map((name) => ({ name, columns: [{ name: "channel" }] }))
+};
+const tmallAlias = {
+  datasourceId: "dtc-growth-demo", table: "orders", column: "channel", label: "天猫", value: "tmall"
+};
+const orderFilterOutput = (sourceTables: string[]) => JSON.stringify({
+  contracts: [{
+    requirementId: "R1",
+    assertions: [{
+      kind: "metric",
+      description: "天猫订单数",
+      sourceTables,
+      sqlConstraints: [
+        { kind: "filter", column: "channel", operator: "eq", value: "天猫" }
+      ],
+      claimValues: [{ name: "order_count", field: "order_count", required: true }]
+    }]
+  }]
+});
 
 describe("analysis contract grounding", () => {
   it("grounds assertions against the inspected physical schema with server-owned ids", () => {
@@ -89,6 +117,34 @@ describe("analysis contract grounding", () => {
       expect.objectContaining({ requirementId: "R1", code: "CONTRACT_UNKNOWN_TABLE" }),
       expect.objectContaining({ requirementId: "R1", code: "CONTRACT_UNKNOWN_COLUMN" })
     ]));
+  });
+
+  it("grounds a known categorical label to the exact stored value before validating SQL", () => {
+    const grounded = parseAnalysisContractGroundingText(orderFilterOutput(["orders"]), orderRequirements, orderSchema, [tmallAlias]);
+    const assertions = grounded.requirements[0]?.assertions ?? [];
+
+    expect(assertions[0]?.sqlConstraints).toEqual([
+      { kind: "filter", column: "channel", operator: "eq", value: "tmall" }
+    ]);
+    expect(validateSqlSemantics("SELECT COUNT(*) AS order_count FROM orders WHERE channel = 'tmall'", "sqlite", assertions))
+      .toEqual([]);
+    expect(validateSqlSemantics("SELECT COUNT(*) AS order_count FROM orders WHERE channel = '天猫'", "sqlite", assertions))
+      .toEqual([expect.objectContaining({ code: "SQL_SEMANTIC_FILTER_MISSING:channel:eq" })]);
+  });
+
+  it.each([
+    { source: ["orders"], datasource: "external", aliases: [tmallAlias] },
+    { source: ["ad_spend"], datasource: "dtc-growth-demo", aliases: [tmallAlias] },
+    { source: ["orders", "ad_spend"], datasource: "dtc-growth-demo", aliases: [tmallAlias] },
+    { source: ["orders"], datasource: "dtc-growth-demo", aliases: [tmallAlias, { ...tmallAlias, value: "conflicting" }] }
+  ])("keeps the literal outside an unambiguous alias scope ($datasource, $source)", ({ source, datasource, aliases }) => {
+    const grounded = parseAnalysisContractGroundingText(
+      orderFilterOutput(source), orderRequirements, { ...orderSchema, datasource_id: datasource }, aliases
+    );
+
+    expect(grounded.requirements[0]?.assertions[0]?.sqlConstraints).toEqual([
+      { kind: "filter", column: "channel", operator: "eq", value: "天猫" }
+    ]);
   });
 
   it("rejects structured assertions that cannot produce runtime-verified claim values", () => {

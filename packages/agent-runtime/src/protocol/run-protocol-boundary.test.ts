@@ -59,7 +59,7 @@ describe("createRunProtocolBoundary", () => {
     });
   });
 
-  it("binds SQL evidence and committed claims to extracted requirements", async () => {
+  it("commits a manual claim with audited SQL evidence and discards uncontracted values", async () => {
     const boundary = await createRunProtocolBoundary({
       runId: "run-requirement-evidence",
       userInput: "分析并计算新增利润",
@@ -109,7 +109,7 @@ describe("createRunProtocolBoundary", () => {
       expect.arrayContaining([expect.objectContaining({ id: "R1", status: "evidenced" })])
     );
 
-    await boundary.actionRouter.execute({
+    const commit = await boundary.actionRouter.execute({
       runId: "run-requirement-evidence",
       segmentId: boundary.segmentId,
       actionId: "commit-1",
@@ -118,17 +118,142 @@ describe("createRunProtocolBoundary", () => {
         claims: [{
           requirement_id: "R1",
           claim: "新增利润为 7100.60 元",
+          values: [{ name: "incremental_profit", value: 7100.6, unit: "元" }],
           evidence_refs: ["artifact-profit"]
         }]
       }
     });
+    expect(commit.observation).toEqual({
+      claims: [{
+        requirement_id: "R1",
+        claim: "新增利润为 7100.60 元",
+        evidence_refs: ["artifact-profit"]
+      }]
+    });
     state = boundary.protocolRuntime.getState("run-requirement-evidence");
+    expect(state.domain).toMatchObject({
+      evidenceBindings: [{ id: "E1", artifactId: "artifact-profit", auditLogId: "audit-profit" }],
+      reportedClaims: [{
+        requirementId: "R1",
+        claim: "新增利润为 7100.60 元",
+        evidenceBindingIds: ["E1"],
+        values: []
+      }]
+    });
     const terminal = boundary.protocolRuntime.proposeCompletion({
       runId: "run-requirement-evidence",
       segmentId: boundary.segmentId,
       expectedRevision: state.revision
     });
     expect(terminal.terminalDecision?.status).toBe("completed");
+  });
+
+  it("projects audited claim values by requirement and marks partially evidenced claims", async () => {
+    const runId = "run-claim-commit-guidance";
+    const boundary = await createRunProtocolBoundary({
+      runId,
+      userInput: "分析订单数和利润",
+      authorizedProtocolIds: ["data-analysis"],
+      initialContextPackageRef: { packageId: "context-claim-commit-guidance", revision: 0 },
+      tools: {
+        inspect_schema: { execute: async () => ({ schema_id: "schema-1", dialect: "sqlite" }) },
+        run_sql_readonly: { execute: async (input) => {
+          const isCostQuery = (input as { sql: string }).sql.includes("cost");
+          return { result: isCostQuery ? {
+            artifact_id: "artifact-cost",
+            audit_log_id: "audit-cost",
+            columns: ["cost"],
+            rows: [[17]],
+            row_count: 1
+          } : {
+            artifact_id: "artifact-sales",
+            audit_log_id: "audit-sales",
+            columns: ["order_count", "revenue"],
+            rows: [[32, 50]],
+            row_count: 1
+          } };
+        } }
+      },
+      requirementExtractor: async () => createUserAnalysisRequirements([
+        { kind: "comparison", description: "解释订单情况", acceptanceCriteria: [] },
+        {
+          kind: "metric", description: "核对订单数", acceptanceCriteria: [],
+          assertions: [{
+            kind: "metric", description: "订单数",
+            claimValues: [{ name: "order_count", field: "order_count", unit: "单", required: true }]
+          }]
+        },
+        {
+          kind: "metric", description: "核对利润", acceptanceCriteria: [],
+          assertions: [{
+            kind: "metric", description: "收入",
+            claimValues: [{ name: "revenue", field: "revenue", unit: "元", required: true }]
+          }, {
+            kind: "metric", description: "成本",
+            claimValues: [{ name: "cost", field: "cost", unit: "元", required: true }]
+          }]
+        }
+      ]),
+      semanticProvider: liveSemanticProvider(),
+      semanticRequest: semanticRequest(),
+      projectContext: () => ({
+        contextPackageRef: { packageId: "context-claim-commit-guidance", revision: 0 },
+        observation: { projected: true }
+      })
+    });
+    const identity = { runId, segmentId: boundary.segmentId };
+    await boundary.actionRouter.execute({ ...identity, actionId: "inspect", actionName: "inspect_schema", input: {} });
+
+    const sales = await boundary.actionRouter.execute({
+      ...identity,
+      actionId: "sales",
+      actionName: "run_sql_readonly",
+      input: {
+        schema_id: "schema-1",
+        sql: "select 32 as order_count, 50 as revenue",
+        requirement_ids: ["R1", "R2", "R3"],
+        assertion_ids: ["R1.A1", "R2.A1", "R3.A1"],
+        expected_columns: ["order_count", "revenue"]
+      }
+    });
+    expect(sales.observation).toMatchObject({
+      projected: true,
+      analysis_claim_commit: {
+        requirements: [
+          { requirement_id: "R1", status: "prose_only", verified_values: [] },
+          { requirement_id: "R2", status: "ready", verified_values: [{ name: "order_count", value: 32, unit: "单" }] },
+          {
+            requirement_id: "R3",
+            status: "needs_required_values",
+            verified_values: [{ name: "revenue", value: 50, unit: "元" }],
+            missing_required_fields: [{ assertion_id: "R3.A2", name: "cost" }]
+          }
+        ]
+      }
+    });
+    expect(sales.observation).not.toHaveProperty("rows");
+
+    const costs = await boundary.actionRouter.execute({
+      ...identity,
+      actionId: "costs",
+      actionName: "run_sql_readonly",
+      input: {
+        schema_id: "schema-1",
+        sql: "select 17 as cost",
+        requirement_ids: ["R3"],
+        assertion_ids: ["R3.A2"],
+        expected_columns: ["cost"]
+      }
+    });
+    expect(costs.observation).toMatchObject({
+      analysis_claim_commit: {
+        requirements: [{
+          requirement_id: "R3",
+          status: "ready",
+          verified_values: [{ name: "revenue", value: 50, unit: "元" }, { name: "cost", value: 17, unit: "元" }]
+        }]
+      }
+    });
   });
 
   it("blocks evidence when a structured result invariant fails", async () => {
@@ -184,7 +309,7 @@ describe("createRunProtocolBoundary", () => {
       actionName: "inspect_schema",
       input: {}
     });
-    await boundary.actionRouter.execute({
+    const query = await boundary.actionRouter.execute({
       runId: "run-result-invariant-failure",
       segmentId: boundary.segmentId,
       actionId: "sql-result-invariant",
@@ -197,6 +322,7 @@ describe("createRunProtocolBoundary", () => {
         expected_columns: ["converted", "total", "conversion_rate"]
       }
     });
+    expect(query.observation).not.toHaveProperty("analysis_claim_commit");
 
     const state = boundary.protocolRuntime.getState("run-result-invariant-failure").domain as DataAnalysisState;
     expect(state.validationPassed).toBe(false);

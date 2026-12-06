@@ -11,6 +11,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveWorkspaceDir } from "@datafoundry/agent-runtime";
+import type { AnalysisFilterValueAlias } from "@datafoundry/agent-runtime";
 import type { MetadataStore } from "@datafoundry/metadata";
 
 export const DTC_GROWTH_DATASOURCE_ID = "dtc-growth-demo";
@@ -23,6 +24,31 @@ const DEFAULT_QUERY_POLICY = {
   timeoutMs: 10000,
   denyWrite: true
 } as const;
+const CHANNEL_LABELS = {
+  天猫: "tmall",
+  抖音: "douyin",
+  微信: "wechat",
+  小红书: "xiaohongshu"
+} as const;
+const FILTER_VALUE_ALIASES: readonly AnalysisFilterValueAlias[] = ["orders", "ad_spend"].flatMap((table) =>
+  Object.entries(CHANNEL_LABELS).map(([label, value]) => ({
+    datasourceId: DTC_GROWTH_DATASOURCE_ID,
+    table,
+    column: "channel",
+    label,
+    value
+  }))
+);
+
+export const builtinDtcGrowthFilterValueAliases = (
+  metadataStore: MetadataStore,
+  userId: string
+): readonly AnalysisFilterValueAlias[] => {
+  const dataSource = metadataStore.dataSources.find({ user_id: userId, datasource_id: DTC_GROWTH_DATASOURCE_ID });
+  return dataSource?.type === "sqlite" && dataSource.status === "ready" && parseConfig(dataSource.config_json).builtin === true
+    ? FILTER_VALUE_ALIASES
+    : [];
+};
 
 /** Resolve the canonical fixture shipped with the repo (or env override). */
 export const resolveDtcGrowthFixturePath = (injectedModuleDir = MODULE_DIR): string => {

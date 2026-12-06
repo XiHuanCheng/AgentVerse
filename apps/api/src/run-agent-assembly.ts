@@ -7,6 +7,7 @@ import {
   type AgentRunContext,
   type AgentContextItem,
   type AgUiEventEmitter,
+  type AnalysisContractGrounder,
   type ContextPackage,
   type ContextPackageRecorder,
   type GoalRuntimeAdapter,
@@ -58,6 +59,7 @@ type CreateRunAgentContextInput = {
 
 type CreateRunAgentAssemblyInput = {
   abortSignal?: AbortSignal | undefined;
+  analysisContractGrounder?: AnalysisContractGrounder;
   artifactService: ArtifactService;
   dataGateway: DataGateway;
   effectiveRunConfig: EffectiveRunConfig;
@@ -154,6 +156,7 @@ export const createRunAgentAssembly = async (
     sessionDir
   } = await createDataFoundry({
     ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+    ...(input.analysisContractGrounder ? { analysisContractGrounder: input.analysisContractGrounder } : {}),
     artifactService: input.artifactService,
     ...(input.contextPackageRecorder ? { contextPackageRecorder: input.contextPackageRecorder } : {}),
     contextPackageExists: input.contextPackageExists,

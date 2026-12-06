@@ -122,6 +122,7 @@ export class GovernedToolFactory {
                 ...(toolInput !== undefined ? { toolInput } : {})
               });
             }
+            if (actionResult.contextPackage) this.dispatcher.markGoverned(actionResult.observation);
             this.emitToolCallResult(toolCallId, toolName, serializeToolResultContent(actionResult.observation));
             return actionResult.observation;
           }

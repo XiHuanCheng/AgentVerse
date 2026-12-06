@@ -609,7 +609,7 @@ export const createDataFoundry = async (
   const requirementsCommitTools = {
     analysis_requirements_commit: createTool({
       id: "analysis_requirements_commit",
-      description: "Commit final claims for analysis requirements using artifact evidence from successful SQL results.",
+      description: "Record analysis conclusions after successful SQL results have been validated and bound as evidence.",
       inputSchema: z.object({
         claims: z.array(z.object({
           requirement_id: z.string().min(1),
@@ -618,13 +618,15 @@ export const createDataFoundry = async (
             name: z.string().min(1),
             value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
             unit: z.string().optional()
-          })).max(AGENT_RUNTIME_LIMITS.requirementCommitMaxOutputFields).optional(),
+          })).max(AGENT_RUNTIME_LIMITS.requirementCommitMaxOutputFields).optional()
+            .describe("Exact runtime-verified claim values from the grounded contract. Omit for requirements without claim_values."),
           evidence_refs: z.array(z.string().min(1)).optional(),
           evidence_requirement_ids: z.array(z.string().min(1)).optional()
         })).min(1).max(AGENT_RUNTIME_LIMITS.requirementCommitMaxClaims)
       }),
       execute: createProtocolBoundExecute({
         actionName: "analysis.requirements.commit",
+        dispatcher,
         fallbackIdPrefix: "analysis-requirements-commit",
         protocol,
         runId: input.runContext.run_id,
@@ -641,6 +643,7 @@ export const createDataFoundry = async (
       inputSchema: protocolHandoffInputSchema,
       execute: createProtocolBoundExecute({
         actionName: "protocol.handoff.propose",
+        dispatcher,
         fallbackIdPrefix: "protocol-handoff",
         protocol,
         runId: input.runContext.run_id,
@@ -689,6 +692,16 @@ export const createDataFoundry = async (
     outputProcessors: mastraContextProcessors.outputProcessors,
     defaultOptions: {
       maxSteps: AGENT_MAX_STEPS,
+      prepareStep: ({ tools: stepTools, activeTools }) => {
+        const candidates = activeTools ?? Object.keys(stepTools ?? tools);
+        if (!candidates.includes("analysis_requirements_commit")) return;
+        const state = protocol.protocolRuntime.getState(input.runContext.run_id, protocol.segmentId);
+        if (state.protocolId === "data-analysis"
+          && ((state.domain as DataAnalysisState).evidenceBindings?.length ?? 0) > 0
+          && protocol.protocolRuntime.allowedActions(input.runContext.run_id, protocol.segmentId)
+            .includes("analysis.requirements.commit")) return;
+        return { activeTools: candidates.filter((name) => name !== "analysis_requirements_commit") };
+      },
       ...(input.modelSettings ? { modelSettings: input.modelSettings } : {}),
       providerOptions: {
         openai: {
@@ -1023,8 +1036,8 @@ export const buildAgentInstructions = (input: AgentInstructionsInput): string =>
         + "call analysis_requirements_commit for that requirement before starting more optional drill-downs. Commit any "
         + "remaining evidenced requirements before writing final report files, and reserve the last two steps for task_check "
         + "and the closing answer. Runtime resolves validated evidence already bound to that requirement, so do not guess "
-        + "artifact IDs. Every required claimValues entry must be copied into the claim values array with the exact "
-        + "verified name, numeric value, and unit; the runtime rejects unverified or mismatched values. "
+        + "artifact IDs. Omit the values field for a claim when its grounded assertions have no claim_values entries. "
+        + "For declared claim values, copy each required entry's exact runtime-verified name, value, and unit. "
         + "For a derived claim, use evidence_requirement_ids to name the upstream requirement IDs that "
         + "supply its facts. evidence_refs are optional hints. Missing requirements force a partial result."
     );
@@ -1476,12 +1489,14 @@ const isProtocolRuntimeAction = (actionName: string): boolean =>
  */
 const createProtocolBoundExecute = (bound: {
   actionName: string;
+  dispatcher: ToolObservationDispatcher;
   fallbackIdPrefix: string;
   protocol: Pick<RunProtocolBoundary, "actionRouter" | "segmentId">;
   runId: string;
   toolName: string;
 }) => async (toolInput: unknown, options?: unknown): Promise<unknown> => {
   const toolCallId = protocolToolCallId(options);
+  let observation: unknown;
   try {
     const result = await bound.protocol.actionRouter.execute({
       runId: bound.runId,
@@ -1491,10 +1506,12 @@ const createProtocolBoundExecute = (bound: {
       input: toolInput,
       idempotencyKey: toolCallId ?? JSON.stringify(toolInput)
     });
-    return result.observation;
+    observation = result.observation;
   } catch (error) {
-    return createToolErrorObservation(error, { toolName: bound.toolName });
+    observation = createToolErrorObservation(error, { toolName: bound.toolName });
   }
+  bound.dispatcher.markGoverned(observation);
+  return observation;
 };
 
 const protocolToolCallId = (options: unknown): string | undefined => {
