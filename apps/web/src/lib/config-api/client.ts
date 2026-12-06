@@ -36,6 +36,7 @@ import type {
   XhsWorkbenchDto,
 } from "./types";
 import { ConfigApiError as ConfigApiErrorClass } from "./types";
+import type { MockOperationsAction, MockOperationsResponse } from "./mock-operations";
 
 
 export type ConfigApiIdentity = {
@@ -170,6 +171,26 @@ function queryString(params: URLSearchParams): string {
 export const configApi = {
   getXhsWorkbench(signal?: AbortSignal): Promise<XhsWorkbenchDto> {
     return requestEnvelope("/api/v1/xhs-workbench", { cache: "no-store", signal });
+  },
+
+  getMockOperations(sessionId: string, signal?: AbortSignal): Promise<MockOperationsResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/mock-operations`, {
+      cache: "no-store",
+      signal,
+    });
+  },
+
+  runMockOperationsAction(
+    sessionId: string,
+    action: MockOperationsAction,
+    reportId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<MockOperationsResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/mock-operations`, {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ action, reportId }),
+    });
   },
 
   saveXhsWorkbench(workbench: XhsWorkbenchDto): Promise<XhsWorkbenchDto> {

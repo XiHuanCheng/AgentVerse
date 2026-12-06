@@ -171,6 +171,13 @@ const DatasourceTypeGallery = nextDynamic(
 );
 import { DatasourceTypeIcon } from "./components/DatasourceTypeIcon";
 import { DataTaskChatInput } from "./components/chat/DataTaskChatInput";
+import {
+  MockOperationsReport,
+  MockOperationsReportDrawer,
+  MockOperationsTranscript,
+  useMockOperations,
+} from "./components/chat/MockOperationsChat";
+import type { MockOperationsReportDto } from "../../lib/config-api/mock-operations";
 import { QuickStartGuide } from "./components/guide/QuickStartGuide";
 import {
   createChatStopHandler,
@@ -1071,6 +1078,10 @@ function DataTaskWorkspace({
   const [selection, setSelection] = useState<TaskSelection>(null);
   const [toolGroups, setToolGroups] = useState<ProcessToolGroup[]>([]);
   const [artifactFocusId, setArtifactFocusId] = useState<string | null>(null);
+  const [mockReportFocus, setMockReportFocus] = useState<{
+    threadId: string;
+    report: MockOperationsReportDto;
+  } | null>(null);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
   const [isConsoleDrawerOpen, setIsConsoleDrawerOpen] = useState(false);
   const [userSidebarCollapsed, setUserSidebarCollapsed] = useState(false);
@@ -1459,6 +1470,8 @@ function DataTaskWorkspace({
     sessions[0] ??
     null;
   const activeThreadId = activeSession?.threadId;
+  const activeMockReport = mockReportFocus?.threadId === activeThreadId ? mockReportFocus?.report : undefined;
+  const closeMockReport = useCallback(() => setMockReportFocus(null), []);
   const activeAgentId = activeThreadId ? dataTaskSessionAgentId(activeThreadId) : runtimeAgentId;
   const sessionThreadIds = useMemo(() => sessions.map((session) => session.threadId), [sessions]);
   const sessionAgentsReady = useSessionAgentRegistry(sessionThreadIds);
@@ -2126,7 +2139,7 @@ function DataTaskWorkspace({
         style={{
           gridTemplateColumns: getWorkspaceGridTemplateColumns({
             isConfigPanelOpen: sidePanelOpen,
-            isRightPanelOpen: canDockRightPanel && rightPanelOpen,
+            isRightPanelOpen: canDockRightPanel && (rightPanelOpen || Boolean(activeMockReport)),
             sidebarCollapsed,
             rightPanelWidth,
             leftPanelWidth,
@@ -2312,8 +2325,10 @@ function DataTaskWorkspace({
         liveRun={liveRun}
         runningThreadIds={runningThreadIds}
         chatInput={chatInput}
-        rightPanelOpen={isRightConsoleVisible}
+        rightPanelOpen={isRightConsoleVisible || Boolean(activeMockReport)}
         onOpenRightPanel={openTaskConsole}
+        onViewMockReport={(threadId, report) => setMockReportFocus({ threadId, report })}
+        onCloseMockReport={closeMockReport}
         onChatColumnWidthChange={setChatColumnWidth}
         onToolGroupsChange={handleToolGroupsChange}
         onUseExamplePrompt={(text) =>
@@ -2334,7 +2349,7 @@ function DataTaskWorkspace({
       </ConversationBranchActionsContext.Provider>
       </DataTaskChatInputBindingsProvider>
 
-      {canDockRightPanel && rightPanelOpen ? (
+      {canDockRightPanel && (rightPanelOpen || activeMockReport) ? (
         <div
           className="relative z-0 flex h-full min-h-0 shrink-0 isolate overflow-hidden"
           style={{
@@ -2353,7 +2368,9 @@ function DataTaskWorkspace({
             onResizeStart={onRightPanelResizeStart}
             onReset={resetRightPanelWidth}
           />
-          <TaskConsolePanel
+          {activeMockReport ? (
+            <MockOperationsReport report={activeMockReport} onClose={closeMockReport} />
+          ) : <TaskConsolePanel
             key={`task-console-dock-${activeThreadId ?? activeSession?.id ?? "no-session"}`}
             sessionId={activeSession?.id ?? ""}
             runId={liveRun.runId}
@@ -2380,12 +2397,15 @@ function DataTaskWorkspace({
               setSelection({ type: "toolGroup", id: groupId })
             }
             promotedArtifactIds={promotedArtifactIds}
-          />
+          />}
         </div>
       ) : null}
         </>
       )}
 
+      {!sidePanelOpen && !canDockRightPanel && activeMockReport ? (
+        <MockOperationsReportDrawer report={activeMockReport} onClose={closeMockReport} />
+      ) : null}
       <TaskConsoleDrawer
         key={`task-console-drawer-${activeThreadId ?? activeSession?.id ?? "no-session"}`}
         sessionId={activeSession?.id ?? ""}
@@ -2402,7 +2422,7 @@ function DataTaskWorkspace({
         onArtifactFocusHandled={() => setArtifactFocusId(null)}
         onClearSelection={() => setSelection(null)}
         onMentionArtifact={mentionArtifactFile}
-        isOpen={!sidePanelOpen && !canDockRightPanel && isConsoleDrawerOpen}
+        isOpen={!sidePanelOpen && !canDockRightPanel && !activeMockReport && isConsoleDrawerOpen}
         onClose={closeTaskConsole}
         onOpenTrace={() => setIsTraceOpen(true)}
         onPromoteArtifact={promoteArtifactToWorkspace}
@@ -7791,6 +7811,8 @@ function ChatPane({
   chatInput: ChatInput,
   rightPanelOpen,
   onOpenRightPanel,
+  onViewMockReport,
+  onCloseMockReport,
   onChatColumnWidthChange,
   onToolGroupsChange,
   onUseExamplePrompt,
@@ -7812,6 +7834,8 @@ function ChatPane({
   chatInput: ComponentType<ComponentProps<typeof DataTaskChatInput>>;
   rightPanelOpen: boolean;
   onOpenRightPanel: () => void;
+  onViewMockReport: (threadId: string, report: MockOperationsReportDto) => void;
+  onCloseMockReport: () => void;
   onChatColumnWidthChange: (width: number) => void;
   onToolGroupsChange: (groups: ProcessToolGroup[]) => void;
   onUseExamplePrompt: (prompt: string) => void;
@@ -7821,6 +7845,8 @@ function ChatPane({
   getRunForwardedProps: () => ReturnType<typeof buildRunForwardedProps>;
   onUserMessageSubmitted: (text: string) => void;
 }) {
+  const t = useT();
+  const mock = useMockOperations(activeThreadId, capabilitiesReady);
   const { containerRef, chatColumnWidth } = useChatColumnWidth();
   const [processTimelineCollapsed, setProcessTimelineCollapsed] = useState(false);
   const [schemaPreviewDatasourceId, setSchemaPreviewDatasourceId] = useState<string | null>(null);
@@ -7899,18 +7925,20 @@ function ChatPane({
       <header className="flex h-16 items-center justify-between gap-3 border-b border-border bg-surface px-5">
         <div ref={schemaPreviewRootRef} className="relative min-w-0">
           <h2 className="truncate text-base font-semibold text-foreground">
-            {title}
+            {mock.visible ? t("mockOperations.title") : title}
           </h2>
           <div className="mt-0.5">
-            <SessionHeaderResourceChips
+            {mock.visible ? (
+              <span className="text-xs text-muted">{t("mockOperations.badge")}</span>
+            ) : <SessionHeaderResourceChips
               workspaceConfig={workspaceConfig}
               session={activeSession}
               onPreviewDatasource={(itemId) =>
                 setSchemaPreviewDatasourceId((current) => (current === itemId ? null : itemId))
               }
-            />
+            />}
           </div>
-          {schemaPreviewDatasource ? (
+          {!mock.visible && schemaPreviewDatasource ? (
             <DatasourceSchemaPreviewPopover
               datasourceId={schemaPreviewDatasource.id}
               datasourceName={schemaPreviewDatasource.name || schemaPreviewDatasource.id}
@@ -7919,6 +7947,15 @@ function ChatPane({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {activeThreadId && mock.current ? (
+            <button
+              type="button"
+              className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium hover:bg-surface-subtle"
+              onClick={mock.visible ? () => { mock.close(); onCloseMockReport(); } : mock.open}
+            >
+              {t(mock.visible ? "mockOperations.backToChat" : mock.current.value ? "mockOperations.open" : "mockOperations.start")}
+            </button>
+          ) : null}
           <RunStatusPill status={liveRunStatus} />
           {!rightPanelOpen ? (
             <ChatOpenConsoleButton onOpenRightPanel={onOpenRightPanel} />
@@ -7930,8 +7967,16 @@ function ChatPane({
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <CollaborationResponseBridge />
+        {mock.visible && activeThreadId ? (
+          <MockOperationsTranscript
+            key={activeThreadId}
+            current={mock.current}
+            run={mock.run}
+            onViewReport={(report) => onViewMockReport(activeThreadId, report)}
+          />
+        ) : null}
         {activeThreadId && sessionAgentsReady ? (
-          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div className={mock.visible ? "hidden" : "relative flex min-h-0 flex-1 overflow-hidden"}>
             {chatThreadIds.map((threadId) => {
               const isActive = threadId === activeThreadId;
               return (
@@ -7959,9 +8004,9 @@ function ChatPane({
               );
             })}
           </div>
-        ) : (
+        ) : !mock.visible ? (
           <ChatInitializingState />
-        )}
+        ) : null}
       </div>
       </ProcessTimelineCollapseContext.Provider>
       </ChatLiveRunContext.Provider>

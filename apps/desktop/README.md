@@ -4,6 +4,10 @@ Tauri 2 提供桌面窗口，现有 Next.js 页面和 TypeScript API 在本机�
 
 版本变更见 [Windows 桌面版 v0.2.7 发布说明](../../docs/zh/releases/desktop-0.2.7.md)。
 
+## 运行模拟监控
+
+登录后，从数据任务顶部点「运行模拟监控」。对话会根据内置的模拟店铺数据发出预警并生成 HTML 报告。确认采用报告后，可以审核素材变更、执行模拟投流并回放下一周。整个流程只使用本机服务，执行结果随当前账号的会话保存。
+
 ## 开发
 
 准备 Windows x64、Node.js 24 x64、Rust MSVC 工具链、Visual Studio C++ 生成工具和 WebView2。首次在仓库根目录执行 `npm install`。

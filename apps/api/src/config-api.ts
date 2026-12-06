@@ -89,6 +89,7 @@ import { knowledgeDocumentTextFromFile } from "./knowledge-document-text.js";
 import { resolveLiveSessionActiveRun } from "./stale-active-runs.js";
 import { getXhsDiscoveryConfig, saveXhsDiscoveryConfig, searchXhsDiscovery } from "./xhs-discovery.js";
 import { runXhsAssistance } from "./xhs-model-assist.js";
+import { advanceMockOperations, getMockOperations, isMockOperationsAction } from "./xhs-mock-operations.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const DEFAULT_WORKSPACE_ID = "default";
@@ -885,6 +886,22 @@ const handleSessionRequest = async (
   }
   if (!sessionId) {
     return fail(400, "BAD_REQUEST", "Session id is required.");
+  }
+  if (action === "mock-operations" && segments.length === 2) {
+    const scope = { sessionId, userId: context.userId, workspaceId: context.workspaceId };
+    if (request.method === "GET") {
+      return ok({ state: getMockOperations(context.metadataStore, scope) });
+    }
+    if (request.method !== "POST") return methodNotAllowed();
+    const body = await readJsonBody(request);
+    const command = body.action;
+    const reportId = stringValue(body.reportId);
+    if (!isMockOperationsAction(command) || (command !== "start" && !reportId)) {
+      return fail(400, "BAD_REQUEST", "模拟监控操作或报告标识无效。");
+    }
+    const result = withConfigTransaction(context.metadataStore, () =>
+      advanceMockOperations(context.metadataStore, scope, command, reportId));
+    return "conflict" in result ? fail(409, "CONFLICT", result.conflict) : ok(result);
   }
   if (!action && request.method === "PATCH") {
     const body = await readJsonBody(request);

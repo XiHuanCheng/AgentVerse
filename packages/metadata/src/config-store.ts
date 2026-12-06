@@ -8,6 +8,7 @@ export type ConfigResourceKind =
   | "model-profile"
   | "skill"
   | "xhs-discovery"
+  | "xhs-mock-operations"
   | "xhs-workbench";
 
 export type ConfigResourceRecord = {

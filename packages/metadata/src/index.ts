@@ -1226,15 +1226,17 @@ export class SessionRepository {
   }
 
   get(input: { user_id: string; session_id: string }): SessionRecord {
-    const session = mapSessionRow(
-      this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
-    );
-
+    const session = this.find(input);
     if (!session) {
       throw new Error(`Session not found: ${input.session_id}`);
     }
-
     return session;
+  }
+
+  find(input: { user_id: string; session_id: string }): SessionRecord | undefined {
+    return mapSessionRow(
+      this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
+    );
   }
 
   list(input: { cursor?: string; limit?: number; user_id: string }): SessionRecord[] {
@@ -1460,6 +1462,11 @@ export class SessionRepository {
 
       this.db.prepare(`
         DELETE FROM file_asset_refs WHERE user_id = ? AND session_id IN (${placeholders})
+      `).run(...scope);
+
+      this.db.prepare(`
+        DELETE FROM config_resources
+        WHERE kind = 'xhs-mock-operations' AND user_id = ? AND id IN (${placeholders})
       `).run(...scope);
 
       this.db.prepare(`
