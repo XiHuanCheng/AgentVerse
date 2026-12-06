@@ -18,13 +18,14 @@ export function isSessionRunActive(status: LiveRunStatus): boolean {
 export type WorkspaceResourceNavAction =
   | { type: "config"; panel: "db" | "kb" | "mcp" | "skill" | "llm" }
   | { type: "assets" }
-  | { type: "datalink" };
+  | { type: "datalink" }
+  | { type: "xhs-workbench" };
 
 export type WorkspaceResourceNavGroup = {
-  id: "data-sources" | "data-link" | "assets" | "knowledge" | "agent-tools" | "models";
+  id: "xhs-workbench" | "data-sources" | "data-link" | "assets" | "knowledge" | "agent-tools" | "models";
   title: string;
-  summary: string;
-  icon: "database" | "graph" | "assets" | "book" | "tools" | "models";
+  summary?: string;
+  icon: "xhs-workbench" | "database" | "graph" | "assets" | "book" | "tools" | "models";
   action: WorkspaceResourceNavAction;
   active: boolean;
   statusLabel?: string;
@@ -37,6 +38,7 @@ export function getWorkspaceResourceNavGroups({
   activeConfigPanel,
   activeDataLinkPanel,
   activeFilesPanel,
+  activeXhsWorkbench,
   capabilitiesReady,
   supportsFiles,
   supportsKnowledge,
@@ -49,6 +51,7 @@ export function getWorkspaceResourceNavGroups({
   activeConfigPanel: "db" | "kb" | "mcp" | "skill" | "llm" | null;
   activeDataLinkPanel: boolean;
   activeFilesPanel: boolean;
+  activeXhsWorkbench: boolean;
   capabilitiesReady: boolean;
   supportsFiles: boolean;
   supportsKnowledge: boolean;
@@ -69,6 +72,13 @@ export function getWorkspaceResourceNavGroups({
       : undefined;
 
   return [
+    {
+      id: "xhs-workbench",
+      title: t("resources.xhsWorkbench"),
+      icon: "xhs-workbench",
+      action: { type: "xhs-workbench" },
+      active: activeXhsWorkbench,
+    },
     {
       id: "data-sources",
       title: t("resources.dataSources"),

@@ -6,7 +6,9 @@ export type ConfigResourceKind =
   | "knowledge-base"
   | "mcp-server"
   | "model-profile"
-  | "skill";
+  | "skill"
+  | "xhs-discovery"
+  | "xhs-workbench";
 
 export type ConfigResourceRecord = {
   id: string;

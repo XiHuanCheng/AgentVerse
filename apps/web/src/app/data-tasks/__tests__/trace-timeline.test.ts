@@ -120,6 +120,24 @@ describe("buildTraceTimeline", () => {
     });
   });
 
+  it("keeps a failed run in history without retaining the provider request ID in the trace", () => {
+    const requestId = "00000000-0000-4000-8000-000000000001";
+    const run = {
+      ...createInitialLiveRun(),
+      runHistory: [{
+        status: "failed" as const,
+        toolCallEndIndex: 0,
+        auditEndIndex: 0,
+        errorMessage: `Internal Server Error (request_id: ${requestId})`,
+      }],
+    };
+    const failed = buildTraceTimeline(run).find((entry) => entry.kind === "run_failed");
+
+    expect(failed?.summary).toBe("The model service is temporarily unavailable. Please try again shortly.");
+    expect(failed?.errorMessage).toBe(failed?.summary);
+    expect(JSON.stringify(failed)).not.toContain(requestId);
+  });
+
   it("shows failed badge when ACTIVITY STEP failed without tool call", () => {
     let run = createInitialLiveRun();
     run = reduceLiveRunEvent(run, { type: "RUN_STARTED" });

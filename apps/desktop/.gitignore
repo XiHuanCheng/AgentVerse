@@ -1,0 +1,7 @@
+/src-tauri/runtime/
+/src-tauri/runtime-build-*/
+/src-tauri/runtime.tar.gz
+/src-tauri/runtime-archive-*.tar.gz
+/src-tauri/runtime-id.txt
+/src-tauri/target/
+/src-tauri/gen/

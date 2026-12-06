@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
+import { useT } from "../../../../i18n/locale-context";
 import type { ArtifactDetail, DataArtifact } from "../../data-task-state";
 import type { LiveRun } from "../../live-run-state";
+import { formatModelServiceError } from "../../run-error-message";
 import {
   auditStatusLabel,
   buildTraceTimeline,
@@ -180,6 +182,7 @@ export function TraceEntryCard({
   onSelectEvent: (eventId: string) => void;
 }) {
   const [showRawResult, setShowRawResult] = useState(false);
+  const t = useT();
   const producedArtifacts = artifacts.filter((artifact) =>
     entry.artifactIds?.includes(artifact.id),
   );
@@ -235,14 +238,14 @@ export function TraceEntryCard({
 
       <div className={[consoleScrollXShellClass, "mt-1"].join(" ")}>
         <p className="min-w-max whitespace-pre text-xs leading-5 text-muted">
-          {entry.summary}
+          {entry.kind === "run_failed" ? formatModelServiceError(entry.summary, t) : entry.summary}
         </p>
       </div>
 
       {entry.errorMessage ? (
         <div className={[consoleScrollXShellClass, "mt-2"].join(" ")}>
           <p className="min-w-max whitespace-pre rounded-lg bg-step-error/10 px-3 py-2 text-xs leading-5 text-step-error">
-            {entry.errorMessage}
+            {formatModelServiceError(entry.errorMessage, t)}
           </p>
         </div>
       ) : null}

@@ -26,6 +26,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { createOpenAI } from "@ai-sdk/openai";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   artifactRecordToSummary,
@@ -55,6 +56,7 @@ import { basename, join, resolve, sep } from "node:path";
 import writeXlsxFile, { type SheetData } from "write-excel-file/node";
 
 import { resolveEffectiveRunConfig } from "./run-input.js";
+import { publicRunErrorMessage } from "./run-error-response.js";
 import {
   llmEnvFingerprint,
   modelProfileConnectivityPayloadChanged,
@@ -85,6 +87,8 @@ import { buildSessionTraceDag } from "./trace-dag.js";
 import { readMultipartFiles, readMultipartUpload } from "./upload-parser.js";
 import { knowledgeDocumentTextFromFile } from "./knowledge-document-text.js";
 import { resolveLiveSessionActiveRun } from "./stale-active-runs.js";
+import { getXhsDiscoveryConfig, saveXhsDiscoveryConfig, searchXhsDiscovery } from "./xhs-discovery.js";
+import { runXhsAssistance } from "./xhs-model-assist.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const DEFAULT_WORKSPACE_ID = "default";
@@ -174,6 +178,38 @@ const routeConfigRequest = async (
   if (root === "me") {
     return handleMeRequest(request, context);
   }
+  if (pathname === "/api/v1/xhs-workbench") {
+    return handleXhsWorkbenchRequest(request, context);
+  }
+  if (pathname === "/api/v1/xhs-workbench/discovery/config") {
+    return handleXhsDiscoveryRequest(request, context, "config");
+  }
+  if (pathname === "/api/v1/xhs-workbench/discovery/search") {
+    return handleXhsDiscoveryRequest(request, context, "search");
+  }
+  if (pathname === "/api/v1/xhs-workbench/assist") {
+    if (request.method !== "POST") return methodNotAllowed();
+    return runXhsAssistance(await readJsonBody(request), context, async (instruction, data) => {
+      const modelId = buildRunDefaults(context).activeLlmProfileId;
+      const profile = typeof modelId === "string" ? context.metadataStore.configResources.find({
+        id: modelId, kind: "model-profile", user_id: context.userId, workspace_id: context.workspaceId
+      }) : undefined;
+      if (!profile) throw new Error("PROVIDER_CONFIG_MISSING:workspace-default");
+      type ChatModel = ReturnType<ReturnType<typeof createOpenAI>["chat"]>;
+      const provider = resolveProfileProvider(profile, context);
+      const result = await (provider.model as ChatModel).doGenerate({
+        prompt: [
+          { role: "system", content: instruction },
+          { role: "user", content: [{ type: "text", text: JSON.stringify(data) }] }
+        ],
+        maxOutputTokens: 2_600,
+        temperature: 0.4,
+        responseFormat: { type: "json" },
+        abortSignal: AbortSignal.timeout(55_000)
+      });
+      return result.content.flatMap((item) => item.type === "text" ? [item.text] : []).join("");
+    });
+  }
   if (root === "datasource-types" && request.method === "GET") {
     return ok(await context.dataGateway.supportTypes());
   }
@@ -233,6 +269,433 @@ const routeConfigRequest = async (
     return handleGenericResourceRequest(request, segments.slice(1), context, kind);
   }
   return fail(404, "RESOURCE_NOT_FOUND", `Unknown API resource: ${root}`);
+};
+
+const handleXhsDiscoveryRequest = async (
+  request: IncomingMessage,
+  context: Required<ConfigApiContext>,
+  resource: "config" | "search"
+): Promise<ConfigApiResponse> => {
+  if (resource === "config" && request.method === "GET") {
+    return getXhsDiscoveryConfig(context);
+  }
+  if (request.method !== (resource === "config" ? "PUT" : "POST")) {
+    return methodNotAllowed();
+  }
+  let body: Record<string, unknown>;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    if (messageOf(error) === "REQUEST_BODY_TOO_LARGE") {
+      return fail(413, "BAD_REQUEST", "请求内容过大。");
+    }
+    return fail(400, "BAD_REQUEST", "请求需要有效的 JSON 对象。");
+  }
+  if (resource === "search") {
+    return searchXhsDiscovery(body, context);
+  }
+  try {
+    return withConfigTransaction(context.metadataStore, () => saveXhsDiscoveryConfig(body, context));
+  } catch (error) {
+    if (messageOf(error).startsWith("SECRET_MASTER_KEY_REQUIRED")) {
+      return fail(503, "SECRET_MASTER_KEY_REQUIRED", "桌面端暂时无法加密保存密钥。");
+    }
+    return fail(500, "INTERNAL_ERROR", "暂时无法保存 Qovia 密钥。");
+  }
+};
+
+const handleXhsWorkbenchRequest = async (
+  request: IncomingMessage,
+  context: Required<ConfigApiContext>
+): Promise<ConfigApiResponse> => {
+  const scope = {
+    id: "state",
+    kind: "xhs-workbench" as const,
+    workspace_id: context.workspaceId,
+    user_id: context.userId
+  };
+  const repository = context.metadataStore.configResources;
+  if (request.method === "GET") {
+    const resource = repository.find(scope);
+    return ok({
+      revision: resource?.revision ?? 0,
+      state: resource ? readXhsWorkbenchState(resource.payload) : EMPTY_XHS_WORKBENCH
+    });
+  }
+  if (request.method !== "PUT") {
+    return methodNotAllowed();
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    if (messageOf(error) === "REQUEST_BODY_TOO_LARGE") {
+      return fail(413, "BAD_REQUEST", "The workbench exceeds the 1 MB request limit.");
+    }
+    throw error;
+  }
+  const revision = readXhsInteger(body.revision, "revision");
+  return withConfigTransaction(context.metadataStore, () => {
+    const current = repository.find(scope);
+    if ((current?.revision ?? 0) !== revision) {
+      return fail(409, "REVISION_CONFLICT", "The workbench was updated. Reload it before saving again.");
+    }
+    const previous = current ? readXhsWorkbenchState(current.payload) : undefined;
+    const state = readXhsWorkbenchState(body.state, previous);
+    const saved = repository.upsert({
+      ...scope,
+      name: "小红书运营",
+      payload: state,
+      ...(current ? { expected_revision: revision } : {})
+    });
+    return ok({ revision: saved.revision, state: saved.payload });
+  });
+};
+
+const XHS_WORKBENCH_DEFAULT_SETTINGS = {
+  thresholds: { viewsGood: 5_000, viewsFair: 1_000, ctrGood: 10, ctrFair: 6 },
+  rules: { samples: [], decode: [], rewrite: [], publish: [], backfill: [], diagnose: [] }
+} satisfies XhsWorkbenchSettings;
+
+const EMPTY_XHS_WORKBENCH = {
+  activeProductId: null, products: [], samples: [], runs: [], settings: XHS_WORKBENCH_DEFAULT_SETTINGS
+};
+
+type XhsRuleStage = "samples" | "decode" | "rewrite" | "publish" | "backfill" | "diagnose";
+type XhsWorkbenchSettings = {
+  thresholds: { viewsGood: number; viewsFair: number; ctrGood: number; ctrFair: number };
+  rules: Record<XhsRuleStage, string[]>;
+};
+
+type XhsStoredState = {
+  products: ReturnType<typeof readXhsProduct>[];
+  samples: ReturnType<typeof readXhsSample>[];
+  runs: ReturnType<typeof readXhsRun>[];
+  settings: XhsWorkbenchSettings;
+};
+
+type XhsSampleDetails = {
+  intentSignal: string;
+  coverText: string;
+  sourceText: string;
+  contentType: string;
+};
+
+type XhsRunNotes = {
+  draft: { coverText: string; editReason: string };
+  publication: { reviewNotes: string };
+  metricSource?: XhsMetricSource;
+};
+
+type XhsMetricSource = { kind: "historical-replay"; title: string; url: string };
+
+const readXhsWorkbenchState = (value: unknown, previous?: XhsStoredState) => {
+  const state = readXhsObject(value, "state");
+  const previousProducts = new Map(previous?.products.map((product) => [product.id, product]));
+  const previousSamples = new Map(previous?.samples.map((sample) => [sample.id, sample]));
+  const previousRuns = new Map(previous?.runs.map((run) => [run.id, run]));
+  const products = readXhsList(state.products, "products", 100).map((item) => readXhsProduct(item, previousProducts));
+  const samples = readXhsList(state.samples, "samples", 300).map((item) => readXhsSample(item, previousSamples));
+  const runs = state.runs === undefined
+    ? (previous?.runs ?? [])
+    : readXhsList(state.runs, "runs", 300).map((item) => readXhsRun(item, previousRuns));
+  const settings = readXhsSettings(state.settings, previous?.settings);
+  const activeProductId = state.activeProductId === null
+    ? null
+    : readXhsText(state.activeProductId, "activeProductId", 120, true);
+  const productIds = new Set(products.map((product) => product.id));
+  const sampleIds = new Set(samples.map((sample) => sample.id));
+  if (productIds.size !== products.length || sampleIds.size !== samples.length) {
+    throw new Error("INVALID_XHS_WORKBENCH: Product and sample IDs must be unique within their lists.");
+  }
+  if (activeProductId !== null && !productIds.has(activeProductId)) {
+    throw new Error("INVALID_XHS_WORKBENCH: activeProductId must reference an existing product.");
+  }
+  if (samples.some((sample) => !productIds.has(sample.productId))) {
+    throw new Error("INVALID_XHS_WORKBENCH: Each sample must reference an existing product.");
+  }
+  if (new Set(runs.map((run) => run.id)).size !== runs.length) {
+    throw new Error("INVALID_XHS_WORKBENCH: Run IDs must be unique.");
+  }
+  if (runs.some((run) => !sampleIds.has(run.sampleId))) {
+    throw new Error("INVALID_XHS_WORKBENCH: Each run must reference an existing sample.");
+  }
+  return { activeProductId, products, samples, runs, settings };
+};
+
+const readXhsProduct = (
+  value: unknown,
+  previous: ReadonlyMap<string, { scenes: string; evidence: string }>
+) => {
+  const product = readXhsObject(value, "product");
+  const id = readXhsText(product.id, "product.id", 120, true);
+  const stored = previous.get(id);
+  return {
+    id,
+    name: readXhsText(product.name, "product.name", 120, true),
+    category: readXhsText(product.category, "product.category", 120),
+    audience: readXhsText(product.audience, "product.audience", 500),
+    sellingPoints: readXhsText(product.sellingPoints, "product.sellingPoints", 2_000),
+    price: readXhsText(product.price, "product.price", 80),
+    scenes: readXhsOptionalText(product.scenes, stored?.scenes, "product.scenes", 2_000),
+    evidence: readXhsOptionalText(product.evidence, stored?.evidence, "product.evidence", 2_000)
+  };
+};
+
+const readXhsSample = (value: unknown, previous: ReadonlyMap<string, XhsSampleDetails>) => {
+  const sample = readXhsObject(value, "sample");
+  const id = readXhsText(sample.id, "sample.id", 120, true);
+  const stored = previous.get(id);
+  const status = sample.status;
+  if (status !== "candidate" && status !== "selected" && status !== "discarded") {
+    throw new Error("INVALID_XHS_WORKBENCH: sample.status must be candidate, selected or discarded.");
+  }
+  return {
+    id,
+    productId: readXhsText(sample.productId, "sample.productId", 120, true),
+    title: readXhsText(sample.title, "sample.title", 120, true),
+    url: readXhsUrl(sample.url, "sample.url"),
+    author: readXhsText(sample.author, "sample.author", 120),
+    publishedOn: readXhsDate(sample.publishedOn, "sample.publishedOn"),
+    notes: readXhsText(sample.notes, "sample.notes", 2_000),
+    intentSignal: readXhsOptionalText(sample.intentSignal, stored?.intentSignal, "sample.intentSignal", 500),
+    coverText: readXhsOptionalText(sample.coverText, stored?.coverText, "sample.coverText", 240),
+    sourceText: readXhsOptionalText(sample.sourceText, stored?.sourceText, "sample.sourceText", 6_000),
+    contentType: readXhsOptionalText(sample.contentType, stored?.contentType, "sample.contentType", 80),
+    status,
+    rejectionReason: readXhsText(sample.rejectionReason, "sample.rejectionReason", 500, status === "discarded"),
+    followers: readXhsInteger(sample.followers, "sample.followers"),
+    likes: readXhsInteger(sample.likes, "sample.likes"),
+    collections: readXhsInteger(sample.collections, "sample.collections"),
+    comments: readXhsInteger(sample.comments, "sample.comments")
+  };
+};
+
+const readXhsRun = (value: unknown, previous: ReadonlyMap<string, XhsRunNotes>) => {
+  const run = readXhsObject(value, "run");
+  const sampleId = readXhsText(run.sampleId, "run.sampleId", 120, true);
+  const id = run.id === undefined ? sampleId : readXhsText(run.id, "run.id", 120, true);
+  const stored = previous.get(id);
+  const breakdown = readXhsObject(run.breakdown, "run.breakdown");
+  const draft = readXhsObject(run.draft, "run.draft");
+  const axis = draft.axis;
+  if (axis !== "product" && axis !== "audience" && axis !== "scene") {
+    throw new Error("INVALID_XHS_WORKBENCH: run.draft.axis must be product, audience or scene.");
+  }
+  const decision = run.decision;
+  if (decision !== "pending" && decision !== "amplify" && decision !== "iterate" && decision !== "reuse" && decision !== "stop") {
+    throw new Error("INVALID_XHS_WORKBENCH: run.decision must be pending, amplify, iterate, reuse or stop.");
+  }
+  const metrics = run.metrics === null ? null : readXhsMetrics(run.metrics);
+  const metricSource = run.metricSource === undefined ? stored?.metricSource : readXhsMetricSource(run.metricSource);
+  if (metricSource && !metrics) {
+    throw new Error("INVALID_XHS_WORKBENCH: A historical replay source requires recorded metrics.");
+  }
+  return {
+    id,
+    sampleId,
+    breakdown: {
+      topic: readXhsText(breakdown.topic, "run.breakdown.topic", 2_000),
+      title: readXhsText(breakdown.title, "run.breakdown.title", 2_000),
+      cover: readXhsText(breakdown.cover, "run.breakdown.cover", 2_000),
+      body: readXhsText(breakdown.body, "run.breakdown.body", 2_000),
+      comments: readXhsText(breakdown.comments, "run.breakdown.comments", 2_000),
+      transfer: readXhsText(breakdown.transfer, "run.breakdown.transfer", 2_000)
+    },
+    draft: {
+      axis,
+      direction: readXhsText(draft.direction, "run.draft.direction", 2_000),
+      title: readXhsText(draft.title, "run.draft.title", 240),
+      body: readXhsText(draft.body, "run.draft.body", 10_000),
+      coverText: readXhsOptionalText(draft.coverText, stored?.draft.coverText, "run.draft.coverText", 240),
+      editReason: readXhsOptionalText(draft.editReason, stored?.draft.editReason, "run.draft.editReason", 2_000)
+    },
+    publication: readXhsPublication(run.publication, stored?.publication),
+    metrics,
+    ...(metricSource ? { metricSource } : {}),
+    decision,
+    decisionNotes: readXhsText(run.decisionNotes, "run.decisionNotes", 2_000)
+  };
+};
+
+const readXhsMetricSource = (value: unknown): XhsMetricSource => {
+  const source = readXhsObject(value, "run.metricSource");
+  if (source.kind !== "historical-replay") {
+    throw new Error("INVALID_XHS_WORKBENCH: run.metricSource.kind must be historical-replay.");
+  }
+  const title = readXhsText(source.title, "run.metricSource.title", 240, true).trim();
+  const url = readXhsText(source.url, "run.metricSource.url", 500, true);
+  let parsed: URL | undefined;
+  if (/^https:\/\/[^/]/iu.test(url) && !/[\s\\\p{Cc}\p{Cf}]/u.test(url)) {
+    try { parsed = new URL(url); } catch { /* Report a workbench validation error below. */ }
+  }
+  if (parsed?.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password || parsed.port) {
+    throw new Error("INVALID_XHS_WORKBENCH: run.metricSource.url must be a valid HTTPS URL.");
+  }
+  return { kind: source.kind, title, url };
+};
+
+const readXhsPublication = (value: unknown, previous?: XhsRunNotes["publication"]) => {
+  const publication = readXhsObject(value, "run.publication");
+  const state = publication.state;
+  if (state !== "draft" && state !== "finalized" && state !== "published") {
+    throw new Error("INVALID_XHS_WORKBENCH: run.publication.state must be draft, finalized or published.");
+  }
+  const { experience, claims, originality } = readXhsObject(publication.checks, "run.publication.checks");
+  if (typeof experience !== "boolean" || typeof claims !== "boolean" || typeof originality !== "boolean") {
+    throw new Error("INVALID_XHS_WORKBENCH: Each publication check must be a boolean.");
+  }
+  if (state !== "draft" && (!experience || !claims || !originality)) {
+    throw new Error("INVALID_XHS_WORKBENCH: Complete all publication checks before finalizing or publishing.");
+  }
+  const published = state === "published";
+  return {
+    checks: { experience, claims, originality },
+    state,
+    url: readXhsUrl(publication.url, "run.publication.url", published),
+    publishedOn: readXhsDate(publication.publishedOn, "run.publication.publishedOn", published),
+    reviewNotes: readXhsOptionalText(publication.reviewNotes, previous?.reviewNotes, "run.publication.reviewNotes", 2_000)
+  };
+};
+
+const readXhsMetrics = (value: unknown) => {
+  const metrics = readXhsObject(value, "run.metrics");
+  const exposure = readXhsInteger(metrics.exposure, "run.metrics.exposure");
+  const views = readXhsInteger(metrics.views, "run.metrics.views");
+  if (views > exposure) {
+    throw new Error("INVALID_XHS_WORKBENCH: run.metrics.views must be no greater than exposure.");
+  }
+  return {
+    exposure,
+    views,
+    likes: readXhsInteger(metrics.likes, "run.metrics.likes"),
+    collections: readXhsInteger(metrics.collections, "run.metrics.collections"),
+    comments: readXhsInteger(metrics.comments, "run.metrics.comments"),
+    leads: readXhsInteger(metrics.leads, "run.metrics.leads"),
+    capturedOn: readXhsDate(metrics.capturedOn, "run.metrics.capturedOn")
+  };
+};
+
+const readXhsSettings = (
+  value: unknown,
+  previous: XhsWorkbenchSettings = XHS_WORKBENCH_DEFAULT_SETTINGS
+): XhsWorkbenchSettings => {
+  if (value === undefined) {
+    return previous;
+  }
+  const settings = readXhsObject(value, "settings");
+  const thresholds = settings.thresholds === undefined
+    ? previous.thresholds
+    : readXhsObject(settings.thresholds, "settings.thresholds");
+  const viewsGood = readXhsInteger(
+    thresholds.viewsGood === undefined ? previous.thresholds.viewsGood : thresholds.viewsGood,
+    "settings.thresholds.viewsGood"
+  );
+  const viewsFair = readXhsInteger(
+    thresholds.viewsFair === undefined ? previous.thresholds.viewsFair : thresholds.viewsFair,
+    "settings.thresholds.viewsFair"
+  );
+  const readCtr = (field: "ctrGood" | "ctrFair"): number => {
+    const ctr = numberValue(thresholds[field] === undefined ? previous.thresholds[field] : thresholds[field]);
+    if (ctr === undefined || ctr < 0 || ctr > 100) {
+      throw new Error(`INVALID_XHS_WORKBENCH: settings.thresholds.${field} must be between 0 and 100.`);
+    }
+    return ctr;
+  };
+  const ctrGood = readCtr("ctrGood");
+  const ctrFair = readCtr("ctrFair");
+  if (viewsGood < viewsFair || ctrGood < ctrFair) {
+    throw new Error("INVALID_XHS_WORKBENCH: Good thresholds must be at least the fair thresholds.");
+  }
+
+  const rules = settings.rules === undefined ? previous.rules : readXhsObject(settings.rules, "settings.rules");
+  const readRules = (stage: XhsRuleStage): string[] => {
+    const field = `settings.rules.${stage}`;
+    return readXhsList(rules[stage] === undefined ? previous.rules[stage] : rules[stage], field, 40)
+      .map((rule) => readXhsText(rule, field, 500));
+  };
+  return {
+    thresholds: { viewsGood, viewsFair, ctrGood, ctrFair },
+    rules: {
+      samples: readRules("samples"), decode: readRules("decode"), rewrite: readRules("rewrite"),
+      publish: readRules("publish"), backfill: readRules("backfill"), diagnose: readRules("diagnose")
+    }
+  };
+};
+
+const readXhsObject = (value: unknown, field: string): Record<string, unknown> => {
+  if (!isRecord(value) || Array.isArray(value)) {
+    throw new Error(`INVALID_XHS_WORKBENCH: ${field} must be an object.`);
+  }
+  return value;
+};
+
+const readXhsList = (value: unknown, field: string, max: number): unknown[] => {
+  if (!Array.isArray(value) || value.length > max) {
+    throw new Error(`INVALID_XHS_WORKBENCH: ${field} must be an array with at most ${max} entries.`);
+  }
+  return value;
+};
+
+const readXhsText = (value: unknown, field: string, max: number, required = false): string => {
+  if (typeof value !== "string" || value.length > max) {
+    throw new Error(`INVALID_XHS_WORKBENCH: ${field} must be a string of at most ${max} characters.`);
+  }
+  if (required && !value.trim()) {
+    throw new Error(`INVALID_XHS_WORKBENCH: ${field} must not be empty.`);
+  }
+  return value;
+};
+
+const readXhsOptionalText = (value: unknown, previous: string | undefined, field: string, max: number): string =>
+  readXhsText(value === undefined ? (previous ?? "") : value, field, max);
+
+const readXhsInteger = (value: unknown, field: string): number => {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`INVALID_XHS_WORKBENCH: ${field} must be a nonnegative safe integer.`);
+  }
+  return value;
+};
+
+const readXhsUrl = (value: unknown, field: string, required = false): string => {
+  const url = readXhsText(value, field, 500, required);
+  if (url && !isXhsNoteUrl(url)) {
+    throw new Error(`INVALID_XHS_WORKBENCH: ${field} must be an HTTP(S) Xiaohongshu link.`);
+  }
+  return url;
+};
+
+const readXhsDate = (value: unknown, field: string, required = false): string => {
+  const date = readXhsText(value, field, 10, required);
+  if (date && !isXhsCalendarDate(date)) {
+    throw new Error(`INVALID_XHS_WORKBENCH: ${field} must be a YYYY-MM-DD calendar date.`);
+  }
+  return date;
+};
+
+const isXhsNoteUrl = (value: string): boolean => {
+  if (!/^https?:\/\//iu.test(value) || /[\s\\]/u.test(value)) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password && !url.port && (
+      url.hostname === "xiaohongshu.com"
+      || url.hostname.endsWith(".xiaohongshu.com")
+      || url.hostname === "xhslink.com"
+    );
+  } catch {
+    return false;
+  }
+};
+
+const isXhsCalendarDate = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value) || value.startsWith("0000")) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 };
 
 const handleMeRequest = (
@@ -726,6 +1189,37 @@ const handleDatasourceRequest = async (
       includeStats: requestUrl.searchParams.get("includeStats") === "true",
       query: requestUrl.searchParams.get("q") ?? undefined
     }));
+  }
+  if (action === "tables") {
+    const tableSegment = segments[2];
+    if (!tableSegment || segments[3] !== "preview" || segments.length !== 4) {
+      return fail(404, "RESOURCE_NOT_FOUND", "Unknown datasource table endpoint.");
+    }
+    if (request.method !== "GET") {
+      return methodNotAllowed();
+    }
+    const { searchParams } = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (searchParams.get("orderBy")) {
+      return fail(400, "BAD_REQUEST", "Table previews do not support custom ordering.");
+    }
+    const table = decodeURIComponent(tableSegment);
+    const schema = searchParams.get("schema");
+    const limit = clampInteger(Number.parseInt(searchParams.get("limit") ?? "", 10), 1, 200, 50);
+    const offset = clampInteger(Number.parseInt(searchParams.get("offset") ?? "", 10), 0, Number.MAX_SAFE_INTEGER - 201, 0);
+    const result = await context.dataGateway.previewTable({
+      user_id: context.userId,
+      workspace_id: context.workspaceId,
+      datasource_id: decodeURIComponent(id),
+      table: schema ? `${schema}.${table}` : table,
+      limit: offset + limit + 1
+    });
+    return ok({
+      columns: result.columns.map((name) => ({ name })),
+      rows: result.rows.slice(offset, offset + limit).map((row) =>
+        Object.fromEntries(result.columns.map((name, index) => [name, row[index]]))
+      ),
+      hasMore: result.rows.length > offset + limit
+    });
   }
   if (request.method === "GET") {
     return ok(dataSourceDto(context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: id })));
@@ -2630,7 +3124,7 @@ const runCheckpointDto = (input: {
     ...(lastEvent ? { lastEventSeq: lastEvent.seq } : {}),
     startedAt: input.run.started_at,
     ...(input.run.finished_at ? { finishedAt: input.run.finished_at } : {}),
-    ...(input.run.error_message ? { errorMessage: input.run.error_message } : {}),
+    ...(input.run.error_message ? { errorMessage: publicRunErrorMessage(input.run.error_message) } : {}),
     ...(terminalEvent ? { terminalEvent } : {}),
     ...(artifactIds.length > 0 ? { artifactIds } : {})
   };

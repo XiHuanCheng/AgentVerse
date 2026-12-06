@@ -65,6 +65,7 @@ describe("workbench shell i18n", () => {
       activeConfigPanel: null,
       activeDataLinkPanel: false,
       activeFilesPanel: false,
+      activeXhsWorkbench: false,
       capabilitiesReady: true,
       supportsFiles: true,
       supportsKnowledge: true,
@@ -72,6 +73,7 @@ describe("workbench shell i18n", () => {
       supportsSkills: true,
     });
     expect(groups.map((group) => group.title)).toEqual([
+      "Xiaohongshu Workbench",
       "Data Sources",
       "Data Link",
       "Knowledge",

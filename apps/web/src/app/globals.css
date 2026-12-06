@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+@source "./data-tasks/components/XhsWorkbenchPanel.tsx";
+@source "./data-tasks/components/XhsDiscoveryPanel.tsx";
+@source "./data-tasks/components/XhsAnalysisStages.tsx";
+@source "./data-tasks/components/XhsDeliveryStages.tsx";
+@source "./data-tasks/components/XhsStageContext.tsx";
+@source "./data-tasks/components/XhsStageRules.tsx";
+
 :root {
   /* Codex-style neutral workbench palette */
   --primary: #0d0d0d;

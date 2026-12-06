@@ -1,0 +1,35 @@
+# DataLab Windows 工作台
+
+Tauri 2 提供桌面窗口，现有 Next.js 页面和 TypeScript API 在本机运行。桌面版使用独立的工作区数据，模型仍在工作台里配置。
+
+版本变更见 [Windows 桌面版 v0.2.7 发布说明](../../docs/zh/releases/desktop-0.2.7.md)。
+
+## 开发
+
+准备 Windows x64、Node.js 24 x64、Rust MSVC 工具链、Visual Studio C++ 生成工具和 WebView2。首次在仓库根目录执行 `npm install`。
+
+在仓库根目录运行 Web 和 API：
+
+```powershell
+npm run dev
+```
+
+另开终端，在 `apps/desktop` 运行：
+
+```powershell
+npx --yes @tauri-apps/cli@2.13.0 dev
+```
+
+窗口默认连接 `127.0.0.1:3000`。如果仓库的 `WEB_PORT` 使用其他端口，在第二个终端先设置 `$env:DATAFOUNDRY_DESKTOP_WEB_PORT = "<WEB_PORT>"`。
+
+## 构建安装包
+
+在 `apps/desktop` 运行：
+
+```powershell
+npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.conf.json
+```
+
+构建命令会准备 Windows Node.js、Next.js 和 API 的运行文件，并生成 MSI 安装包。默认产物目录是 `src-tauri/target/release/bundle/msi`。
+
+安装后直接打开 DataLab。首次启动会用 Windows 自带的 `tar.exe` 解包运行环境。进入工作台后，注册本地账号，把页面提供的验证码粘贴到验证框，再登录并配置模型。应用使用本机回环端口 `48786` 和 `48787`。工作区和启动日志位于 `%LOCALAPPDATA%\io.github.datagallery-lab.datafoundry`。

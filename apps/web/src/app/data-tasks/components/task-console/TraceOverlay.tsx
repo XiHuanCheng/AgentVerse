@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useT } from "../../../../i18n/locale-context";
 import {
   configApi,
   type TraceDagDto,
@@ -8,6 +9,7 @@ import {
 } from "../../../../lib/config-api";
 import type { DataArtifact } from "../../data-task-state";
 import type { LiveRun } from "../../live-run-state";
+import { formatModelServiceError } from "../../run-error-message";
 import { buildTraceTimeline, traceTimelineStats } from "../../trace-timeline";
 import {
   formatPayload,
@@ -87,6 +89,7 @@ export function TraceOverlay({
   presentation = "overlay",
   sessionId,
 }: TraceOverlayProps) {
+  const t = useT();
   const [branchingCheckpointId, setBranchingCheckpointId] = useState<string | null>(null);
   const [dagError, setDagError] = useState<string | null>(null);
   const [isDagLoading, setIsDagLoading] = useState(false);
@@ -347,7 +350,7 @@ export function TraceOverlay({
                 Run duration {formatDuration(stats.durationMs)}
               </span>
               {liveRun.errorMessage ? (
-                <span className="text-step-error">{liveRun.errorMessage}</span>
+                <span className="text-step-error">{formatModelServiceError(liveRun.errorMessage, t)}</span>
               ) : null}
             </div>
           ) : null}
@@ -654,6 +657,7 @@ function TraceDagNodeDetails({
 }
 
 function TraceNodeReadableDetail({ node }: { node: TraceDagNodeDto }) {
+  const t = useT();
   const detail = node.detail;
   if (detail?.type === "context") {
     return <TraceContextReadableDetail detail={detail} summary={node.summary} />;
@@ -667,7 +671,9 @@ function TraceNodeReadableDetail({ node }: { node: TraceDagNodeDto }) {
   if (detail?.type === "terminal") {
     return <TraceTerminalReadableDetail detail={detail} summary={node.summary} />;
   }
-  return node.summary ? <p className="mt-3 text-xs leading-5 text-muted">{node.summary}</p> : null;
+  if (!node.summary) return null;
+  const summary = node.kind === "run-terminal" ? formatModelServiceError(node.summary, t) : node.summary;
+  return <p className="mt-3 text-xs leading-5 text-muted">{summary}</p>;
 }
 
 function TraceContextReadableDetail({
@@ -1002,10 +1008,14 @@ function TraceTerminalReadableDetail({
   detail: TraceTerminalDetail;
   summary?: string;
 }) {
-  const message = detail.error ?? detail.message ?? summary;
+  const t = useT();
+  const message = detail.error ?? detail.message ?? summary ?? "Run completed.";
   return (
     <div className="mt-4">
-      <TraceTextPreview title={detail.error ? "Run error" : "Run result"} text={message ?? "Run completed."} />
+      <TraceTextPreview
+        title={detail.error ? "Run error" : "Run result"}
+        text={formatModelServiceError(message, t)}
+      />
     </div>
   );
 }

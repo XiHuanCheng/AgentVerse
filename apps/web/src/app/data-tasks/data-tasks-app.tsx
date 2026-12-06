@@ -149,6 +149,10 @@ const DataLinkPanel = nextDynamic(
   () => import("./components/DataLinkPanel").then((m) => m.DataLinkPanel),
   { ssr: false, loading: () => null },
 );
+const XhsWorkbenchPanel = nextDynamic(
+  () => import("./components/XhsWorkbenchPanel"),
+  { ssr: false, loading: () => null },
+);
 const DatasourceSchemaPreviewPopover = nextDynamic(
   () => import("./components/SchemaBrowserPanel").then((m) => m.DatasourceSchemaPreviewPopover),
   { ssr: false, loading: () => null },
@@ -1081,6 +1085,7 @@ function DataTaskWorkspace({
   );
   const [workspaceFilesPanelOpen, setWorkspaceFilesPanelOpen] = useState(false);
   const [dataLinkPanelOpen, setDataLinkPanelOpen] = useState(false);
+  const [xhsWorkbenchOpen, setXhsWorkbenchOpen] = useState(false);
   const [workspaceFileAssets, setWorkspaceFileAssets] = useState<FileAssetRefDto[]>([]);
   const [promotedArtifactIds, setPromotedArtifactIds] = useState<Set<string>>(
     () => new Set(),
@@ -1156,7 +1161,8 @@ function DataTaskWorkspace({
     setSelectedEvidenceRefs([]);
   }, []);
 
-  const sidePanelOpen = Boolean(configPanel) || workspaceFilesPanelOpen || dataLinkPanelOpen;
+  const sidePanelOpen =
+    Boolean(configPanel) || workspaceFilesPanelOpen || dataLinkPanelOpen || xhsWorkbenchOpen;
   const {
     containerRef: gridRef,
     viewportWidth: workspaceViewportWidth,
@@ -1169,7 +1175,7 @@ function DataTaskWorkspace({
     onResizeStart: onLeftPanelResizeStart,
     resetWidth: resetLeftPanelWidth,
   } = useLeftPanelResize({
-    enabled: !configPanel && !workspaceFilesPanelOpen && !dataLinkPanelOpen && !userSidebarCollapsed,
+    enabled: !sidePanelOpen && !userSidebarCollapsed,
   });
 
   // Cap the right panel drag to what still fits *alongside the current left
@@ -1188,7 +1194,7 @@ function DataTaskWorkspace({
     onResizeStart: onRightPanelResizeStart,
     resetWidth: resetRightPanelWidth,
   } = usePanelResize({
-    enabled: !configPanel && !workspaceFilesPanelOpen && !dataLinkPanelOpen,
+    enabled: !sidePanelOpen,
     maxWidth: rightPanelDockableMaxWidth,
   });
 
@@ -1217,11 +1223,11 @@ function DataTaskWorkspace({
   }, [workspaceViewportWidth]);
 
   const openTaskConsole = useCallback(() => {
-    // Console and left config/files/data-link panels share the center+right
-    // column — dismiss the side panel so the console can actually appear.
+    // The console and workspace panels share the center and right columns.
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     if (activeSessionId) {
       setRightPanelDismissedSessions((current) => {
         if (!current.has(activeSessionId)) return current;
@@ -1286,12 +1292,14 @@ function DataTaskWorkspace({
   const openConfigPanel = useCallback((panel: WorkspaceConfigPanelKey) => {
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     setConfigPanel((current) => (current === panel ? null : panel));
   }, []);
 
   const openWorkspaceFilesPanel = useCallback(() => {
     setConfigPanel(null);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     setWorkspaceFilesPanelOpen((open) => !open);
   }, []);
 
@@ -1302,11 +1310,23 @@ function DataTaskWorkspace({
   const openDataLinkPanel = useCallback(() => {
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     setDataLinkPanelOpen((open) => !open);
   }, []);
 
   const closeDataLinkPanel = useCallback(() => {
     setDataLinkPanelOpen(false);
+  }, []);
+
+  const openXhsWorkbench = useCallback(() => {
+    setConfigPanel(null);
+    setWorkspaceFilesPanelOpen(false);
+    setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen((open) => !open);
+  }, []);
+
+  const closeXhsWorkbench = useCallback(() => {
+    setXhsWorkbenchOpen(false);
   }, []);
 
   useEffect(() => {
@@ -1617,6 +1637,7 @@ function DataTaskWorkspace({
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     // A brand-new session starts with the task console closed; it auto-opens on
     // the first question (see applyFirstUserMessageTitle).
     setUserRightPanelOpen(false);
@@ -1670,6 +1691,7 @@ function DataTaskWorkspace({
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
   }, [clearDraftPromptRequest]);
 
@@ -1705,6 +1727,7 @@ function DataTaskWorkspace({
     (sessionId: string) => {
       const target = sessions.find((session) => session.id === sessionId);
       const serverSessionId = target?.threadId ?? sessionId;
+      if (activeSessionId === sessionId) setXhsWorkbenchOpen(false);
       let previousSessions: ChatSession[] | null = null;
       let previousActiveSessionId: string | null = activeSessionId;
 
@@ -2041,6 +2064,7 @@ function DataTaskWorkspace({
         if (!target) return `Session not found: ${sessionId}`;
         setActiveSessionId(target.id);
         setSelection(null);
+        setXhsWorkbenchOpen(false);
         return `Selected: ${target.title}`;
       },
       followUp: false,
@@ -2091,7 +2115,7 @@ function DataTaskWorkspace({
         data-guide-id="workspace-layout"
         ref={gridRef}
         className={[
-          "grid h-screen min-h-[560px] overflow-hidden bg-surface-subtle text-foreground",
+          "grid h-screen min-h-0 grid-rows-1 overflow-hidden bg-surface-subtle text-foreground supports-[height:100dvh]:h-dvh",
           isRightPanelResizing ||
           isLeftPanelResizing ||
           isAutoLayout ||
@@ -2114,6 +2138,7 @@ function DataTaskWorkspace({
         activeConfigPanel={configPanel}
         activeDataLinkPanel={dataLinkPanelOpen}
         activeFilesPanel={workspaceFilesPanelOpen}
+        activeXhsWorkbench={xhsWorkbenchOpen}
         collapsed={sidebarCollapsed}
         leftPanelWidth={leftPanelWidth}
         isLeftPanelResizing={isLeftPanelResizing}
@@ -2129,6 +2154,7 @@ function DataTaskWorkspace({
         onOpenConfigPanel={openConfigPanel}
         onOpenDataLinkPanel={openDataLinkPanel}
         onOpenFilesPanel={openWorkspaceFilesPanel}
+        onOpenXhsWorkbench={openXhsWorkbench}
         onQueryChange={setQuery}
         onToggleCollapse={toggleSidebar}
         onSelectSession={(sessionId) => {
@@ -2145,6 +2171,7 @@ function DataTaskWorkspace({
           setConfigPanel(null);
           setWorkspaceFilesPanelOpen(false);
           setDataLinkPanelOpen(false);
+          setXhsWorkbenchOpen(false);
           clearDraftPromptRequest();
         }}
         onRenameSession={renameSession}
@@ -2172,7 +2199,9 @@ function DataTaskWorkspace({
         }
       />
 
-      {dataLinkPanelOpen ? (
+      {xhsWorkbenchOpen ? (
+        <XhsWorkbenchPanel onBack={closeXhsWorkbench} />
+      ) : dataLinkPanelOpen ? (
         <DataLinkPanel
           onBack={closeDataLinkPanel}
           onOpenMcpSettings={() => {
@@ -2714,7 +2743,7 @@ function ToolResultMissingCard({ name }: { name: string }) {
          tool observation has not reached the frontend thread. If the right-side Trace already has SQL audit or step
          status, this usually means the AG-UI{" "}
         <code className="text-[11px]">TOOL_CALL_RESULT</code>{" "}
-         terminal event is missing. Refresh and retry, or inspect the dataFoundry runtime bridge.
+         terminal event is missing. Refresh and retry, or inspect the DataLab runtime bridge.
       </p>
     </div>
   );
@@ -4832,6 +4861,7 @@ type SessionPaneProps = {
   activeConfigPanel: WorkspaceConfigPanelKey | null;
   activeDataLinkPanel: boolean;
   activeFilesPanel: boolean;
+  activeXhsWorkbench: boolean;
   collapsed: boolean;
   leftPanelWidth: number;
   isLeftPanelResizing: boolean;
@@ -4849,6 +4879,7 @@ type SessionPaneProps = {
   onOpenConfigPanel: (panel: WorkspaceConfigPanelKey) => void;
   onOpenDataLinkPanel: () => void;
   onOpenFilesPanel: () => void;
+  onOpenXhsWorkbench: () => void;
   onQueryChange: (value: string) => void;
   onToggleCollapse: () => void;
   onSelectSession: (sessionId: string) => void;
@@ -4862,6 +4893,7 @@ function SessionPane({
   activeConfigPanel,
   activeDataLinkPanel,
   activeFilesPanel,
+  activeXhsWorkbench,
   collapsed,
   leftPanelWidth,
   isLeftPanelResizing,
@@ -4879,6 +4911,7 @@ function SessionPane({
   onOpenConfigPanel,
   onOpenDataLinkPanel,
   onOpenFilesPanel,
+  onOpenXhsWorkbench,
   onQueryChange,
   onToggleCollapse,
   onSelectSession,
@@ -4912,6 +4945,7 @@ function SessionPane({
               activeConfigPanel={activeConfigPanel}
               activeDataLinkPanel={activeDataLinkPanel}
               activeFilesPanel={activeFilesPanel}
+              activeXhsWorkbench={activeXhsWorkbench}
               filteredSessions={filteredSessions}
               query={query}
               sessionCount={sessionCount}
@@ -4924,6 +4958,7 @@ function SessionPane({
               onOpenConfigPanel={onOpenConfigPanel}
               onOpenDataLinkPanel={onOpenDataLinkPanel}
               onOpenFilesPanel={onOpenFilesPanel}
+              onOpenXhsWorkbench={onOpenXhsWorkbench}
               onQueryChange={onQueryChange}
               onToggleCollapse={onToggleCollapse}
               onSelectSession={onSelectSession}
@@ -4970,6 +5005,7 @@ function SessionPane({
         activeConfigPanel={activeConfigPanel}
         activeDataLinkPanel={activeDataLinkPanel}
         activeFilesPanel={activeFilesPanel}
+        activeXhsWorkbench={activeXhsWorkbench}
         filteredSessions={filteredSessions}
         query={query}
         sessionCount={sessionCount}
@@ -4982,6 +5018,7 @@ function SessionPane({
         onOpenConfigPanel={onOpenConfigPanel}
         onOpenDataLinkPanel={onOpenDataLinkPanel}
         onOpenFilesPanel={onOpenFilesPanel}
+        onOpenXhsWorkbench={onOpenXhsWorkbench}
         onQueryChange={onQueryChange}
         onToggleCollapse={onToggleCollapse}
         onSelectSession={onSelectSession}
@@ -5009,6 +5046,7 @@ function SessionPaneContent({
   activeConfigPanel,
   activeDataLinkPanel,
   activeFilesPanel,
+  activeXhsWorkbench,
   filteredSessions,
   query,
   sessionCount,
@@ -5021,6 +5059,7 @@ function SessionPaneContent({
   onOpenConfigPanel,
   onOpenDataLinkPanel,
   onOpenFilesPanel,
+  onOpenXhsWorkbench,
   onQueryChange,
   onToggleCollapse,
   onSelectSession,
@@ -5038,6 +5077,7 @@ function SessionPaneContent({
     activeConfigPanel,
     activeDataLinkPanel,
     activeFilesPanel,
+    activeXhsWorkbench,
     capabilitiesReady,
     supportsFiles: hasCapability("files"),
     supportsKnowledge: isResourcePanelSupported("kb"),
@@ -5052,6 +5092,10 @@ function SessionPaneContent({
     }
     if (action.type === "datalink") {
       onOpenDataLinkPanel();
+      return;
+    }
+    if (action.type === "xhs-workbench") {
+      onOpenXhsWorkbench();
       return;
     }
     onOpenConfigPanel(action.panel);
@@ -7421,9 +7465,11 @@ function ResourceNavCard({
           {group.statusLabel}
         </span>
       ) : null}
-      <span className="min-w-12 shrink-0 text-right tabular text-[10px] leading-snug text-muted-light">
-        {group.summary}
-      </span>
+      {group.summary ? (
+        <span className="min-w-12 shrink-0 text-right tabular text-[10px] leading-snug text-muted-light">
+          {group.summary}
+        </span>
+      ) : null}
       <span className="shrink-0 text-muted-light transition-colors duration-200 group-hover:text-foreground">
         <ChevronIcon direction="right" />
       </span>
@@ -7436,6 +7482,14 @@ function WorkspaceResourceIcon({
 }: {
   icon: WorkspaceResourceNavGroup["icon"] | "models";
 }) {
+  if (icon === "xhs-workbench") {
+    return (
+      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="5" y="3" width="14" height="18" rx="2" />
+        <path d="M9 8h6M9 12h6m-6 4h3" />
+      </svg>
+    );
+  }
   if (icon === "database") {
     return (
       <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">

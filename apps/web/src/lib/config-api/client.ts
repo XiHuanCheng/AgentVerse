@@ -29,6 +29,11 @@ import type {
   SkillDto,
   TraceDagDto,
   WorkspaceConfigDto,
+  XhsAssistInput,
+  XhsAssistResult,
+  XhsDiscoveryConfigDto,
+  XhsDiscoverySearchDto,
+  XhsWorkbenchDto,
 } from "./types";
 import { ConfigApiError as ConfigApiErrorClass } from "./types";
 
@@ -163,6 +168,43 @@ function queryString(params: URLSearchParams): string {
 }
 
 export const configApi = {
+  getXhsWorkbench(signal?: AbortSignal): Promise<XhsWorkbenchDto> {
+    return requestEnvelope("/api/v1/xhs-workbench", { cache: "no-store", signal });
+  },
+
+  saveXhsWorkbench(workbench: XhsWorkbenchDto): Promise<XhsWorkbenchDto> {
+    return requestEnvelope("/api/v1/xhs-workbench", {
+      method: "PUT",
+      body: JSON.stringify(workbench),
+    });
+  },
+
+  assistXhs(input: XhsAssistInput): Promise<XhsAssistResult> {
+    return requestEnvelope("/api/v1/xhs-workbench/assist", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  getXhsDiscoveryConfig(signal?: AbortSignal): Promise<XhsDiscoveryConfigDto> {
+    return requestEnvelope("/api/v1/xhs-workbench/discovery/config", { cache: "no-store", signal });
+  },
+
+  saveXhsDiscoveryConfig(apiKey: string): Promise<XhsDiscoveryConfigDto> {
+    return requestEnvelope("/api/v1/xhs-workbench/discovery/config", {
+      method: "PUT",
+      body: JSON.stringify({ apiKey }),
+    });
+  },
+
+  searchXhsDiscovery(keyword: string, signal?: AbortSignal): Promise<XhsDiscoverySearchDto> {
+    return requestEnvelope("/api/v1/xhs-workbench/discovery/search", {
+      method: "POST",
+      body: JSON.stringify({ keyword }),
+      signal,
+    });
+  },
+
   register(body: { displayName?: string; email: string; password: string }): Promise<{
     user: { id: string; email?: string; displayName?: string };
     workspace: { id: string; name?: string };

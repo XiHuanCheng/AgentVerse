@@ -7,6 +7,7 @@ import {
   truncateThinkingPreview,
 } from "../step-tool-summary";
 import { createInitialLiveRun } from "../live-run-state";
+import { createTranslator } from "../../../i18n/translate";
 
 describe("step-tool-summary", () => {
   it("shows thinking preview before tool summary when thinking exists", () => {
@@ -87,5 +88,29 @@ describe("step-tool-summary", () => {
     });
 
     expect(summaries[0]?.label).toBe("Ask user");
+  });
+
+  it("gives the finding verification step a readable label without hiding its failure", () => {
+    const [summary] = buildStepToolSummaries({
+      toolCalls: [{ id: "call-claims", function: { name: "analysis_requirements_commit" } }],
+      liveRun: {
+        ...createInitialLiveRun(),
+        toolCalls: [{
+          id: "call-claims",
+          name: "analysis_requirements_commit",
+          status: "failed",
+          startedAtMs: 10,
+          finishedAtMs: 11,
+        }],
+      },
+      isActive: false,
+      t: createTranslator("zh-CN"),
+    });
+
+    expect(summary).toMatchObject({
+      label: "核对并记录分析结论",
+      status: "failed",
+      durationLabel: "1ms",
+    });
   });
 });
