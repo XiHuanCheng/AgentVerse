@@ -7,7 +7,7 @@ import type { DataArtifact } from "./data-task-state";
 
 export type ArtifactExportBusy = "whole" | ArtifactExportFormat | "job" | null;
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
+export function triggerBlobDownload(blob: Blob, filename: string): void {
   if (typeof document === "undefined") return;
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");

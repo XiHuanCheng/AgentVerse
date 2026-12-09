@@ -100,6 +100,7 @@ describe("session pane ui conventions", () => {
       activeConfigPanel: null,
       activeDataLinkPanel: false,
       activeFilesPanel: false,
+      activeXhsWorkbench: true,
       capabilitiesReady: true,
       supportsFiles: true,
       supportsKnowledge: true,
@@ -108,6 +109,7 @@ describe("session pane ui conventions", () => {
     });
 
     expect(groups.map((group) => group.title)).toEqual([
+      "Xiaohongshu Workbench",
       "Data Sources",
       "Data Link",
       "Knowledge",
@@ -116,29 +118,34 @@ describe("session pane ui conventions", () => {
       "Assets",
     ]);
     expect(groups[0]).toMatchObject({
+      id: "xhs-workbench",
+      action: { type: "xhs-workbench" },
+      active: true,
+    });
+    expect(groups.find((group) => group.id === "data-sources")).toMatchObject({
       summary: "1",
       action: { type: "config", panel: "db" },
       active: false,
     });
-    expect(groups[1]).toMatchObject({
+    expect(groups.find((group) => group.id === "data-link")).toMatchObject({
       title: "Data Link",
       summary: "1",
       action: { type: "datalink" },
       active: false,
     });
-    expect(groups[4]).toMatchObject({
+    expect(groups.find((group) => group.id === "models")).toMatchObject({
       title: "Models",
       summary: "1",
       action: { type: "config", panel: "llm" },
       active: false,
     });
-    expect(groups[5]).toMatchObject({
+    expect(groups.find((group) => group.id === "assets")).toMatchObject({
       title: "Assets",
       summary: "7",
       action: { type: "assets" },
       active: false,
     });
-    expect(groups[3]).toMatchObject({
+    expect(groups.find((group) => group.id === "agent-tools")).toMatchObject({
       title: "Agent Tools",
       summary: "3",
       action: { type: "config", panel: "mcp" },
@@ -160,6 +167,7 @@ describe("session pane ui conventions", () => {
       activeConfigPanel: null,
       activeDataLinkPanel: false,
       activeFilesPanel: false,
+      activeXhsWorkbench: false,
       capabilitiesReady: true,
       supportsFiles: true,
       supportsKnowledge: true,
@@ -167,7 +175,7 @@ describe("session pane ui conventions", () => {
       supportsSkills: true,
     });
 
-    expect(groups[0]).toMatchObject({
+    expect(groups.find((group) => group.id === "data-sources")).toMatchObject({
       title: "Data Sources",
       summary: "1",
     });
@@ -181,6 +189,7 @@ describe("session pane ui conventions", () => {
       activeConfigPanel: "kb",
       activeDataLinkPanel: false,
       activeFilesPanel: false,
+      activeXhsWorkbench: false,
       capabilitiesReady: true,
       supportsFiles: false,
       supportsKnowledge: false,
@@ -188,29 +197,28 @@ describe("session pane ui conventions", () => {
       supportsSkills: true,
     });
 
-    const dataSources = groups[0];
-    const assets = groups[5];
-    const knowledge = groups[2];
-    expect(dataSources.summary).toBe("0");
+    const dataSources = groups.find((group) => group.id === "data-sources");
+    const assets = groups.find((group) => group.id === "assets");
+    const knowledge = groups.find((group) => group.id === "knowledge");
+    expect(dataSources).toMatchObject({ summary: "0" });
     expect(assets).toMatchObject({
       title: "Assets",
       summary: "0",
       statusLabel: "Backend unsupported",
     });
-    expect(knowledge.active).toBe(true);
-    expect(knowledge.statusLabel).toBe("Backend unsupported");
+    expect(knowledge).toMatchObject({ active: true, statusLabel: "Backend unsupported" });
     expect(groups.map((group) => group.statusLabel).filter(Boolean)).toEqual([
       "Backend unsupported",
       "Backend unsupported",
     ]);
   });
 
-  it("does not force the task console open on initial load", () => {
+  it("offers a file sidebar entry when the preview is closed", () => {
     const source = dataTasksPageSource();
 
-    expect(source).toContain(
-      "const [userRightPanelOpen, setUserRightPanelOpen] = useState(false);",
-    );
+    expect(source).toContain("!filePreviewBlocked && filePreview.isOpen");
+    expect(source).toContain("onOpenFileSidebar={showFilePreview ? undefined : () => setFileSidebarOpen(true)}");
+    expect(source).not.toMatch(/TaskConsolePanel|TaskConsoleDrawer|ChatOpenConsoleButton/);
   });
 
   it("moves schema preview from db settings into the chat header", () => {

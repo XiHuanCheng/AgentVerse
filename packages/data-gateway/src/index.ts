@@ -74,6 +74,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export { createDemoDuckDbConfig, demoDuckDbPath } from "./demo-duckdb.js";
+export { parseLocalDatasetCsv, readLocalDatasetXlsx } from "./adapters/local-dataset-adapters.js";
 
 export type {
   AdapterExecutionInput,

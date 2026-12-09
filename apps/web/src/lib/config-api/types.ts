@@ -330,6 +330,14 @@ export type ConversationMessageDto = {
   createdAt: string;
 };
 
+export type SessionMessageVote = "like" | "dislike";
+
+export type SessionMessageFeedback = {
+  messageId: string;
+  vote: SessionMessageVote;
+  updatedAt: string;
+};
+
 export type ConversationSummaryDto = {
   id: string;
   sourceRunId?: string;
@@ -597,6 +605,7 @@ export type SessionListItemDto = {
   updatedAt?: string;
   lastMessageAt?: string;
   activeRun?: SessionActiveRunDto | null;
+  taskTemplate?: "shop-review-demo";
 };
 
 export type SessionListResponseDto = {
@@ -691,6 +700,127 @@ export type QueryHistoryItemDto = {
 
 export type QueryHistoryListResponseDto = {
   queries: QueryHistoryItemDto[];
+};
+
+export type XhsProductDto = {
+  id: string;
+  name: string;
+  category: string;
+  audience: string;
+  sellingPoints: string;
+  price: string;
+  scenes: string;
+  evidence: string;
+};
+
+export type XhsSampleStatus = "candidate" | "selected" | "discarded";
+
+export type XhsDiscoveryConfigDto = { configured: boolean; provider?: "qovia" };
+
+export type XhsDiscoveryNoteDto = {
+  id: string;
+  title: string;
+  url: string;
+  author: string;
+  authorId: string;
+  publishedOn: string;
+  likes: number | null;
+  collections: number | null;
+  comments: number | null;
+  followers: number | null;
+  sourceText?: string;
+};
+
+export type XhsDiscoverySearchDto = { notes: XhsDiscoveryNoteDto[]; incompleteFollowers: number };
+
+export type XhsSampleDto = {
+  id: string;
+  productId: string;
+  title: string;
+  url: string;
+  author: string;
+  publishedOn: string;
+  notes: string;
+  status: XhsSampleStatus;
+  rejectionReason: string;
+  followers: number;
+  likes: number;
+  collections: number;
+  comments: number;
+  intentSignal: string;
+  coverText: string;
+  sourceText: string;
+  contentType: string;
+};
+
+export type XhsStage = "samples" | "decode" | "rewrite" | "publish" | "backfill" | "diagnose";
+
+export type XhsThresholdsDto = { viewsGood: number; viewsFair: number; ctrGood: number; ctrFair: number };
+
+export type XhsRunDto = {
+  id: string;
+  sampleId: string;
+  breakdown: {
+    topic: string;
+    title: string;
+    cover: string;
+    body: string;
+    comments: string;
+    transfer: string;
+  };
+  draft: {
+    axis: "product" | "audience" | "scene";
+    direction: string;
+    title: string;
+    coverText: string;
+    body: string;
+    editReason: string;
+  };
+  publication: {
+    checks: { experience: boolean; claims: boolean; originality: boolean };
+    state: "draft" | "finalized" | "published";
+    url: string;
+    publishedOn: string;
+    reviewNotes: string;
+  };
+  metrics: {
+    exposure: number;
+    views: number;
+    likes: number;
+    collections: number;
+    comments: number;
+    leads: number;
+    capturedOn: string;
+  } | null;
+  metricSource?: { kind: "historical-replay"; title: string; url: string };
+  decision: "pending" | "amplify" | "iterate" | "reuse" | "stop";
+  decisionNotes: string;
+};
+
+export type XhsWorkbenchDto = {
+  revision: number;
+  state: {
+    activeProductId: string | null;
+    products: XhsProductDto[];
+    samples: XhsSampleDto[];
+    runs: XhsRunDto[];
+    settings: { thresholds: XhsThresholdsDto; rules: Record<XhsStage, string[]> };
+  };
+};
+
+export type XhsAssistInput = {
+  operation: "decode" | "rewrite" | "review";
+  sampleId: string;
+  runId?: string;
+  key?: keyof XhsRunDto["breakdown"];
+  axis?: XhsRunDto["draft"]["axis"];
+  direction?: string;
+};
+
+export type XhsAssistResult = {
+  breakdown?: Partial<XhsRunDto["breakdown"]>;
+  draft?: Pick<XhsRunDto["draft"], "title" | "coverText" | "body">;
+  review?: string;
 };
 
 export type ArtifactDto = {

@@ -49,6 +49,7 @@ export function SessionArtifactsRestore({
                     title: artifact.name,
                     file_id: artifact.fileId,
                     download_url: artifact.downloadUrl,
+                    mime_type: artifact.mimeType,
                     preview_json: artifact.preview_json,
                     preview_available:
                       artifact.preview_json !== undefined && artifact.preview_json !== null

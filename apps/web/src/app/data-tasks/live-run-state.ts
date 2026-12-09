@@ -1511,7 +1511,7 @@ export function mergeArtifactDetail(
 
 /** Builds inline artifact detail from REST preview JSON or stream preview_json. */
 export function artifactDetailFromPreview(
-  artifact: Pick<DataArtifact, "type" | "kind" | "title">,
+  artifact: Pick<DataArtifact, "type" | "kind" | "title" | "detail" | "sourcePath">,
   preview: unknown,
 ): ArtifactDetail | undefined {
   const previewRecord = recordValue(preview);
@@ -1526,6 +1526,13 @@ export function artifactDetailFromPreview(
         : artifact.type === "report"
           ? "markdown"
           : artifact.type);
+
+  const filePath = artifact.detail?.type === "file"
+    ? artifact.detail.path
+    : artifact.sourcePath ?? artifact.title;
+  if (isHtmlArtifact(backendType, stringValue(payloadRecord?.path) ?? filePath, payloadRecord)) {
+    return parseFileArtifactDetail(payload, filePath, true);
+  }
 
   const tablePreview = parseTablePreview(payload);
   if (backendType === "table" || tablePreview) {
@@ -1542,19 +1549,7 @@ export function artifactDetailFromPreview(
   }
 
   if (backendType === "file") {
-    const filePath = stringValue(payloadRecord?.path) ?? artifact.title;
-    const fileSize = numberValue(payloadRecord?.size);
-    const fileMtime = stringValue(payloadRecord?.mtime);
-    const fileTool = stringValue(payloadRecord?.tool);
-    const fileContent = stringValue(payloadRecord?.content);
-    return {
-      type: "file",
-      path: filePath,
-      ...(fileSize !== undefined ? { size: fileSize } : {}),
-      ...(fileMtime ? { mtime: fileMtime } : {}),
-      ...(fileTool ? { tool: fileTool } : {}),
-      ...(fileContent ? { content: fileContent } : {}),
-    };
+    return parseFileArtifactDetail(payload, filePath);
   }
 
   const textContent =
@@ -1582,6 +1577,40 @@ export function artifactDetailFromPreview(
   return undefined;
 }
 
+const htmlFileExtension = /\.html?$/iu;
+
+function isHtmlArtifact(
+  type: string | undefined,
+  path: string,
+  metadata: Record<string, unknown> | null | undefined,
+): boolean {
+  const mime = stringValue(metadata?.mime_type) ?? stringValue(metadata?.mimeType);
+  return type === "html" || (type === "file" && (
+    htmlFileExtension.test(path) || mime?.split(";", 1)[0].trim().toLowerCase() === "text/html"
+  ));
+}
+
+function parseFileArtifactDetail(
+  preview: unknown,
+  fallbackPath: string,
+  html = false,
+): Extract<ArtifactDetail, { type: "file" }> {
+  const record = recordValue(preview);
+  const path = stringValue(record?.path) ?? fallbackPath;
+  const size = numberValue(record?.size);
+  const mtime = stringValue(record?.mtime);
+  const tool = stringValue(record?.tool);
+  const content = stringValue(record?.content) ?? stringValue(record?.body) ?? stringValue(preview);
+  return {
+    type: "file",
+    path: html && !htmlFileExtension.test(path) ? `${path}.html` : path,
+    ...(size !== undefined ? { size } : {}),
+    ...(mtime ? { mtime } : {}),
+    ...(tool ? { tool } : {}),
+    ...(content ? { content } : {}),
+  };
+}
+
 function parseArtifactFromCustom(value: Record<string, unknown>): DataArtifact {
   const id =
     stringValue(value.id) ??
@@ -1603,8 +1632,15 @@ function parseArtifactFromCustom(value: Record<string, unknown>): DataArtifact {
   let detail: DataArtifact["detail"];
   let summary = stringValue(value.summary) ?? stringValue(value.description);
 
-  const tablePreview = parseTablePreview(preview);
-  if (backendType === "table" || tablePreview) {
+  const html = isHtmlArtifact(backendType, sourcePath ?? title, previewRecord) ||
+    isHtmlArtifact(backendType, sourcePath ?? title, value);
+  const tablePreview = html ? null : parseTablePreview(preview);
+  if (html) {
+    type = "file";
+    kind = "file";
+    detail = parseFileArtifactDetail(preview, title, true);
+    summary = summary ?? `File ${detail.path}`;
+  } else if (backendType === "table" || tablePreview) {
     type = "dataset";
     kind = "csv";
     if (tablePreview) {
@@ -1624,7 +1660,7 @@ function parseArtifactFromCustom(value: Record<string, unknown>): DataArtifact {
     kind = "chart";
     detail = parseChartPreview(preview) ?? undefined;
     summary = summary ?? "Chart output";
-  } else if (backendType === "markdown" || backendType === "html") {
+  } else if (backendType === "markdown") {
     type = "report";
     kind = "memo";
     const reportContent =
@@ -1641,24 +1677,12 @@ function parseArtifactFromCustom(value: Record<string, unknown>): DataArtifact {
   } else if (backendType === "file") {
     type = "file";
     kind = "file";
-    const filePath = stringValue(previewRecord?.path) ?? title;
-    const fileSize = numberValue(previewRecord?.size);
-    const fileMtime = stringValue(previewRecord?.mtime);
-    const fileTool = stringValue(previewRecord?.tool);
-    const fileContent = stringValue(previewRecord?.content);
-    detail = {
-      type: "file",
-      path: filePath,
-      ...(fileSize !== undefined ? { size: fileSize } : {}),
-      ...(fileMtime ? { mtime: fileMtime } : {}),
-      ...(fileTool ? { tool: fileTool } : {}),
-      ...(fileContent ? { content: fileContent } : {}),
-    };
+    detail = parseFileArtifactDetail(preview, title);
     summary =
       summary ??
-      (fileSize !== undefined
-        ? `File ${filePath}（${fileSize.toLocaleString()} bytes）`
-        : `File ${filePath}`);
+      (detail.size !== undefined
+        ? `File ${detail.path}（${detail.size.toLocaleString()} bytes）`
+        : `File ${detail.path}`);
   }
 
   const versionNumber = numberValue(value.version);

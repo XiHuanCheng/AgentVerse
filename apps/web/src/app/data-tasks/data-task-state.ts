@@ -6,9 +6,12 @@ import {
 } from "./workspace-layout";
 import type { EvidenceRef } from "@datafoundry/contracts";
 import type { TranslateFn } from "../../i18n/types";
+import type { SessionListItemDto } from "../../lib/config-api/types";
 
 export type ArtifactKind = "chart" | "csv" | "memo" | "dashboard" | "file";
 export type DataArtifactType = "dataset" | "chart" | "sql" | "report" | "file";
+// Match the default workspace upload limit when loading previews into memory.
+export const FILE_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
 export type ChartArtifactType = "bar" | "line" | "pie";
 export type ChartArtifactPoint = { label: string; value: number };
 export type ChartArtifactSeries = {
@@ -78,6 +81,7 @@ const toolDisplayTitles: Record<string, string> = {
   inspect_schema: "Inspect data source schema",
   preview_table: "Preview table",
   run_sql_readonly: "Run SQL query",
+  analysis_requirements_commit: "Verify and record findings",
   retrieve_knowledge: "Retrieve knowledge",
   read_file: "Read file",
   edit_file: "Edit file",
@@ -269,6 +273,7 @@ export interface ChatSession {
   threadId: string;
   title: string;
   titleSource?: ChatSessionTitleSource;
+  taskTemplate?: SessionListItemDto["taskTemplate"];
   createdAt: number;
   updatedAt?: number;
   lastMessageAt?: number;
@@ -312,7 +317,7 @@ function newThreadId(): string {
   return createClientId("thread");
 }
 
-export function createChatSession(title = "New data task"): ChatSession {
+export function createChatSession(title = "New data task", taskTemplate?: ChatSession["taskTemplate"]): ChatSession {
   const threadId = newThreadId();
   const now = Date.now();
   return {
@@ -320,6 +325,7 @@ export function createChatSession(title = "New data task"): ChatSession {
     threadId,
     title,
     titleSource: "default",
+    ...(taskTemplate ? { taskTemplate } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -412,6 +418,7 @@ export type ServerChatSessionDto = {
   id?: string;
   sessionId?: string;
   threadId?: string;
+  taskTemplate?: SessionListItemDto["taskTemplate"];
   title?: string;
   titleSource?: ChatSessionTitleSource | string;
   createdAt?: string;
@@ -441,6 +448,7 @@ export function serverSessionDtoToChatSession(dto: ServerChatSessionDto): ChatSe
     threadId,
     title: normalizeSessionTitle(dto.title ?? "") || "New data task",
     titleSource: normalizeTitleSource(dto.titleSource),
+    ...(dto.taskTemplate === "shop-review-demo" ? { taskTemplate: dto.taskTemplate } : {}),
     createdAt,
     updatedAt,
     lastMessageAt: timestampFromIso(dto.lastMessageAt, updatedAt),
@@ -464,8 +472,10 @@ export function mergeServerChatSessions(
     const local = localById.get(server.id) ?? localByThreadId.get(server.threadId);
     if (!local) return server;
     matchedLocalIds.add(local.id);
+    const taskTemplate = server.taskTemplate ?? local.taskTemplate;
     return {
       ...server,
+      ...(taskTemplate ? { taskTemplate } : {}),
       pinned: local.pinned,
       pinnedAt: local.pinnedAt,
       config: local.config,

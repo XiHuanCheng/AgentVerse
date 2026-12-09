@@ -34,6 +34,8 @@ export type UploadedFile = {
   mimeType: string;
 };
 
+type NamedUploadedFile = UploadedFile & { fieldName: string };
+
 export type ParsedSkillUpload = {
   allowedTools: string[];
   description: string;
@@ -98,10 +100,10 @@ export const readMultipartUpload = (request: IncomingMessage): Promise<{ fields:
 export const readMultipartFiles = (
   request: IncomingMessage,
   options: { maxFiles?: number; maxFileBytes?: number; maxTotalBytes?: number } = {}
-): Promise<{ fields: Record<string, string>; files: UploadedFile[] }> =>
+): Promise<{ fields: Record<string, string>; files: NamedUploadedFile[] }> =>
   new Promise((resolve, reject) => {
     const fields: Record<string, string> = {};
-    const files: UploadedFile[] = [];
+    const files: NamedUploadedFile[] = [];
     let failed = false;
     let totalBytes = 0;
     const maxFiles = options.maxFiles ?? 20;
@@ -118,7 +120,7 @@ export const readMultipartFiles = (
       failed = true;
       reject(new Error("UPLOAD_FILE_COUNT_EXCEEDED"));
     });
-    parser.on("file", (_name, stream, info) => {
+    parser.on("file", (fieldName, stream, info) => {
       const chunks: Buffer[] = [];
       let size = 0;
       stream.on("limit", () => {
@@ -139,6 +141,7 @@ export const readMultipartFiles = (
       stream.on("end", () => {
         if (!failed && size > 0) {
           files.push({
+            fieldName,
             content: Buffer.concat(chunks),
             filename: decodeMultipartFilename(info.filename),
             mimeType: info.mimeType

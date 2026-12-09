@@ -18,7 +18,7 @@ import {
 } from "@copilotkit/react-core/v2";
 import type { EvidenceRef } from "@datafoundry/contracts";
 import nextDynamic from "next/dynamic";
-import { Children, cloneElement, isValidElement, useCallback, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useCallback, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ComponentType, MouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { z } from "zod";
 import {
@@ -39,6 +39,7 @@ import {
   emptyPerRunSelection,
   fileMentionFromArtifact,
   fileMentionFromWorkspaceAsset,
+  FILE_PREVIEW_MAX_BYTES,
   filterWorkspaceAssetFiles,
   getEnabledLlmItems,
   hasCapability,
@@ -126,15 +127,9 @@ import {
   removeEvidenceRef,
   uniqueEvidenceRefs,
 } from "./evidence";
-// Heavy, first-paint-invisible panels are loaded on demand to keep them (and
-// their transitive deps, notably TaskConsole + recharts) out of the /data-tasks
-// first-compile module graph.
-const TaskConsolePanel = nextDynamic(
-  () => import("./components/task-console/TaskConsolePanel").then((m) => m.TaskConsolePanel),
-  { ssr: false, loading: () => null },
-);
-const TaskConsoleDrawer = nextDynamic(
-  () => import("./components/task-console/TaskConsoleDrawer").then((m) => m.TaskConsoleDrawer),
+// Keep file viewers out of the initial chat bundle.
+const WorkspaceFilePreview = nextDynamic(
+  () => import("./components/task-console/WorkspaceFilePreview").then((m) => m.WorkspaceFilePreview),
   { ssr: false, loading: () => null },
 );
 const TraceOverlay = nextDynamic(
@@ -147,6 +142,10 @@ const WorkspaceFileAssetsPanel = nextDynamic(
 );
 const DataLinkPanel = nextDynamic(
   () => import("./components/DataLinkPanel").then((m) => m.DataLinkPanel),
+  { ssr: false, loading: () => null },
+);
+const XhsWorkbenchPanel = nextDynamic(
+  () => import("./components/XhsWorkbenchPanel"),
   { ssr: false, loading: () => null },
 );
 const DatasourceSchemaPreviewPopover = nextDynamic(
@@ -167,6 +166,17 @@ const DatasourceTypeGallery = nextDynamic(
 );
 import { DatasourceTypeIcon } from "./components/DatasourceTypeIcon";
 import { DataTaskChatInput } from "./components/chat/DataTaskChatInput";
+import {
+  MockOperationsTranscript,
+  useMockOperations,
+} from "./components/chat/MockOperationsChat";
+import { ShopReviewConversation } from "./components/chat/ShopReviewConversation";
+import { ShopReviewDemoConversation } from "./components/chat/ShopReviewDemoConversation";
+import { ChatMessageAvatar, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback } from "./components/chat/ChatMessageMeta";
+import type { WorkspacePreviewTab } from "./components/task-console/WorkspaceFilePreview";
+import { useFilePreviewTabs } from "./use-file-preview-tabs";
+import type { MockOperationsReportDto } from "../../lib/config-api/mock-operations";
+import type { ShopReviewReport } from "../../lib/config-api/shop-review";
 import { QuickStartGuide } from "./components/guide/QuickStartGuide";
 import {
   createChatStopHandler,
@@ -234,11 +244,6 @@ import {
 } from "./data-task-identity";
 import type { LiveRun } from "./live-run-state";
 import {
-  buildProcessToolGroups,
-  processToolGroupsEqual,
-  type ProcessToolGroup,
-} from "./process-tool-groups";
-import {
   buildCollapsedStepSummary,
   buildStepToolSummaries,
   buildToolChipSummaries,
@@ -256,7 +261,6 @@ import {
   LEFT_PANEL_MAX_WIDTH,
   LEFT_PANEL_MIN_WIDTH,
   maxDockableRightPanelWidth,
-  resolveSidebarExpandPreferences,
   RIGHT_PANEL_MIN_WIDTH,
 } from "./workspace-layout";
 import { usePanelResize } from "./hooks/use-panel-resize";
@@ -1065,23 +1069,18 @@ function DataTaskWorkspace({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<TaskSelection>(null);
-  const [toolGroups, setToolGroups] = useState<ProcessToolGroup[]>([]);
-  const [artifactFocusId, setArtifactFocusId] = useState<string | null>(null);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
-  const [isConsoleDrawerOpen, setIsConsoleDrawerOpen] = useState(false);
   const [userSidebarCollapsed, setUserSidebarCollapsed] = useState(false);
-  const [userRightPanelOpen, setUserRightPanelOpen] = useState(false);
-  // Sessions where the user explicitly closed the task console; suppresses the
-  // "auto-open on first question" behavior for that session only.
-  const [rightPanelDismissedSessions, setRightPanelDismissedSessions] = useState<
-    Set<string>
-  >(() => new Set());
   const [configPanel, setConfigPanel] = useState<WorkspaceConfigPanelKey | null>(
     null,
   );
   const [workspaceFilesPanelOpen, setWorkspaceFilesPanelOpen] = useState(false);
   const [dataLinkPanelOpen, setDataLinkPanelOpen] = useState(false);
+  const [xhsWorkbenchOpen, setXhsWorkbenchOpen] = useState(false);
+  const [focusedRectificationId, setFocusedRectificationId] = useState<string>();
   const [workspaceFileAssets, setWorkspaceFileAssets] = useState<FileAssetRefDto[]>([]);
+  const localFileInput = useRef<HTMLInputElement>(null);
+  const [localFileError, setLocalFileError] = useState<{ sessionId: string; message: string }>();
   const [promotedArtifactIds, setPromotedArtifactIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -1115,6 +1114,17 @@ function DataTaskWorkspace({
   const stopActiveChatRunRef = useRef<(() => void) | undefined>(undefined);
   const [chatColumnWidth, setChatColumnWidth] = useState(1280);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
+
+  const activeSession = sessions.find((session) => session.id === activeSessionId) ?? sessions[0] ?? null;
+  const activeThreadId = activeSession?.threadId;
+  const {
+    current: filePreview,
+    openTabs: openFileTabs,
+    activate: activateFileTab,
+    closeTab: closeFileTab,
+    setSidebarOpen: setFileSidebarOpen,
+    clearSession: clearSessionFilePreview,
+  } = useFilePreviewTabs(activeThreadId);
 
   useEffect(() => {
     setLayoutHydrated(true);
@@ -1156,12 +1166,13 @@ function DataTaskWorkspace({
     setSelectedEvidenceRefs([]);
   }, []);
 
-  const sidePanelOpen = Boolean(configPanel) || workspaceFilesPanelOpen || dataLinkPanelOpen;
+  const filePreviewBlocked = Boolean(configPanel) || dataLinkPanelOpen || xhsWorkbenchOpen;
+  const showFilePreview = !filePreviewBlocked && filePreview.isOpen;
   const {
     containerRef: gridRef,
     viewportWidth: workspaceViewportWidth,
     isViewportResizing,
-  } = useWorkspaceViewportWidth(!sidePanelOpen);
+  } = useWorkspaceViewportWidth(!filePreviewBlocked);
 
   const {
     width: leftPanelWidth,
@@ -1169,7 +1180,7 @@ function DataTaskWorkspace({
     onResizeStart: onLeftPanelResizeStart,
     resetWidth: resetLeftPanelWidth,
   } = useLeftPanelResize({
-    enabled: !configPanel && !workspaceFilesPanelOpen && !dataLinkPanelOpen && !userSidebarCollapsed,
+    enabled: !filePreviewBlocked && !userSidebarCollapsed,
   });
 
   // Cap the right panel drag to what still fits *alongside the current left
@@ -1188,7 +1199,7 @@ function DataTaskWorkspace({
     onResizeStart: onRightPanelResizeStart,
     resetWidth: resetRightPanelWidth,
   } = usePanelResize({
-    enabled: !configPanel && !workspaceFilesPanelOpen && !dataLinkPanelOpen,
+    enabled: !filePreviewBlocked,
     maxWidth: rightPanelDockableMaxWidth,
   });
 
@@ -1196,19 +1207,14 @@ function DataTaskWorkspace({
     sidebarCollapsed,
     rightPanelOpen,
     isAutoLayout,
-    canDockRightPanel,
   } = useWorkspaceResponsiveLayout({
     viewportWidth: workspaceViewportWidth,
     userSidebarCollapsed,
-    userRightPanelOpen,
+    userRightPanelOpen: showFilePreview,
     rightPanelWidth,
     leftPanelWidth,
-    enabled: !sidePanelOpen && layoutHydrated,
+    enabled: !filePreviewBlocked && layoutHydrated,
   });
-
-  const isRightConsoleVisible =
-    !sidePanelOpen &&
-    ((canDockRightPanel && rightPanelOpen) || isConsoleDrawerOpen);
 
   useEffect(() => {
     if (workspaceViewportWidth > 0) {
@@ -1216,82 +1222,19 @@ function DataTaskWorkspace({
     }
   }, [workspaceViewportWidth]);
 
-  const openTaskConsole = useCallback(() => {
-    // Console and left config/files/data-link panels share the center+right
-    // column — dismiss the side panel so the console can actually appear.
-    setConfigPanel(null);
-    setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
-    if (activeSessionId) {
-      setRightPanelDismissedSessions((current) => {
-        if (!current.has(activeSessionId)) return current;
-        const next = new Set(current);
-        next.delete(activeSessionId);
-        return next;
-      });
-    }
-    if (canDockRightPanel) {
-      setUserRightPanelOpen(true);
-      return;
-    }
-    setIsConsoleDrawerOpen(true);
-  }, [activeSessionId, canDockRightPanel]);
-
-  const toggleSidebar = useCallback(() => {
-    if (sidebarCollapsed) {
-      const next = resolveSidebarExpandPreferences({
-        viewportWidth: workspaceViewportWidth,
-        userRightPanelOpen,
-        rightPanelWidth,
-        leftPanelWidth,
-      });
-      setUserSidebarCollapsed(next.userSidebarCollapsed);
-      setUserRightPanelOpen(next.userRightPanelOpen);
-      return;
-    }
-    setUserSidebarCollapsed(true);
-  }, [
-    sidebarCollapsed,
-    workspaceViewportWidth,
-    userRightPanelOpen,
-    rightPanelWidth,
-    leftPanelWidth,
-  ]);
-
-  const closeTaskConsole = useCallback(() => {
-    if (activeSessionId) {
-      setRightPanelDismissedSessions((current) => {
-        if (current.has(activeSessionId)) return current;
-        const next = new Set(current);
-        next.add(activeSessionId);
-        return next;
-      });
-    }
-    // Drop selection so reopening lands on Overview instead of a stale Details tab.
-    setSelection(null);
-    setArtifactFocusId(null);
-    if (canDockRightPanel) {
-      setUserRightPanelOpen(false);
-      return;
-    }
-    setIsConsoleDrawerOpen(false);
-  }, [canDockRightPanel, activeSessionId]);
-
-  const handleToolGroupsChange = useCallback((nextGroups: ProcessToolGroup[]) => {
-    setToolGroups((current) =>
-      processToolGroupsEqual(current, nextGroups) ? current : nextGroups,
-    );
-  }, []);
+  const toggleSidebar = useCallback(() => setUserSidebarCollapsed(!sidebarCollapsed), [sidebarCollapsed]);
 
   const openConfigPanel = useCallback((panel: WorkspaceConfigPanelKey) => {
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     setConfigPanel((current) => (current === panel ? null : panel));
   }, []);
 
   const openWorkspaceFilesPanel = useCallback(() => {
     setConfigPanel(null);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     setWorkspaceFilesPanelOpen((open) => !open);
   }, []);
 
@@ -1302,6 +1245,7 @@ function DataTaskWorkspace({
   const openDataLinkPanel = useCallback(() => {
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     setDataLinkPanelOpen((open) => !open);
   }, []);
 
@@ -1309,11 +1253,26 @@ function DataTaskWorkspace({
     setDataLinkPanelOpen(false);
   }, []);
 
-  useEffect(() => {
-    if (!canDockRightPanel || !isConsoleDrawerOpen) return;
-    setIsConsoleDrawerOpen(false);
-    setUserRightPanelOpen(true);
-  }, [canDockRightPanel, isConsoleDrawerOpen]);
+  const openXhsWorkbench = useCallback(() => {
+    setConfigPanel(null);
+    setWorkspaceFilesPanelOpen(false);
+    setDataLinkPanelOpen(false);
+    setFocusedRectificationId(undefined);
+    setXhsWorkbenchOpen((open) => !open);
+  }, []);
+
+  const openXhsRectification = (taskId: string) => {
+    setConfigPanel(null);
+    setWorkspaceFilesPanelOpen(false);
+    setDataLinkPanelOpen(false);
+    setFileSidebarOpen(false);
+    setFocusedRectificationId(taskId);
+    setXhsWorkbenchOpen(true);
+  };
+
+  const closeXhsWorkbench = useCallback(() => {
+    setXhsWorkbenchOpen(false);
+  }, []);
 
   useEffect(() => {
     const stored = loadChatSessions(identityScopeKey);
@@ -1434,11 +1393,6 @@ function DataTaskWorkspace({
     [createItem],
   );
 
-  const activeSession =
-    sessions.find((session) => session.id === activeSessionId) ??
-    sessions[0] ??
-    null;
-  const activeThreadId = activeSession?.threadId;
   const activeAgentId = activeThreadId ? dataTaskSessionAgentId(activeThreadId) : runtimeAgentId;
   const sessionThreadIds = useMemo(() => sessions.map((session) => session.threadId), [sessions]);
   const sessionAgentsReady = useSessionAgentRegistry(sessionThreadIds);
@@ -1463,7 +1417,7 @@ function DataTaskWorkspace({
     [workspaceFileAssets],
   );
 
-  const { liveRun, sessionUsage, latestQuestion, runningThreadIds } = useLiveRun(activeThreadId);
+  const { liveRun, sessionUsage, runningThreadIds } = useLiveRun(activeThreadId);
   const { isThreadRestored, setThreadRestoring } = useConversationRestoreGate();
   const agentRenderSnapshot = useAgentMessageRenderSnapshot();
   const sessionStartedHints = useMemo<SessionStartedHints>(
@@ -1609,20 +1563,18 @@ function DataTaskWorkspace({
     }
   }, [activeThreadId, pendingBranchRun]);
 
-  const createSession = useCallback(() => {
-    const next = createChatSession(defaultSessionTitle);
+  const demoSessionTitle = t("shopReviewDemo.title");
+  const createSession = useCallback((taskTemplate?: ChatSession["taskTemplate"]) => {
+    const next = createChatSession(taskTemplate ? demoSessionTitle : defaultSessionTitle, taskTemplate);
     setSessions((current) => sortChatSessions([next, ...current]));
     setActiveSessionId(next.id);
     setSelection(null);
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
-    // A brand-new session starts with the task console closed; it auto-opens on
-    // the first question (see applyFirstUserMessageTitle).
-    setUserRightPanelOpen(false);
-    setIsConsoleDrawerOpen(false);
+    setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
-  }, [clearDraftPromptRequest, defaultSessionTitle]);
+  }, [clearDraftPromptRequest, defaultSessionTitle, demoSessionTitle]);
 
   const renameSession = useCallback((sessionId: string, title: string) => {
     setSessions((current) => renameChatSession(current, sessionId, title));
@@ -1665,11 +1617,11 @@ function DataTaskWorkspace({
     }
     setActiveSessionId(sessionId);
     setSelection(null);
-    setArtifactFocusId(null);
     setIsTraceOpen(false);
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
   }, [clearDraftPromptRequest]);
 
@@ -1705,6 +1657,7 @@ function DataTaskWorkspace({
     (sessionId: string) => {
       const target = sessions.find((session) => session.id === sessionId);
       const serverSessionId = target?.threadId ?? sessionId;
+      if (activeSessionId === sessionId) setXhsWorkbenchOpen(false);
       let previousSessions: ChatSession[] | null = null;
       let previousActiveSessionId: string | null = activeSessionId;
 
@@ -1726,6 +1679,7 @@ function DataTaskWorkspace({
       void configApi.deleteSession(serverSessionId)
         .then((result) => {
           const deletedIds = new Set(result.deletedSessionIds ?? [serverSessionId]);
+          deletedIds.forEach(clearSessionFilePreview);
           setSessions((current) => {
             const filtered = current.filter(
               (session) => !deletedIds.has(session.id) && !deletedIds.has(session.threadId),
@@ -1758,7 +1712,7 @@ function DataTaskWorkspace({
           );
         });
     },
-    [activeSessionId, defaultSessionTitle, sessions],
+    [activeSessionId, clearSessionFilePreview, defaultSessionTitle, sessions],
   );
 
   const togglePinSession = useCallback((sessionId: string) => {
@@ -1778,11 +1732,6 @@ function DataTaskWorkspace({
 
   const applyFirstUserMessageTitle = useCallback((text: string) => {
     if (!activeSessionId) return;
-    // Auto-open the task console when a question is asked, unless the user has
-    // explicitly closed it for this session.
-    if (!rightPanelDismissedSessions.has(activeSessionId)) {
-      openTaskConsole();
-    }
     const now = Date.now();
     setSessions((current) =>
       current.map((session) => {
@@ -1803,7 +1752,7 @@ function DataTaskWorkspace({
         };
       }),
     );
-  }, [activeSessionId, rightPanelDismissedSessions, openTaskConsole]);
+  }, [activeSessionId]);
 
   const handleUserMessageSubmitted = useCallback((text: string) => {
     applyFirstUserMessageTitle(text);
@@ -1837,7 +1786,6 @@ function DataTaskWorkspace({
   );
 
   const visibleArtifacts = liveRun.artifacts;
-  const visibleTimelineEvents = liveRun.events;
 
   const runConfigPayload = useMemo(
     () =>
@@ -2041,6 +1989,7 @@ function DataTaskWorkspace({
         if (!target) return `Session not found: ${sessionId}`;
         setActiveSessionId(target.id);
         setSelection(null);
+        setXhsWorkbenchOpen(false);
         return `Selected: ${target.title}`;
       },
       followUp: false,
@@ -2048,21 +1997,65 @@ function DataTaskWorkspace({
     [sessions],
   );
 
-  const handleSelectToolAction = useCallback(
-    (toolCallId: string) => {
-      setSelection({ type: "action", id: toolCallId });
-      openTaskConsole();
-    },
-    [openTaskConsole],
-  );
+  const handleSelectToolAction = useCallback((toolCallId: string) => {
+    setSelection({ type: "action", id: toolCallId });
+    setIsTraceOpen(true);
+  }, []);
 
-  const handleSelectToolGroup = useCallback(
-    (groupId: string) => {
-      setSelection({ type: "toolGroup", id: groupId });
-      openTaskConsole();
-    },
-    [openTaskConsole],
-  );
+  const openArtifact = useCallback((artifact: DataArtifact) => {
+    if (!activeThreadId) return;
+    openFileTabs([{
+      id: `artifact:${artifact.id}`,
+      kind: "artifact",
+      artifact,
+      sessionId: activeThreadId,
+      runId: liveRun.runId,
+    }]);
+    setSelection({ type: "artifact", id: artifact.id });
+  }, [activeThreadId, liveRun.runId, openFileTabs]);
+
+  const openMockReport = (report: MockOperationsReportDto) => {
+    openFileTabs([{
+      id: `mock-report:${report.id}`,
+      kind: "html",
+      title: report.title,
+      filename: report.filename,
+      html: report.html,
+    }]);
+  };
+
+  const openShopReviewReport = (report: ShopReviewReport) => {
+    openFileTabs([{
+      id: `shop-review:${report.id}`,
+      kind: "html",
+      title: report.title,
+      filename: report.filename,
+      html: report.html,
+    }]);
+  };
+
+  const openLocalFilePicker = () => localFileInput.current?.click();
+  const readLocalFiles = async (files: File[]) => {
+    if (!activeThreadId || !files.length) return;
+    setLocalFileError(undefined);
+    const results = await Promise.allSettled(files.map(async (file): Promise<WorkspacePreviewTab> => {
+      if (file.size > FILE_PREVIEW_MAX_BYTES) throw new Error(t("filePreview.tooLarge", { name: file.name }));
+      if (!/\.(?:html?|md|markdown|txt)$/iu.test(file.name)) throw new Error(t("filePreview.unsupported"));
+      const content = await file.text();
+      const identity = { id: createClientId("preview"), title: file.name, filename: file.name };
+      return /\.html?$/iu.test(file.name)
+        ? { ...identity, kind: "html", html: content }
+        : { ...identity, kind: "text", content };
+    }));
+    openFileTabs(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
+    const error = results.find((result) => result.status === "rejected");
+    if (error) {
+      setLocalFileError({
+        sessionId: activeThreadId,
+        message: error.reason instanceof Error ? error.reason.message : t("filePreview.loadFailed"),
+      });
+    }
+  };
 
   const mentionArtifactFile = useCallback((artifact: DataArtifact) => {
     const fileMention = fileMentionFromArtifact(artifact);
@@ -2083,6 +2076,29 @@ function DataTaskWorkspace({
     [refreshWorkspaceFileAssets],
   );
   const sidePanelError = workspaceError ?? configActionError ?? sessionSyncError;
+  const previewTabs = filePreview.tabs.map((tab) => {
+    if (tab.kind !== "artifact") return tab;
+    const current = visibleArtifacts.find((artifact) => artifact.id === tab.artifact.id);
+    return current && current !== tab.artifact ? { ...tab, artifact: current } : tab;
+  });
+
+  const returnToShopReview = async (threadId: string) => {
+    let session = sessions.find((item) => item.threadId === threadId);
+    if (!session) {
+      const conversation = await configApi.getSessionConversation(threadId, 1);
+      const serverSession = {
+        id: conversation.sessionId,
+        threadId: conversation.sessionId,
+        title: conversation.title,
+        titleSource: conversation.titleSource,
+        updatedAt: conversation.updatedAt,
+      };
+      session = serverSessionDtoToChatSession(serverSession);
+      setSessions((current) => mergeServerChatSessions(current, [serverSession]));
+    }
+    sessionStorage.setItem("datalab.shopReview.thread", threadId);
+    switchConversationBranch(session.id);
+  };
 
   return (
     <BackendToolRuntimeProvider runtime={backendToolRuntime}>
@@ -2091,7 +2107,7 @@ function DataTaskWorkspace({
         data-guide-id="workspace-layout"
         ref={gridRef}
         className={[
-          "grid h-screen min-h-[560px] overflow-hidden bg-surface-subtle text-foreground",
+          "grid h-screen min-h-0 grid-rows-1 overflow-hidden bg-surface-subtle text-foreground supports-[height:100dvh]:h-dvh",
           isRightPanelResizing ||
           isLeftPanelResizing ||
           isAutoLayout ||
@@ -2101,8 +2117,8 @@ function DataTaskWorkspace({
         ].join(" ")}
         style={{
           gridTemplateColumns: getWorkspaceGridTemplateColumns({
-            isConfigPanelOpen: sidePanelOpen,
-            isRightPanelOpen: canDockRightPanel && rightPanelOpen,
+            isConfigPanelOpen: filePreviewBlocked,
+            isRightPanelOpen: showFilePreview && rightPanelOpen,
             sidebarCollapsed,
             rightPanelWidth,
             leftPanelWidth,
@@ -2114,6 +2130,7 @@ function DataTaskWorkspace({
         activeConfigPanel={configPanel}
         activeDataLinkPanel={dataLinkPanelOpen}
         activeFilesPanel={workspaceFilesPanelOpen}
+        activeXhsWorkbench={xhsWorkbenchOpen}
         collapsed={sidebarCollapsed}
         leftPanelWidth={leftPanelWidth}
         isLeftPanelResizing={isLeftPanelResizing}
@@ -2129,6 +2146,7 @@ function DataTaskWorkspace({
         onOpenConfigPanel={openConfigPanel}
         onOpenDataLinkPanel={openDataLinkPanel}
         onOpenFilesPanel={openWorkspaceFilesPanel}
+        onOpenXhsWorkbench={openXhsWorkbench}
         onQueryChange={setQuery}
         onToggleCollapse={toggleSidebar}
         onSelectSession={(sessionId) => {
@@ -2140,11 +2158,11 @@ function DataTaskWorkspace({
           }
           setConversationScrollIntent({ kind: "bottom" });
           setSelection(null);
-          setArtifactFocusId(null);
           setIsTraceOpen(false);
           setConfigPanel(null);
           setWorkspaceFilesPanelOpen(false);
           setDataLinkPanelOpen(false);
+          setXhsWorkbenchOpen(false);
           clearDraftPromptRequest();
         }}
         onRenameSession={renameSession}
@@ -2161,7 +2179,6 @@ function DataTaskWorkspace({
               sessionUsage.runCount > 0
             }
             onOpenConfigPanel={openConfigPanel}
-            onOpenTaskConsole={openTaskConsole}
             onUseExampleQuery={(text) =>
               setDraftPromptRequest((current) => ({
                 id: (current?.id ?? 0) + 1,
@@ -2172,7 +2189,13 @@ function DataTaskWorkspace({
         }
       />
 
-      {dataLinkPanelOpen ? (
+      {xhsWorkbenchOpen ? (
+        <XhsWorkbenchPanel
+          onBack={closeXhsWorkbench}
+          focusedRectificationId={focusedRectificationId}
+          onBackToReview={returnToShopReview}
+        />
+      ) : dataLinkPanelOpen ? (
         <DataLinkPanel
           onBack={closeDataLinkPanel}
           onOpenMcpSettings={() => {
@@ -2186,6 +2209,7 @@ function DataTaskWorkspace({
           sessionId={activeThreadId}
           onBack={closeWorkspaceFilesPanel}
           onFilesChange={setWorkspaceFileAssets}
+          onPreviewFile={(file) => openFileTabs([{ id: `workspace:${file.id}`, kind: "workspace", file }])}
         />
       ) : configPanel ? (
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface">
@@ -2270,7 +2294,7 @@ function DataTaskWorkspace({
       <DataTaskChatInputBindingsProvider value={chatInputBindings}>
       <ConversationBranchActionsContext.Provider value={conversationBranchActions}>
       <ToolActionSelectionContext.Provider value={handleSelectToolAction}>
-      <ToolGroupSelectionContext.Provider value={handleSelectToolGroup}>
+      <ChatArtifactOpenContext.Provider value={openArtifact}>
       <div className="relative z-10 min-h-0 min-w-0 overflow-hidden">
       <ChatPane
         activeThreadId={activeThreadId}
@@ -2283,10 +2307,13 @@ function DataTaskWorkspace({
         liveRun={liveRun}
         runningThreadIds={runningThreadIds}
         chatInput={chatInput}
-        rightPanelOpen={isRightConsoleVisible}
-        onOpenRightPanel={openTaskConsole}
+        onOpenLocalFiles={openLocalFilePicker}
+        onOpenFileSidebar={showFilePreview ? undefined : () => setFileSidebarOpen(true)}
+        localFileError={localFileError?.sessionId === activeThreadId ? localFileError?.message : undefined}
+        onViewMockReport={openMockReport}
+        onViewShopReviewReport={openShopReviewReport}
+        onOpenXhsRectification={openXhsRectification}
         onChatColumnWidthChange={setChatColumnWidth}
-        onToolGroupsChange={handleToolGroupsChange}
         onUseExamplePrompt={(text) =>
           setDraftPromptRequest((current) => ({
             id: (current?.id ?? 0) + 1,
@@ -2300,110 +2327,73 @@ function DataTaskWorkspace({
         onUserMessageSubmitted={handleUserMessageSubmitted}
       />
       </div>
-      </ToolGroupSelectionContext.Provider>
+      </ChatArtifactOpenContext.Provider>
       </ToolActionSelectionContext.Provider>
       </ConversationBranchActionsContext.Provider>
       </DataTaskChatInputBindingsProvider>
 
-      {canDockRightPanel && rightPanelOpen ? (
-        <div
-          className="relative z-0 flex h-full min-h-0 shrink-0 isolate overflow-hidden"
-          style={{
-            width: rightPanelWidth,
-            minWidth: rightPanelWidth,
-            maxWidth: rightPanelWidth,
-          }}
-        >
-          <PanelResizeHandle
-            edge="left"
-            width={rightPanelWidth}
-            minWidth={RIGHT_PANEL_MIN_WIDTH}
-            maxWidth={rightPanelDockableMaxWidth}
-            label={t("chat.resizeConsole")}
-            isResizing={isRightPanelResizing}
-            onResizeStart={onRightPanelResizeStart}
-            onReset={resetRightPanelWidth}
-          />
-          <TaskConsolePanel
-            key={`task-console-dock-${activeThreadId ?? activeSession?.id ?? "no-session"}`}
-            sessionId={activeSession?.id ?? ""}
-            runId={liveRun.runId}
+        </>
+      )}
+
+      <input
+        ref={localFileInput}
+        type="file"
+        multiple
+        hidden
+        accept=".html,.htm,.md,.markdown,.txt,text/html,text/plain,text/markdown"
+        aria-label={t("filePreview.openFiles")}
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          void readLocalFiles(files);
+        }}
+      />
+      {showFilePreview ? (
+        <div className={rightPanelOpen ? "relative isolate flex h-full min-h-0 min-w-0" : "contents"}>
+          {rightPanelOpen ? (
+            <PanelResizeHandle
+              edge="left"
+              width={rightPanelWidth}
+              minWidth={RIGHT_PANEL_MIN_WIDTH}
+              maxWidth={rightPanelDockableMaxWidth}
+              label={t("filePreview.resize")}
+              isResizing={isRightPanelResizing}
+              onResizeStart={onRightPanelResizeStart}
+              onReset={resetRightPanelWidth}
+            />
+          ) : null}
+          <WorkspaceFilePreview
+            key={activeThreadId}
+            tabs={previewTabs}
+            activeId={filePreview.activeId}
+            drawer={!rightPanelOpen}
+            onActivate={activateFileTab}
+            onCloseTab={closeFileTab}
+            onCollapse={() => setFileSidebarOpen(false)}
+            onOpenFiles={openLocalFilePicker}
             onReferenceEvidence={addSelectedEvidenceRef}
-            artifacts={visibleArtifacts}
-            liveRun={liveRun}
-            toolGroups={toolGroups}
-            sessionUsage={sessionUsage}
-            selection={selection}
-            visibleEvents={visibleTimelineEvents}
-            currentQuestion={latestQuestion}
-            artifactFocusId={artifactFocusId}
-            onArtifactFocusHandled={() => setArtifactFocusId(null)}
-            onClearSelection={() => setSelection(null)}
-            onClose={closeTaskConsole}
             onMentionArtifact={mentionArtifactFile}
-            onOpenTrace={() => setIsTraceOpen(true)}
             onPromoteArtifact={promoteArtifactToWorkspace}
             onArtifactExportJob={setActiveJob}
-            onSelectEvent={(eventId) =>
-              setSelection({ type: "action", id: eventId })
-            }
-            onSelectToolGroup={(groupId) =>
-              setSelection({ type: "toolGroup", id: groupId })
-            }
             promotedArtifactIds={promotedArtifactIds}
           />
         </div>
       ) : null}
-        </>
-      )}
-
-      <TaskConsoleDrawer
-        key={`task-console-drawer-${activeThreadId ?? activeSession?.id ?? "no-session"}`}
-        sessionId={activeSession?.id ?? ""}
-        runId={liveRun.runId}
-        onReferenceEvidence={addSelectedEvidenceRef}
-        artifacts={visibleArtifacts}
-        liveRun={liveRun}
-        toolGroups={toolGroups}
-        sessionUsage={sessionUsage}
-        selection={selection}
-        visibleEvents={visibleTimelineEvents}
-        currentQuestion={latestQuestion}
-        artifactFocusId={artifactFocusId}
-        onArtifactFocusHandled={() => setArtifactFocusId(null)}
-        onClearSelection={() => setSelection(null)}
-        onMentionArtifact={mentionArtifactFile}
-        isOpen={!sidePanelOpen && !canDockRightPanel && isConsoleDrawerOpen}
-        onClose={closeTaskConsole}
-        onOpenTrace={() => setIsTraceOpen(true)}
-        onPromoteArtifact={promoteArtifactToWorkspace}
-        onArtifactExportJob={setActiveJob}
-        onSelectEvent={(eventId) =>
-          setSelection({ type: "action", id: eventId })
-        }
-        onSelectToolGroup={(groupId) =>
-          setSelection({ type: "toolGroup", id: groupId })
-        }
-        promotedArtifactIds={promotedArtifactIds}
-      />
 
       <TraceOverlay
         artifacts={visibleArtifacts}
         liveRun={liveRun}
         sessionId={activeThreadId ?? undefined}
         isOpen={isTraceOpen}
+        focusedEventId={selection?.type === "action" ? selection.id : undefined}
         onClose={() => setIsTraceOpen(false)}
         onCreateCheckpointBranch={createCheckpointBranch}
         onSelectArtifact={(artifactId) => {
-          setArtifactFocusId(artifactId);
-          openTaskConsole();
+          const artifact = visibleArtifacts.find((item) => item.id === artifactId);
+          if (artifact) openArtifact(artifact);
           setIsTraceOpen(false);
         }}
-        onSelectEvent={(eventId) => {
-          setSelection({ type: "action", id: eventId });
-          openTaskConsole();
-          setIsTraceOpen(false);
-        }}
+        onSelectEvent={(eventId) => setSelection({ type: "action", id: eventId })}
       />
     </div>
     </BackendToolRuntimeProvider>
@@ -2557,7 +2547,6 @@ function ToolCallSplitLayout({
             }
           : undefined
       }
-      title={selectable ? "View tool details in the task console" : undefined}
     >
       {enhancedChildren}
     </div>
@@ -2595,7 +2584,7 @@ function ToolInvocationCard({
               }
             : undefined
         }
-        title={onActivate ? t("console.empty.noStepSelectedDescription") : undefined}
+        title={onActivate ? t("chat.viewStepDetails") : undefined}
       >
         <div className="flex min-w-0 items-center gap-2">
           <span className="rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-semibold text-muted">
@@ -2646,7 +2635,6 @@ function ToolResultCard({
               }
             : undefined
         }
-        title={onActivate ? "View tool details in the task console" : undefined}
       >
         <div className="flex min-w-0 items-center gap-2">
           <span
@@ -2714,7 +2702,7 @@ function ToolResultMissingCard({ name }: { name: string }) {
          tool observation has not reached the frontend thread. If the right-side Trace already has SQL audit or step
          status, this usually means the AG-UI{" "}
         <code className="text-[11px]">TOOL_CALL_RESULT</code>{" "}
-         terminal event is missing. Refresh and retry, or inspect the dataFoundry runtime bridge.
+         terminal event is missing. Refresh and retry, or inspect the DataLab runtime bridge.
       </p>
     </div>
   );
@@ -2937,9 +2925,42 @@ const ChatLiveRunContext = createContext<LiveRun | null>(null);
 const ToolActionSelectionContext = createContext<
   ((toolCallId: string) => void) | null
 >(null);
-const ToolGroupSelectionContext = createContext<
-  ((groupId: string) => void) | null
->(null);
+const ChatArtifactOpenContext = createContext<((artifact: DataArtifact) => void) | null>(null);
+
+function ChatArtifactFiles() {
+  const t = useT();
+  const artifacts = useContext(ChatLiveRunContext)?.artifacts;
+  const openArtifact = useContext(ChatArtifactOpenContext);
+  if (!openArtifact || !artifacts?.length) return null;
+  return (
+    <div
+      role="group"
+      aria-label={t("filePreview.outputs")}
+      className="mx-auto flex w-full max-w-[760px] shrink-0 gap-2 overflow-x-auto px-4 py-2 [scrollbar-width:thin]"
+    >
+      {artifacts.map((artifact) => {
+        const filename = artifact.detail?.type === "file" ? artifact.detail.path : artifact.sourcePath;
+        const badge = filename?.match(/\.([a-z\d]{1,8})$/iu)?.[1].toUpperCase();
+        return (
+          <button
+            key={artifact.id}
+            type="button"
+            title={filename ?? artifact.title}
+            className="flex min-h-9 max-w-[16rem] shrink-0 items-center gap-2 rounded-lg border border-border bg-surface-subtle px-2.5 text-left text-xs font-medium text-foreground hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
+            onClick={() => openArtifact(artifact)}
+          >
+            {badge ? <span aria-hidden="true" className="text-[10px] font-semibold text-muted">{badge}</span> : (
+              <svg aria-hidden="true" viewBox="0 0 20 20" className="size-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.4">
+                <path strokeLinejoin="round" d="M5 2.5h7l3 3v12H5z M12 2.5v3h3 M7.5 9.5h5m-5 3h5" />
+              </svg>
+            )}
+            <span className="truncate">{artifact.title}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 const ConversationBranchActionsContext = createContext<ConversationBranchActions | null>(null);
 const ProcessTimelineCollapseContext = createContext<{
   collapsed: boolean;
@@ -2986,18 +3007,6 @@ function buildStepElapsedInput(input: {
   };
 }
 
-function buildGroupIdForAssistantMessage(
-  messageId: string | undefined,
-  toolCalls: AssistantToolCallLike[],
-): string | undefined {
-  if (messageId) return `group-${messageId}`;
-  const fallbackId = toolCalls
-    .map((call) => call.id)
-    .filter((id): id is string => typeof id === "string" && id.length > 0)
-    .join("-");
-  return fallbackId ? `group-${fallbackId}` : undefined;
-}
-
 function CopyContentButton({
   className = "",
   content,
@@ -3006,8 +3015,14 @@ function CopyContentButton({
   content: string;
 }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<"copied" | "failed" | null>(null);
+  const copied = copyResult === "copied";
   const label = copied ? t("chat.copiedMessage") : t("chat.copyMessage");
+  useEffect(() => {
+    if (!copyResult) return;
+    const timer = window.setTimeout(() => setCopyResult(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copyResult]);
   return (
     <>
       <button
@@ -3016,10 +3031,9 @@ function CopyContentButton({
           event.stopPropagation();
           try {
             await navigator.clipboard.writeText(content);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
+            setCopyResult("copied");
           } catch {
-            /* clipboard unavailable */
+            setCopyResult("failed");
           }
         }}
         className={[
@@ -3040,20 +3054,37 @@ function CopyContentButton({
         </svg>
       )}
     </button>
-      {copied ? (
+      {copyResult ? (
         <div
-          role="status"
+          role={copied ? "status" : "alert"}
           className="pointer-events-none fixed inset-x-0 bottom-24 z-[80] flex justify-center px-4"
         >
           <div className="inline-flex items-center gap-2 rounded-full bg-foreground/90 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
-            <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-              <path d="M5 10.5 8.5 14 15 7" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            {t("chat.addedToClipboard")}
+            {copied ? (
+              <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                <path d="M5 10.5 8.5 14 15 7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : null}
+            {t(copied ? "chat.addedToClipboard" : "chat.copyFailed")}
           </div>
         </div>
       ) : null}
     </>
+  );
+}
+
+function AssistantReplyFooter({ messageId, content, dateTime }: {
+  messageId: string;
+  content: string;
+  dateTime?: string;
+}) {
+  const t = useT();
+  return (
+    <div role="group" aria-label={t("chat.replyActions")} className="mt-2 flex flex-wrap items-center gap-1 text-muted" data-testid="chat-reply-footer">
+      <CopyContentButton content={content} className="grid size-7 place-items-center hover:bg-surface-subtle" />
+      <ChatReplyFeedback messageId={messageId} />
+      {dateTime ? <span className="ml-1"><ChatMessageTime dateTime={dateTime} /></span> : null}
+    </div>
   );
 }
 
@@ -3124,6 +3155,7 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
   const bindings = useDataTaskChatInputBindings();
   const branchActions = useContext(ConversationBranchActionsContext);
   const conversation = useConversationBranchSnapshot(chatConfig?.threadId);
+  const sentAt = conversation?.messages.find((item) => (item.messageId ?? item.id) === props.message.id)?.createdAt;
   const branchState = resolveUserMessageBranchState({
     activeSessionId: chatConfig?.threadId,
     conversation,
@@ -3188,9 +3220,9 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
   if (editing) {
     return (
       <>
-        <div className="copilotKitMessage copilotKitUserMessage flex flex-col items-end px-3 pt-1">
+        <div className="copilotKitMessage copilotKitUserMessage flex items-start justify-end gap-3 px-1 pt-1">
           <form
-            className="flex w-[min(520px,calc(100%-24px))] max-w-full flex-col gap-2 rounded-[1.35rem] bg-surface-subtle px-4 py-3 text-left text-foreground"
+            className="flex w-[min(520px,calc(100%-44px))] min-w-0 flex-col gap-2 rounded-[1.35rem] bg-surface-subtle px-4 py-3 text-left text-foreground"
             onSubmit={(event) => {
               event.preventDefault();
               void submitRewrite();
@@ -3223,6 +3255,7 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
               </button>
             </div>
           </form>
+          <ChatMessageAvatar role="user" />
         </div>
         <CollaborationPendingInterruptSlot message={props.message} />
       </>
@@ -3231,10 +3264,10 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
 
   return (
     <>
-      <div className="copilotKitMessage copilotKitUserMessage flex flex-col items-end px-3 pt-1">
+      <div className="copilotKitMessage copilotKitUserMessage flex items-start justify-end gap-3 px-1 pt-1">
         <div
           className={[
-            "group w-fit max-w-[min(520px,calc(100%-24px))] rounded-[1.35rem] bg-surface-subtle px-4 py-3 text-left text-base leading-7 text-foreground",
+            "group w-fit min-w-0 max-w-[min(520px,calc(100%-44px))] rounded-[1.35rem] bg-surface-subtle px-4 py-3 text-left text-base leading-7 text-foreground",
             canRewrite ? "cursor-text transition-colors hover:bg-surface-subtle/80" : "",
           ].filter(Boolean).join(" ")}
           onClick={() => {
@@ -3244,9 +3277,11 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
         >
           <div className="whitespace-pre-wrap break-words">{content}</div>
         </div>
+        <ChatMessageAvatar role="user" />
       </div>
-      <div className="flex justify-end px-3 pt-1">
+      <div className="copilotKitMessage flex justify-end pl-1 pr-12 pt-1">
         <div className="flex items-center gap-1 text-muted-light">
+          <ChatMessageTime dateTime={sentAt} />
           {branchState && branchState.total > 1 ? (
             <div className="mr-1 flex items-center gap-1">
               <button
@@ -3319,12 +3354,13 @@ function StepAssistantMessage({
   useAgentMessageRenderGeneration();
   const t = useT();
   const chatConfig = useCopilotChatConfiguration();
+  const conversation = useConversationBranchSnapshot(chatConfig?.threadId);
+  const answeredAt = conversation?.messages.find((item) => (item.messageId ?? item.id) === message.id)?.createdAt;
   const { agent } = useAgent({ agentId: chatConfig?.agentId ?? runtimeAgentId });
   const liveRunStatus = useContext(ChatRunStatusContext);
   const liveRun = useContext(ChatLiveRunContext);
   const processTimelineCollapse = useContext(ProcessTimelineCollapseContext);
   const selectToolAction = useContext(ToolActionSelectionContext);
-  const selectToolGroup = useContext(ToolGroupSelectionContext);
   const collaborationResponses = useThreadCollaborationResponsesForChat(chatConfig?.threadId);
   const pendingCollaborationInterrupt = usePendingCollaborationInterrupt(chatConfig?.threadId);
   const allMessages = mergeMessagesForStepContext(
@@ -3570,7 +3606,7 @@ function StepAssistantMessage({
     tools: toolSummaries,
   });
   const collapsedToolChips = buildToolChipSummaries(toolSummaries, 3);
-  const processGroupId = buildGroupIdForAssistantMessage(message.id, effectiveToolCalls);
+  const firstToolCallId = effectiveToolCalls[0]?.id;
   const toolActionLabel = isCollaborationComplete
     ? resolveCollaborationCompletedStepLabel(rawToolNames, linkedCollaboration?.toolName)
     : resolveToolStepActionLabel(rawToolNames);
@@ -3635,13 +3671,11 @@ function StepAssistantMessage({
     if (collapsed) {
       setManualCollapsed(false);
     }
-    if (displayHasToolCalls && processGroupId && selectToolGroup) {
-      selectToolGroup(processGroupId);
-    }
+    if (firstToolCallId) selectToolAction?.(firstToolCallId);
   };
 
   const handleStepHeaderClick = () => {
-    if (displayHasToolCalls && processGroupId && selectToolGroup) {
+    if (firstToolCallId && selectToolAction) {
       openStepDetails();
       return;
     }
@@ -3652,20 +3686,16 @@ function StepAssistantMessage({
     return (
       <div
         data-copilotkit
-        className="copilotKitMessage copilotKitAssistantMessage step-enter mb-6 px-1"
+        className="copilotKitMessage copilotKitAssistantMessage step-enter relative mb-6 min-w-0 pl-11 pr-1"
       >
-        <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-light">
+        {processStepCount === 0 ? <ChatMessageAvatar role="assistant" className="absolute left-0 top-0" /> : null}
+        <div className="mb-2 flex min-h-8 items-center gap-2 text-xs font-medium text-muted-light">
           <span className="h-1.5 w-1.5 rounded-full bg-muted-light" />
           <span>{isActive ? t("chat.answering") : t("chat.answer")}</span>
           {isActive ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10px] text-muted">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted" />
               {t("chat.generating")}
-            </span>
-          ) : null}
-          {content ? (
-            <span className="ml-auto">
-              <CopyContentButton content={content} />
             </span>
           ) : null}
         </div>
@@ -3679,13 +3709,17 @@ function StepAssistantMessage({
             )}
           </div>
         ) : null}
+        {content && isFinalAnswerComplete ? (
+          <AssistantReplyFooter messageId={message.id} content={content} dateTime={answeredAt} />
+        ) : null}
       </div>
     );
   }
 
   if (hideProcessStepForTimelineCollapse) {
     return isFirstProcessStep ? (
-      <div className="copilotKitMessage copilotKitAssistantMessage mb-1 mt-4 flex items-center gap-2 px-1 text-xs text-muted-light">
+      <div className="copilotKitMessage copilotKitAssistantMessage relative mb-1 mt-4 flex min-h-8 items-center gap-2 pl-11 pr-1 text-xs text-muted-light">
+        <ChatMessageAvatar role="assistant" className="absolute left-0 top-0" />
         <button
           type="button"
           onClick={processTimelineCollapse.toggle}
@@ -3705,9 +3739,13 @@ function StepAssistantMessage({
   }
 
   return (
-    <>
+    <div className="copilotKitMessage relative min-w-0 pl-11">
+    {showSplitAnswerBlock && processStepCount === 0 ? (
+      <ChatMessageAvatar role="assistant" className="absolute left-0 top-0" />
+    ) : null}
     {isFirstProcessStep ? (
-      <div className="copilotKitMessage copilotKitAssistantMessage mb-1 mt-4 flex items-center gap-2 px-1 text-xs text-muted-light">
+      <div className="copilotKitMessage copilotKitAssistantMessage relative mb-1 mt-4 flex min-h-8 items-center gap-2 px-1 text-xs text-muted-light">
+        <ChatMessageAvatar role="assistant" className="absolute -left-11 top-0" />
         <button
           type="button"
           onClick={processTimelineCollapse.toggle}
@@ -3978,9 +4016,6 @@ function StepAssistantMessage({
               {t("chat.generating")}
             </span>
           ) : null}
-          <span className="ml-auto">
-            <CopyContentButton content={content} />
-          </span>
         </div>
         <div className="max-w-none">
           <RichMarkdown content={content} density="chat" />
@@ -3988,9 +4023,12 @@ function StepAssistantMessage({
             <span className="caret-blink ml-0.5 inline-block h-4 w-[2px] -translate-y-[1px] align-middle bg-primary" />
           ) : null}
         </div>
+        {!isFollowUpAnswerActive && isLastAssistantInRun ? (
+          <AssistantReplyFooter messageId={message.id} content={content} dateTime={answeredAt} />
+        ) : null}
       </div>
     ) : null}
-    </>
+    </div>
   );
 }
 
@@ -4039,7 +4077,7 @@ function StepSubPanel({
             ? "cursor-pointer transition-colors duration-150 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
             : "cursor-default",
         ].join(" ")}
-        title={onHeaderClick ? "View step details in the task console" : undefined}
+        title={onHeaderClick ? t("chat.viewStepDetails") : undefined}
       >
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${styles.dot}`} />
         <span
@@ -4412,7 +4450,8 @@ function ChevronIcon({ direction }: { direction: "left" | "right" }) {
   );
 }
 
-function SidebarToggleIcon() {
+function SidebarToggleIcon({ side = "left" }: { side?: "left" | "right" }) {
+  const divider = side === "left" ? 7.75 : 12.25;
   return (
     <svg
       viewBox="0 0 20 20"
@@ -4425,7 +4464,7 @@ function SidebarToggleIcon() {
       aria-hidden
     >
       <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5" />
-      <line x1="7.75" y1="3.75" x2="7.75" y2="16.25" />
+      <line x1={divider} y1="3.75" x2={divider} y2="16.25" />
     </svg>
   );
 }
@@ -4832,6 +4871,7 @@ type SessionPaneProps = {
   activeConfigPanel: WorkspaceConfigPanelKey | null;
   activeDataLinkPanel: boolean;
   activeFilesPanel: boolean;
+  activeXhsWorkbench: boolean;
   collapsed: boolean;
   leftPanelWidth: number;
   isLeftPanelResizing: boolean;
@@ -4845,10 +4885,11 @@ type SessionPaneProps = {
   workspaceConfig: WorkspaceConfigStore;
   quickStartGuide?: ReactNode;
   capabilitiesReady: boolean;
-  onCreateSession: () => void;
+  onCreateSession: (taskTemplate?: ChatSession["taskTemplate"]) => void;
   onOpenConfigPanel: (panel: WorkspaceConfigPanelKey) => void;
   onOpenDataLinkPanel: () => void;
   onOpenFilesPanel: () => void;
+  onOpenXhsWorkbench: () => void;
   onQueryChange: (value: string) => void;
   onToggleCollapse: () => void;
   onSelectSession: (sessionId: string) => void;
@@ -4862,6 +4903,7 @@ function SessionPane({
   activeConfigPanel,
   activeDataLinkPanel,
   activeFilesPanel,
+  activeXhsWorkbench,
   collapsed,
   leftPanelWidth,
   isLeftPanelResizing,
@@ -4879,6 +4921,7 @@ function SessionPane({
   onOpenConfigPanel,
   onOpenDataLinkPanel,
   onOpenFilesPanel,
+  onOpenXhsWorkbench,
   onQueryChange,
   onToggleCollapse,
   onSelectSession,
@@ -4912,6 +4955,7 @@ function SessionPane({
               activeConfigPanel={activeConfigPanel}
               activeDataLinkPanel={activeDataLinkPanel}
               activeFilesPanel={activeFilesPanel}
+              activeXhsWorkbench={activeXhsWorkbench}
               filteredSessions={filteredSessions}
               query={query}
               sessionCount={sessionCount}
@@ -4924,6 +4968,7 @@ function SessionPane({
               onOpenConfigPanel={onOpenConfigPanel}
               onOpenDataLinkPanel={onOpenDataLinkPanel}
               onOpenFilesPanel={onOpenFilesPanel}
+              onOpenXhsWorkbench={onOpenXhsWorkbench}
               onQueryChange={onQueryChange}
               onToggleCollapse={onToggleCollapse}
               onSelectSession={onSelectSession}
@@ -4970,6 +5015,7 @@ function SessionPane({
         activeConfigPanel={activeConfigPanel}
         activeDataLinkPanel={activeDataLinkPanel}
         activeFilesPanel={activeFilesPanel}
+        activeXhsWorkbench={activeXhsWorkbench}
         filteredSessions={filteredSessions}
         query={query}
         sessionCount={sessionCount}
@@ -4982,6 +5028,7 @@ function SessionPane({
         onOpenConfigPanel={onOpenConfigPanel}
         onOpenDataLinkPanel={onOpenDataLinkPanel}
         onOpenFilesPanel={onOpenFilesPanel}
+        onOpenXhsWorkbench={onOpenXhsWorkbench}
         onQueryChange={onQueryChange}
         onToggleCollapse={onToggleCollapse}
         onSelectSession={onSelectSession}
@@ -5009,6 +5056,7 @@ function SessionPaneContent({
   activeConfigPanel,
   activeDataLinkPanel,
   activeFilesPanel,
+  activeXhsWorkbench,
   filteredSessions,
   query,
   sessionCount,
@@ -5021,6 +5069,7 @@ function SessionPaneContent({
   onOpenConfigPanel,
   onOpenDataLinkPanel,
   onOpenFilesPanel,
+  onOpenXhsWorkbench,
   onQueryChange,
   onToggleCollapse,
   onSelectSession,
@@ -5030,20 +5079,29 @@ function SessionPaneContent({
   preview = false,
 }: SessionPaneContentProps) {
   const t = useT();
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const templateOptionsId = useId();
+  const newTaskButton = useRef<HTMLButtonElement>(null);
+  const chooseTask = (taskTemplate?: ChatSession["taskTemplate"]) => {
+    setTemplatesOpen(false);
+    onCreateSession(taskTemplate);
+    newTaskButton.current?.focus();
+  };
   const previewClassNames = getCollapsedWorkspacePreviewClassNames();
-  const resourceNavGroups = getWorkspaceResourceNavGroups({
+  const sidebarResourceNavGroups = getWorkspaceResourceNavGroups({
     t,
     workspaceConfig,
     workspaceFileCount,
     activeConfigPanel,
     activeDataLinkPanel,
     activeFilesPanel,
+    activeXhsWorkbench,
     capabilitiesReady,
     supportsFiles: hasCapability("files"),
     supportsKnowledge: isResourcePanelSupported("kb"),
     supportsMcp: isResourcePanelSupported("mcp"),
     supportsSkills: isResourcePanelSupported("skill"),
-  });
+  }).filter(({ id }) => id !== "models" && id !== "assets");
 
   const handleResourceAction = (action: WorkspaceResourceNavAction) => {
     if (action.type === "assets") {
@@ -5052,6 +5110,10 @@ function SessionPaneContent({
     }
     if (action.type === "datalink") {
       onOpenDataLinkPanel();
+      return;
+    }
+    if (action.type === "xhs-workbench") {
+      onOpenXhsWorkbench();
       return;
     }
     onOpenConfigPanel(action.panel);
@@ -5092,7 +5154,7 @@ function SessionPaneContent({
           <span className={sectionLabelClass}>{t("sidebar.workspaceResources")}</span>
         </div>
         <div className="flex flex-col gap-px">
-          {resourceNavGroups.map((group) => (
+          {sidebarResourceNavGroups.map((group) => (
             <ResourceNavCard
               key={group.id}
               group={group}
@@ -5103,13 +5165,31 @@ function SessionPaneContent({
       </div>
 
       <div className="border-b border-border px-2.5 py-2">
-        <button
-          type="button"
-          onClick={onCreateSession}
-          className="h-9 w-full cursor-pointer rounded-lg bg-primary text-sm font-semibold text-white transition-colors duration-200 hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
-        >
-          {t("sidebar.newTask")}
-        </button>
+        <div onKeyDown={(event) => {
+          if (event.key !== "Escape" || !templatesOpen) return;
+          event.stopPropagation();
+          setTemplatesOpen(false);
+          newTaskButton.current?.focus();
+        }}>
+          <button
+            ref={newTaskButton}
+            type="button"
+            aria-expanded={templatesOpen}
+            aria-controls={templateOptionsId}
+            onClick={() => setTemplatesOpen((open) => !open)}
+            className="h-9 w-full cursor-pointer rounded-lg bg-primary text-sm font-semibold text-white transition-colors duration-200 hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
+          >
+            {t("sidebar.newTask")}
+          </button>
+          <div id={templateOptionsId} hidden={!templatesOpen} className="mt-1 rounded-lg border border-border bg-surface p-1">
+            <button type="button" onClick={() => chooseTask()} className="w-full rounded-md px-2.5 py-2 text-start text-sm font-medium hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30">
+              {t("shopReviewDemo.blankTask")}
+            </button>
+            <button type="button" onClick={() => chooseTask("shop-review-demo")} className="w-full rounded-md px-2.5 py-2 text-start text-sm font-medium hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30">
+              {t("shopReviewDemo.title")}
+            </button>
+          </div>
+        </div>
         <label className="mt-2 block">
           <span className="sr-only">{t("sidebar.searchConversations")}</span>
           <input
@@ -5164,10 +5244,12 @@ function WorkspaceFilesLibraryPanel({
   sessionId,
   onBack,
   onFilesChange,
+  onPreviewFile,
 }: {
   sessionId?: string | null;
   onBack: () => void;
   onFilesChange: (files: FileAssetRefDto[]) => void;
+  onPreviewFile?: (file: FileAssetRefDto) => void;
 }) {
   const t = useT();
   return (
@@ -5188,7 +5270,11 @@ function WorkspaceFilesLibraryPanel({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <WorkspaceFileAssetsPanel sessionId={sessionId} onFilesChange={onFilesChange} />
+        <WorkspaceFileAssetsPanel
+          sessionId={sessionId}
+          onFilesChange={onFilesChange}
+          onPreviewFile={onPreviewFile}
+        />
       </div>
     </div>
   );
@@ -7421,9 +7507,11 @@ function ResourceNavCard({
           {group.statusLabel}
         </span>
       ) : null}
-      <span className="min-w-12 shrink-0 text-right tabular text-[10px] leading-snug text-muted-light">
-        {group.summary}
-      </span>
+      {group.summary ? (
+        <span className="min-w-12 shrink-0 text-right tabular text-[10px] leading-snug text-muted-light">
+          {group.summary}
+        </span>
+      ) : null}
       <span className="shrink-0 text-muted-light transition-colors duration-200 group-hover:text-foreground">
         <ChevronIcon direction="right" />
       </span>
@@ -7436,6 +7524,14 @@ function WorkspaceResourceIcon({
 }: {
   icon: WorkspaceResourceNavGroup["icon"] | "models";
 }) {
+  if (icon === "xhs-workbench") {
+    return (
+      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="5" y="3" width="14" height="18" rx="2" />
+        <path d="M9 8h6M9 12h6m-6 4h3" />
+      </svg>
+    );
+  }
   if (icon === "database") {
     return (
       <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -7498,28 +7594,6 @@ function WorkspaceResourceIcon({
       <path d="M9 16h3" />
     </svg>
   );
-}
-
-function ProcessToolGroupSync({
-  liveRun,
-  onToolGroupsChange,
-}: {
-  liveRun: LiveRun;
-  onToolGroupsChange: (groups: ProcessToolGroup[]) => void;
-}) {
-  const chatConfig = useCopilotChatConfiguration();
-  const { agent } = useAgent({ agentId: chatConfig?.agentId ?? runtimeAgentId });
-  const messages = agent.messages ?? [];
-  const groups = useMemo(
-    () => buildProcessToolGroups(messages, liveRun),
-    [liveRun, messages],
-  );
-
-  useEffect(() => {
-    onToolGroupsChange(groups);
-  }, [groups, onToolGroupsChange]);
-
-  return null;
 }
 
 function ChatWelcomeOverlay({
@@ -7621,24 +7695,24 @@ function HiddenSessionChatInput() {
 function SessionChatRuntime({
   threadId,
   isActive,
+  showWelcome,
   chatInput: ChatInput,
   capabilitiesReady,
   pendingBranchRun,
   onPendingBranchRunDispatched,
   getRunForwardedProps,
   onUserMessageSubmitted,
-  onToolGroupsChange,
   onUseExamplePrompt,
 }: {
   threadId: string;
   isActive: boolean;
+  showWelcome: boolean;
   chatInput: ComponentType<ComponentProps<typeof DataTaskChatInput>>;
   capabilitiesReady: boolean;
   pendingBranchRun: PendingBranchRun | null;
   onPendingBranchRunDispatched: () => void;
   getRunForwardedProps: () => ReturnType<typeof buildRunForwardedProps>;
   onUserMessageSubmitted: (text: string) => void;
-  onToolGroupsChange: (groups: ProcessToolGroup[]) => void;
   onUseExamplePrompt: (prompt: string) => void;
 }) {
   const agentId = dataTaskSessionAgentId(threadId);
@@ -7675,12 +7749,6 @@ function SessionChatRuntime({
       {isActive ? (
         <AgentMessageRenderSync agentId={agentId} runStatus={liveRunStatus} />
       ) : null}
-      {isActive ? (
-        <ProcessToolGroupSync
-          liveRun={liveRun}
-          onToolGroupsChange={onToolGroupsChange}
-        />
-      ) : null}
       <CollaborationInterruptHandler
         key={`collaboration-interrupt-${threadId}`}
         agentId={agentId}
@@ -7693,12 +7761,13 @@ function SessionChatRuntime({
         capabilitiesReady={capabilitiesReady}
       />
       <div className="relative flex min-h-0 flex-1">
-        {isActive ? (
+        {isActive && showWelcome ? (
           <ChatWelcomeOverlay
             liveRunStatus={liveRunStatus}
             onUseExamplePrompt={onUseExamplePrompt}
           />
         ) : null}
+        <ChatMessageFeedbackProvider threadId={threadId} enabled={capabilitiesReady}>
         <CopilotChat
           agentId={agentId}
           threadId={threadId}
@@ -7717,6 +7786,7 @@ function SessionChatRuntime({
           input={(isActive ? ChatInput : HiddenSessionChatInput) as typeof CopilotChatInput}
           className={chatPaneClassName}
         />
+        </ChatMessageFeedbackProvider>
       </div>
     </CopilotChatConfigurationProvider>
     </ChatLiveRunContext.Provider>
@@ -7735,10 +7805,13 @@ function ChatPane({
   liveRun,
   runningThreadIds,
   chatInput: ChatInput,
-  rightPanelOpen,
-  onOpenRightPanel,
+  onOpenLocalFiles,
+  onOpenFileSidebar,
+  localFileError,
+  onViewMockReport,
+  onViewShopReviewReport,
+  onOpenXhsRectification,
   onChatColumnWidthChange,
-  onToolGroupsChange,
   onUseExamplePrompt,
   capabilitiesReady,
   pendingBranchRun,
@@ -7756,10 +7829,13 @@ function ChatPane({
   liveRun: LiveRun;
   runningThreadIds: ReadonlySet<string>;
   chatInput: ComponentType<ComponentProps<typeof DataTaskChatInput>>;
-  rightPanelOpen: boolean;
-  onOpenRightPanel: () => void;
+  onOpenLocalFiles: () => void;
+  onOpenFileSidebar?: () => void;
+  localFileError?: string;
+  onViewMockReport: (report: MockOperationsReportDto) => void;
+  onViewShopReviewReport: (report: ShopReviewReport) => void;
+  onOpenXhsRectification: (taskId: string) => void;
   onChatColumnWidthChange: (width: number) => void;
-  onToolGroupsChange: (groups: ProcessToolGroup[]) => void;
   onUseExamplePrompt: (prompt: string) => void;
   capabilitiesReady: boolean;
   pendingBranchRun: PendingBranchRun | null;
@@ -7767,6 +7843,20 @@ function ChatPane({
   getRunForwardedProps: () => ReturnType<typeof buildRunForwardedProps>;
   onUserMessageSubmitted: (text: string) => void;
 }) {
+  const t = useT();
+  const shopReviewDemoOpen = activeSession?.taskTemplate === "shop-review-demo";
+  const mock = useMockOperations(shopReviewDemoOpen ? undefined : activeThreadId, capabilitiesReady);
+  const [shopReviewThreadId, setShopReviewThreadId] = useState<string | null>(null);
+  useEffect(() => {
+    setShopReviewThreadId(sessionStorage.getItem("datalab.shopReview.thread"));
+  }, []);
+  const showShopReview = (threadId: string | null) => {
+    setShopReviewThreadId(threadId);
+    if (threadId) sessionStorage.setItem("datalab.shopReview.thread", threadId);
+    else sessionStorage.removeItem("datalab.shopReview.thread");
+  };
+  const shopReviewOpen = Boolean(!shopReviewDemoOpen && activeThreadId && shopReviewThreadId === activeThreadId && !mock.visible);
+  const hasSpecializedConversation = shopReviewDemoOpen || shopReviewOpen || mock.visible;
   const { containerRef, chatColumnWidth } = useChatColumnWidth();
   const [processTimelineCollapsed, setProcessTimelineCollapsed] = useState(false);
   const [schemaPreviewDatasourceId, setSchemaPreviewDatasourceId] = useState<string | null>(null);
@@ -7779,7 +7869,8 @@ function ChatPane({
   const chatThreadIds = useMemo(() => {
     const next: string[] = [];
     const add = (threadId: string | undefined) => {
-      if (!threadId || !sessionByThreadId.has(threadId) || next.includes(threadId)) {
+      const session = threadId ? sessionByThreadId.get(threadId) : undefined;
+      if (!threadId || !session || session.taskTemplate === "shop-review-demo" || next.includes(threadId)) {
         return;
       }
       next.push(threadId);
@@ -7845,18 +7936,22 @@ function ChatPane({
       <header className="flex h-16 items-center justify-between gap-3 border-b border-border bg-surface px-5">
         <div ref={schemaPreviewRootRef} className="relative min-w-0">
           <h2 className="truncate text-base font-semibold text-foreground">
-            {title}
+            {shopReviewOpen ? t("shopReview.title") : mock.visible ? t("mockOperations.title") : title}
           </h2>
-          <div className="mt-0.5">
-            <SessionHeaderResourceChips
+          {!shopReviewDemoOpen ? <div className="mt-0.5">
+            {shopReviewOpen ? (
+              <span className="text-xs text-muted">{t("shopReview.localReports")}</span>
+            ) : mock.visible ? (
+              <span className="text-xs text-muted">{t("mockOperations.badge")}</span>
+            ) : <SessionHeaderResourceChips
               workspaceConfig={workspaceConfig}
               session={activeSession}
               onPreviewDatasource={(itemId) =>
                 setSchemaPreviewDatasourceId((current) => (current === itemId ? null : itemId))
               }
-            />
-          </div>
-          {schemaPreviewDatasource ? (
+            />}
+          </div> : null}
+          {!hasSpecializedConversation && schemaPreviewDatasource ? (
             <DatasourceSchemaPreviewPopover
               datasourceId={schemaPreviewDatasource.id}
               datasourceName={schemaPreviewDatasource.name || schemaPreviewDatasource.id}
@@ -7865,19 +7960,82 @@ function ChatPane({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <RunStatusPill status={liveRunStatus} />
-          {!rightPanelOpen ? (
-            <ChatOpenConsoleButton onOpenRightPanel={onOpenRightPanel} />
+          {activeThreadId && mock.current && !shopReviewOpen ? (
+            <button
+              type="button"
+              className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium hover:bg-surface-subtle"
+              onClick={() => {
+                showShopReview(null);
+                if (mock.visible) mock.close();
+                else mock.open();
+              }}
+            >
+              {t(mock.visible ? "mockOperations.backToChat" : mock.current.value ? "mockOperations.open" : "mockOperations.start")}
+            </button>
+          ) : null}
+          {activeThreadId && capabilitiesReady && !shopReviewDemoOpen ? (
+            <button
+              type="button"
+              aria-expanded={shopReviewOpen}
+              aria-controls={shopReviewOpen ? "shop-review-conversation" : undefined}
+              className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium hover:bg-surface-subtle aria-expanded:bg-surface-subtle"
+              onClick={() => {
+                if (mock.visible) mock.close();
+                showShopReview(shopReviewOpen ? null : activeThreadId);
+              }}
+            >{t(shopReviewOpen ? "mockOperations.backToChat" : "shopReview.title")}</button>
+          ) : null}
+          {!shopReviewOpen && !shopReviewDemoOpen ? <RunStatusPill status={liveRunStatus} /> : null}
+          {activeThreadId && !shopReviewDemoOpen ? (
+            <button
+              type="button"
+              onClick={onOpenLocalFiles}
+              className="rounded-md px-2 py-1.5 text-xs font-medium text-muted hover:bg-surface-subtle hover:text-foreground"
+            >{t("filePreview.openFile")}</button>
+          ) : null}
+          {activeThreadId && onOpenFileSidebar ? (
+            <button
+              type="button"
+              aria-label={t("filePreview.openSidebar")}
+              title={t("filePreview.openSidebar")}
+              onClick={onOpenFileSidebar}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+            >
+              <SidebarToggleIcon side="right" />
+            </button>
           ) : null}
         </div>
       </header>
+      {localFileError ? <p role="alert" className="px-5 py-2 text-xs text-step-error">{localFileError}</p> : null}
+      {!hasSpecializedConversation ? <ChatArtifactFiles /> : null}
       <div
         ref={containerRef}
+        data-guide-id="run-output"
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <CollaborationResponseBridge />
+        {shopReviewDemoOpen && activeThreadId ? (
+          <ShopReviewDemoConversation key={activeThreadId} threadId={activeThreadId} onViewReport={onViewShopReviewReport} />
+        ) : null}
+        {shopReviewOpen && activeThreadId ? (
+          <ShopReviewConversation
+            key={activeThreadId}
+            threadId={activeThreadId}
+            onViewReport={onViewShopReviewReport}
+            onOpenRectification={onOpenXhsRectification}
+            onOpenLocalFiles={onOpenLocalFiles}
+          />
+        ) : null}
+        {mock.visible && activeThreadId ? (
+          <MockOperationsTranscript
+            key={activeThreadId}
+            current={mock.current}
+            run={mock.run}
+            onViewReport={onViewMockReport}
+          />
+        ) : null}
         {activeThreadId && sessionAgentsReady ? (
-          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div className={hasSpecializedConversation ? "hidden" : "relative flex min-h-0 flex-1 overflow-hidden"}>
             {chatThreadIds.map((threadId) => {
               const isActive = threadId === activeThreadId;
               return (
@@ -7892,22 +8050,22 @@ function ChatPane({
                   <SessionChatRuntime
                     threadId={threadId}
                     isActive={isActive}
+                    showWelcome
                     chatInput={ChatInput}
                     capabilitiesReady={capabilitiesReady}
                     pendingBranchRun={pendingBranchRun}
                     onPendingBranchRunDispatched={onPendingBranchRunDispatched}
                     getRunForwardedProps={getRunForwardedProps}
                     onUserMessageSubmitted={onUserMessageSubmitted}
-                    onToolGroupsChange={onToolGroupsChange}
                     onUseExamplePrompt={onUseExamplePrompt}
                   />
                 </div>
               );
             })}
           </div>
-        ) : (
+        ) : !hasSpecializedConversation ? (
           <ChatInitializingState />
-        )}
+        ) : null}
       </div>
       </ProcessTimelineCollapseContext.Provider>
       </ChatLiveRunContext.Provider>
@@ -7934,19 +8092,6 @@ function parseJson<T>(value: unknown): T | null {
   } catch {
     return null;
   }
-}
-
-function ChatOpenConsoleButton({ onOpenRightPanel }: { onOpenRightPanel: () => void }) {
-  const t = useT();
-  return (
-    <button
-      type="button"
-      onClick={onOpenRightPanel}
-      className="h-8 cursor-pointer rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-200 hover:bg-foreground/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/25"
-    >
-      {t("chat.openConsole")}
-    </button>
-  );
 }
 
 function RunStatusPill({

@@ -23,7 +23,6 @@ type QuickStartGuideProps = {
   liveRun: Pick<LiveRun, "runStatus">;
   hasSubmittedTask: boolean;
   onOpenConfigPanel: (panel: ConfigPanel) => void;
-  onOpenTaskConsole: () => void;
   onUseExampleQuery: (query: string) => void;
 };
 
@@ -73,7 +72,6 @@ export function QuickStartGuide({
   liveRun,
   hasSubmittedTask,
   onOpenConfigPanel,
-  onOpenTaskConsole,
   onUseExampleQuery,
 }: QuickStartGuideProps) {
   const t = useT();
@@ -148,9 +146,6 @@ export function QuickStartGuide({
     if (stepId === "model" && !readiness.hasModel) {
       onOpenConfigPanel("llm");
       return;
-    }
-    if (stepId === "console") {
-      onOpenTaskConsole();
     }
     if (stepId === "output") {
       close();

@@ -138,7 +138,7 @@ export function SessionConfigBar({
         <div className="flex shrink-0 items-center self-center">{leading}</div>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
-        {SESSION_CONFIG_PILLS.map((key) => renderPill(key))}
+        {SESSION_CONFIG_PILLS.map(renderPill)}
       </div>
       {trailing ? (
         <div className="flex min-w-0 shrink items-center justify-end gap-1">{trailing}</div>

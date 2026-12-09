@@ -1,0 +1,179 @@
+/** @vitest-environment happy-dom */
+import React, { act, createElement, type ChangeEvent, type TextareaHTMLAttributes } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { LocaleProvider } from "../../../i18n/locale-context";
+import { LOCALE_STORAGE_KEY } from "../../../i18n/types";
+import { ConfigApiError, configApi } from "../../../lib/config-api";
+import type { ShopReviewDemoState } from "../../../lib/config-api/shop-review-demo";
+import { ShopReviewDemoConversation } from "../components/chat/ShopReviewDemoConversation";
+
+const modelSettings = vi.fn();
+
+vi.mock("@copilotkit/react-core/v2", () => ({ useAttachments: () => ({}) }));
+vi.mock("../data-task-identity", () => ({
+  identityInitials: () => "DU",
+  useDataTaskIdentity: () => ({ currentUser: { displayName: "Demo User" } }),
+}));
+vi.mock("../components/chat/DataTaskChatInputBindingsContext", () => ({
+  useDataTaskChatInputBindings: () => ({ chatColumnWidth: 700, onOpenLlmConfig: modelSettings }),
+}));
+vi.mock("../components/chat/DataTaskChatInput", () => ({
+  DataTaskChatInput: ({ value, onChange, onSubmitMessage, textArea, sendButton }: {
+    value: string;
+    onChange: (value: string) => void;
+    onSubmitMessage?: (value: string) => void;
+    textArea: TextareaHTMLAttributes<HTMLTextAreaElement>;
+    sendButton: { "aria-label": string };
+  }) => createElement(React.Fragment, null,
+    createElement("textarea", { ...textArea, value, onChange: (event: ChangeEvent<HTMLTextAreaElement>) => onChange(event.currentTarget.value) }),
+    createElement("button", { ...sendButton, disabled: !onSubmitMessage, onClick: () => onSubmitMessage?.(value) }, "Send"),
+  ),
+}));
+
+const threadId = "demo-review-thread";
+const prompt = "Where did the simulated shop lose sales?";
+const editableState: ShopReviewDemoState = {
+  prompt,
+  report: { id: "report-1", title: "Shop review report", filename: "review.html", html: "<h1>Review</h1>", revision: 1 },
+  draft: { diagnosis: "Sales dropped as traffic held steady.", action: "Test a different creative.", replacementCreative: "B · commuting demo" },
+  inspection: {
+    toolCallId: "call-inspect",
+    storeName: "Simulated shop",
+    profileName: "Configured demo model",
+    baseline: { startDate: "2026-09-07", endDate: "2026-09-13" },
+    comparison: { startDate: "2026-09-14", endDate: "2026-09-20" },
+    summary: "Weekly sales dropped from 200 to 160.",
+    diagnosis: "Sales dropped as traffic held steady.",
+    signal: "decline",
+    sales: { baseline: 200, current: 160, changePercent: -20 },
+    visitors: { baseline: 7000, current: 7000 },
+  },
+};
+
+describe("shop review demo conversation", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("React", React);
+    modelSettings.mockClear();
+    localStorage.setItem(LOCALE_STORAGE_KEY, "en");
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function findButton(label: string) {
+    return [...host.querySelectorAll("button")].find((button) =>
+      (button.getAttribute("aria-label") ?? button.textContent?.trim()) === label);
+  }
+
+  async function click(label: string) {
+    const button = findButton(label);
+    expect(button, label).toBeDefined();
+    expect(button?.disabled, label).toBe(false);
+    await act(async () => button?.click());
+  }
+
+  async function enter(textarea: HTMLTextAreaElement | null | undefined, text: string) {
+    expect(textarea).toBeDefined();
+    if (!textarea) throw new Error("Expected an editable textarea.");
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setValue?.call(textarea, text);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  function mount(onViewReport = vi.fn()) {
+    return act(async () => root.render(createElement(LocaleProvider, {
+      children: createElement(ShopReviewDemoConversation, { threadId, onViewReport }),
+    })));
+  }
+
+  it("opens the revised report and executes the explicitly confirmed revision", async () => {
+    const revised: ShopReviewDemoState = {
+      ...editableState,
+      report: { ...editableState.report, html: "<h1>Review</h1><p>Creative C</p>", revision: 2 },
+      draft: { ...editableState.draft, replacementCreative: "Creative C" },
+    };
+    const approved = { ...revised, approvedRevision: 2 };
+    const executed: ShopReviewDemoState = { ...approved, execution: {
+      toolCallId: "call-apply",
+      profileName: "Configured demo model",
+      beforeCreative: "Creative A",
+      afterCreative: "Creative C",
+      executedAt: "2026-12-09T00:00:00.000Z",
+    } };
+    vi.spyOn(configApi, "getShopReviewDemo").mockResolvedValue({ state: null });
+    const update = vi.spyOn(configApi, "updateShopReviewDemo")
+      .mockResolvedValueOnce({ state: editableState })
+      .mockResolvedValueOnce({ state: { ...editableState, approvedRevision: 1 } })
+      .mockResolvedValueOnce({ state: revised })
+      .mockResolvedValueOnce({ state: approved })
+      .mockResolvedValueOnce({ state: executed });
+    const viewReport = vi.fn();
+    await mount(viewReport);
+
+    await enter(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Shop review question"]'), prompt);
+    await click("Send");
+    expect(update).toHaveBeenLastCalledWith(threadId, { action: "start", prompt }, expect.any(AbortSignal));
+    expect(host.querySelector('[data-testid="shop-review-demo-inspection"]')?.getAttribute("data-tool-call-id")).toBe("call-inspect");
+    expect(viewReport).toHaveBeenLastCalledWith(editableState.report);
+    expect(findButton("Execute simulated rectification")).toBeUndefined();
+
+    await click("Confirm this version");
+    expect(findButton("Execute simulated rectification")?.disabled).toBe(false);
+    await click("Edit report");
+    const replacement = [...host.querySelectorAll("label")]
+      .find((label) => label.querySelector("span")?.textContent === "Replacement creative")?.querySelector("textarea");
+    await enter(replacement, "Creative C");
+    await click("Save report");
+    expect(update).toHaveBeenLastCalledWith(threadId, {
+      action: "save", reportId: revised.report.id, revision: 1, draft: revised.draft,
+    }, expect.any(AbortSignal));
+    expect(viewReport).toHaveBeenLastCalledWith(revised.report);
+    expect(findButton("Execute simulated rectification")).toBeUndefined();
+
+    await click("Confirm this version");
+    expect(update).toHaveBeenLastCalledWith(threadId, {
+      action: "confirm", reportId: revised.report.id, revision: 2,
+    }, expect.any(AbortSignal));
+    await click("Execute simulated rectification");
+    expect(update).toHaveBeenLastCalledWith(threadId, {
+      action: "execute", reportId: revised.report.id, revision: 2,
+    }, expect.any(AbortSignal));
+    const receipt = host.querySelector('[data-testid="shop-review-demo-execution"]');
+    expect(receipt?.getAttribute("data-tool-call-id")).toBe("call-apply");
+    expect(receipt?.textContent).toContain("Creative C");
+    expect(findButton("Execute simulated rectification")).toBeUndefined();
+  });
+
+  it("preserves the question and opens model settings when no model is configured", async () => {
+    vi.spyOn(configApi, "getShopReviewDemo").mockResolvedValue({ state: null });
+    vi.spyOn(configApi, "updateShopReviewDemo").mockRejectedValue(
+      new ConfigApiError("PROVIDER_CONFIG_MISSING", "Choose a model", 400),
+    );
+    const viewReport = vi.fn();
+    await mount(viewReport);
+
+    await enter(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Shop review question"]'), prompt);
+    await click("Send");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Choose a model");
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Shop review question"]')?.value).toBe(prompt);
+    expect(viewReport).not.toHaveBeenCalled();
+    await click("Open model settings");
+    expect(modelSettings).toHaveBeenCalledOnce();
+  });
+});

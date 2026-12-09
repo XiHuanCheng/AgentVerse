@@ -1,0 +1,30 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  display: grid;
+  min-height: 100vh;
+  margin: 0;
+  place-items: center;
+}
+
+main {
+  width: min(34rem, calc(100vw - 3rem));
+}
+
+h1 {
+  font-size: 1.7rem;
+  margin: 0;
+}
+
+p {
+  margin-bottom: 0;
+}
+
+pre {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

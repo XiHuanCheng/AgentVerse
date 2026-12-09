@@ -24,13 +24,23 @@ import type {
   RunDefaultsDto,
   SessionBranchDto,
   SessionConversationDto,
+  SessionMessageFeedback,
+  SessionMessageVote,
   SessionListResponseDto,
   SessionTitleDto,
   SkillDto,
   TraceDagDto,
   WorkspaceConfigDto,
+  XhsAssistInput,
+  XhsAssistResult,
+  XhsDiscoveryConfigDto,
+  XhsDiscoverySearchDto,
+  XhsWorkbenchDto,
 } from "./types";
 import { ConfigApiError as ConfigApiErrorClass } from "./types";
+import type { MockOperationsAction, MockOperationsResponse } from "./mock-operations";
+import type { ShopReviewCommand, ShopReviewResponse, XhsRectificationRecord } from "./shop-review";
+import type { ShopReviewDemoCommand, ShopReviewDemoResponse } from "./shop-review-demo";
 
 
 export type ConfigApiIdentity = {
@@ -163,6 +173,105 @@ function queryString(params: URLSearchParams): string {
 }
 
 export const configApi = {
+  getXhsWorkbench(signal?: AbortSignal): Promise<XhsWorkbenchDto> {
+    return requestEnvelope("/api/v1/xhs-workbench", { cache: "no-store", signal });
+  },
+
+  listXhsRectifications(signal?: AbortSignal): Promise<{ records: XhsRectificationRecord[] }> {
+    return requestEnvelope("/api/v1/xhs-workbench/rectifications", { cache: "no-store", signal });
+  },
+
+  recordXhsRectification(taskId: string, note: string, signal?: AbortSignal): Promise<{ record: XhsRectificationRecord }> {
+    return requestEnvelope(`/api/v1/xhs-workbench/rectifications/${encodeURIComponent(taskId)}`, {
+      method: "POST",
+      body: JSON.stringify({ note }),
+      signal,
+    });
+  },
+
+  getMockOperations(sessionId: string, signal?: AbortSignal): Promise<MockOperationsResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/mock-operations`, {
+      cache: "no-store",
+      signal,
+    });
+  },
+
+  getShopReview(sessionId: string, signal?: AbortSignal): Promise<ShopReviewResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/shop-review`, {
+      cache: "no-store",
+      signal,
+    });
+  },
+
+  updateShopReview(sessionId: string, command: ShopReviewCommand | FormData, signal: AbortSignal): Promise<ShopReviewResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/shop-review`, {
+      method: "POST",
+      body: command instanceof FormData ? command : JSON.stringify(command),
+      signal,
+    });
+  },
+
+  getShopReviewDemo(sessionId: string, signal?: AbortSignal): Promise<ShopReviewDemoResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/shop-review-demo`, {
+      cache: "no-store",
+      signal,
+    });
+  },
+
+  updateShopReviewDemo(sessionId: string, command: ShopReviewDemoCommand, signal?: AbortSignal): Promise<ShopReviewDemoResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/shop-review-demo`, {
+      method: "POST",
+      body: JSON.stringify(command),
+      signal,
+    });
+  },
+
+  runMockOperationsAction(
+    sessionId: string,
+    action: MockOperationsAction,
+    reportId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<MockOperationsResponse> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/mock-operations`, {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ action, reportId }),
+    });
+  },
+
+  saveXhsWorkbench(workbench: XhsWorkbenchDto): Promise<XhsWorkbenchDto> {
+    return requestEnvelope("/api/v1/xhs-workbench", {
+      method: "PUT",
+      body: JSON.stringify(workbench),
+    });
+  },
+
+  assistXhs(input: XhsAssistInput): Promise<XhsAssistResult> {
+    return requestEnvelope("/api/v1/xhs-workbench/assist", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  getXhsDiscoveryConfig(signal?: AbortSignal): Promise<XhsDiscoveryConfigDto> {
+    return requestEnvelope("/api/v1/xhs-workbench/discovery/config", { cache: "no-store", signal });
+  },
+
+  saveXhsDiscoveryConfig(apiKey: string): Promise<XhsDiscoveryConfigDto> {
+    return requestEnvelope("/api/v1/xhs-workbench/discovery/config", {
+      method: "PUT",
+      body: JSON.stringify({ apiKey }),
+    });
+  },
+
+  searchXhsDiscovery(keyword: string, signal?: AbortSignal): Promise<XhsDiscoverySearchDto> {
+    return requestEnvelope("/api/v1/xhs-workbench/discovery/search", {
+      method: "POST",
+      body: JSON.stringify({ keyword }),
+      signal,
+    });
+  },
+
   register(body: { displayName?: string; email: string; password: string }): Promise<{
     user: { id: string; email?: string; displayName?: string };
     workspace: { id: string; name?: string };
@@ -281,6 +390,21 @@ export const configApi = {
     return requestEnvelope<SessionConversationDto>(
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/conversation${queryString(params)}`,
     );
+  },
+
+  getSessionMessageFeedback(sessionId: string, signal?: AbortSignal): Promise<{ feedback: SessionMessageFeedback[] }> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/message-feedback`, { cache: "no-store", signal });
+  },
+
+  setSessionMessageFeedback(
+    sessionId: string,
+    messageId: string,
+    vote: SessionMessageVote | null
+  ): Promise<{ messageId: string; vote: SessionMessageVote | null; updatedAt?: string }> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/message-feedback`, {
+      method: "POST",
+      body: JSON.stringify({ messageId, vote })
+    });
   },
 
   getSessionTraceDag(sessionId: string, limit?: number): Promise<TraceDagDto> {

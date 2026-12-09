@@ -68,6 +68,30 @@ describe("resolveToolDisplayStatus", () => {
 });
 
 describe("parseToolResultError", () => {
+  it("shows the reason and recovery instruction of structured tool failures", () => {
+    const failure = parseToolResultError(
+      JSON.stringify({
+        ok: false,
+        isError: true,
+        error: {
+          code: "ANALYSIS_REQUIREMENT_EVIDENCE_INVALID",
+          message: "This finding has no verified query evidence.",
+        },
+        recovery: {
+          strategy: "refresh_and_replan",
+          instruction: "Run a query and bind its result before submitting the finding.",
+        },
+      }),
+    );
+
+    expect(failure).toEqual({
+      kind: "tool",
+      title: "Tool execution failed",
+      message: "This finding has no verified query evidence.",
+      hint: "Run a query and bind its result before submitting the finding.",
+    });
+  });
+
   it("detects CopilotKit protocol error payloads", () => {
     const failure = parseToolResultError(
       JSON.stringify({

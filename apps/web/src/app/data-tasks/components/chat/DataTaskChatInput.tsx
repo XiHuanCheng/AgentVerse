@@ -36,6 +36,7 @@ import { useDataTaskChatInputBindings } from "./DataTaskChatInputBindingsContext
 import type { ChatSession, WorkspaceConfigStore } from "../../data-task-state";
 import type { QueuedChatPrompt } from "./queued-chat-runs";
 import { createChatTextareaKeyDownCaptureHandler } from "../../chat-textarea-submit";
+import { formatRunErrorMessage } from "../../run-error-message";
 
 type DataTaskChatInputProps = CopilotChatInputProps & {
   llmOptions: WorkspaceConfigItem[];
@@ -68,6 +69,10 @@ type DataTaskChatInputProps = CopilotChatInputProps & {
   submitError?: string | null;
   /** Session lock / remote-busy prompt rendered above the composer. */
   sessionLockSlot?: ReactNode;
+  /** Keep agent mentions and prompt prefills with the ordinary chat draft. */
+  localWorkflow?: boolean;
+  showSessionControls?: boolean;
+  addFileAction?: ChatAddAction;
 };
 
 export function DataTaskChatInput({
@@ -99,6 +104,9 @@ export function DataTaskChatInput({
   onSendQueuedPromptNow,
   submitError = null,
   sessionLockSlot = null,
+  localWorkflow = false,
+  showSessionControls = true,
+  addFileAction,
   textArea,
   onChange,
   ...props
@@ -165,6 +173,9 @@ export function DataTaskChatInput({
           onSendQueuedPromptNow={onSendQueuedPromptNow}
           submitError={submitError}
           sessionLockSlot={sessionLockSlot}
+          localWorkflow={localWorkflow}
+          showSessionControls={showSessionControls}
+          addFileAction={addFileAction}
         />
       )}
     </CopilotChatInput>
@@ -213,6 +224,9 @@ function DataTaskChatInputLayout({
   onSendQueuedPromptNow,
   submitError = null,
   sessionLockSlot = null,
+  localWorkflow,
+  showSessionControls,
+  addFileAction,
 }: {
   textArea: ReactNode;
   sendButton: ReactNode;
@@ -256,6 +270,9 @@ function DataTaskChatInputLayout({
   onSendQueuedPromptNow?: (id: string) => void;
   submitError?: string | null;
   sessionLockSlot?: ReactNode;
+  localWorkflow: boolean;
+  showSessionControls: boolean;
+  addFileAction?: ChatAddAction;
 }) {
   const t = useT();
   const { chatColumnWidth, draftPromptRequest, onDraftPromptConsumed } =
@@ -273,15 +290,15 @@ function DataTaskChatInputLayout({
   const autoresizeRef = useChatTextareaAutoresize(mode);
   const columnRef = useCallback(
     (node: HTMLDivElement | null) => {
-      mention.columnRef(node);
+      if (!localWorkflow) mention.columnRef(node);
       autoresizeRef(node);
       attachmentsApi.containerRef.current = node;
     },
-    [mention.columnRef, autoresizeRef, attachmentsApi.containerRef],
+    [localWorkflow, mention.columnRef, autoresizeRef, attachmentsApi.containerRef],
   );
 
   useEffect(() => {
-    if (!draftPromptRequest || mode !== "input") return;
+    if (localWorkflow || !draftPromptRequest || mode !== "input") return;
 
     const container = attachmentsApi.containerRef.current;
     const textarea =
@@ -310,6 +327,7 @@ function DataTaskChatInputLayout({
   }, [
     attachmentsApi.containerRef,
     draftPromptRequest,
+    localWorkflow,
     mode,
     onDraftPromptConsumed,
   ]);
@@ -345,7 +363,7 @@ function DataTaskChatInputLayout({
     focusTextArea(textarea);
   };
 
-  const addActions = buildChatAddActions({
+  const addActions = addFileAction ? [addFileAction] : buildChatAddActions({
     openFilePicker: () => attachmentsApi.fileInputRef.current?.click(),
   });
 
@@ -382,7 +400,7 @@ function DataTaskChatInputLayout({
             data-testid="chat-submit-error"
             className="pointer-events-auto mb-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700"
           >
-            {submitError}
+            {formatRunErrorMessage(submitError, t)}
           </div>
         ) : null}
         <div
@@ -403,7 +421,7 @@ function DataTaskChatInputLayout({
               ref={columnRef}
               className="relative flex w-full min-w-0 flex-col gap-1"
             >
-              {mode === "input" ? mention.menu : null}
+              {mode === "input" && !localWorkflow ? mention.menu : null}
               {mode === "transcribe" ? (
                 audioRecorder
               ) : mode === "processing" ? (
@@ -412,25 +430,29 @@ function DataTaskChatInputLayout({
                 </div>
               ) : (
                 <>
-                  <AttachmentChips
-                    attachments={attachmentsApi.attachments}
-                    onRemove={attachmentsApi.removeAttachment}
-                  />
-                  <MentionChips
-                    resources={mentionResources}
-                    fileResources={fileMentionResources}
-                    selection={perRunSelection}
-                    fileSelection={perRunFiles}
-                    onRemove={onRemovePerRunMention}
-                    onRemoveFile={onRemovePerRunFileMention}
-                    onClear={onClearPerRunMentions}
-                    onClearFiles={onClearPerRunFileMentions}
-                  />
-                  <EvidenceChips
-                    refs={selectedEvidenceRefs}
-                    onRemove={onRemoveEvidenceRef}
-                    onClear={onClearEvidenceRefs}
-                  />
+                  {!localWorkflow && (
+                    <>
+                      <AttachmentChips
+                        attachments={attachmentsApi.attachments}
+                        onRemove={attachmentsApi.removeAttachment}
+                      />
+                      <MentionChips
+                        resources={mentionResources}
+                        fileResources={fileMentionResources}
+                        selection={perRunSelection}
+                        fileSelection={perRunFiles}
+                        onRemove={onRemovePerRunMention}
+                        onRemoveFile={onRemovePerRunFileMention}
+                        onClear={onClearPerRunMentions}
+                        onClearFiles={onClearPerRunFileMentions}
+                      />
+                      <EvidenceChips
+                        refs={selectedEvidenceRefs}
+                        onRemove={onRemoveEvidenceRef}
+                        onClear={onClearEvidenceRefs}
+                      />
+                    </>
+                  )}
                   <div
                     onKeyDownCapture={handleTextAreaKeyDownCapture}
                     className={[
@@ -461,7 +483,7 @@ function DataTaskChatInputLayout({
               </div>
             )}
           </div>
-          {mode !== "transcribe" && (
+          {mode !== "transcribe" && (showSessionControls ? (
             <SessionConfigBar
               workspaceConfig={workspaceConfig}
               session={activeSession}
@@ -469,14 +491,16 @@ function DataTaskChatInputLayout({
               onToggleSessionResource={onToggleSessionResource}
               leading={
                 <div className="flex items-center gap-1">
-                  <input
-                    ref={attachmentsApi.fileInputRef}
-                    type="file"
-                    multiple
-                    accept={CHAT_ATTACHMENT_ACCEPT}
-                    className="hidden"
-                    onChange={attachmentsApi.handleFileUpload}
-                  />
+                  {!addFileAction && (
+                    <input
+                      ref={attachmentsApi.fileInputRef}
+                      type="file"
+                      multiple
+                      accept={CHAT_ATTACHMENT_ACCEPT}
+                      className="hidden"
+                      onChange={attachmentsApi.handleFileUpload}
+                    />
+                  )}
                   <ChatAddMenu actions={addActions} />
                 </div>
               }
@@ -492,7 +516,7 @@ function DataTaskChatInputLayout({
                 </>
               }
             />
-          )}
+          ) : <div className="flex justify-end px-3 pb-2">{sendButton}</div>)}
         </div>
       </div>
       {showDisclaimer ? disclaimer : null}

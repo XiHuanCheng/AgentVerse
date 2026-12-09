@@ -6,6 +6,7 @@ import {
 } from "@copilotkit/runtime";
 import {
   CONVERSATION_WORKING_MEMORY_CONFIG,
+  createModelAnalysisContractGrounder,
   createTaskStateRuntime,
   createCustomEvent,
   parseAgentMemoryMode,
@@ -39,7 +40,11 @@ import { Observable } from "rxjs";
 
 import { handleConfigApiRequest } from "./config-api.js";
 import { createAsyncMemoByKey, createStartupTimer } from "./async-memo.js";
-import { ensureBuiltinDtcGrowthDatasource } from "./builtin-dtc-growth-datasource.js";
+import {
+  builtinDtcGrowthFilterValueAliases,
+  DTC_GROWTH_DATASOURCE_ID,
+  ensureBuiltinDtcGrowthDatasource
+} from "./builtin-dtc-growth-datasource.js";
 import { reclaimOrphanedQueuedAndRunningRuns } from "./stale-active-runs.js";
 import { loadPasswordAuthConfig } from "./auth/config.js";
 import { AuthService, type AuthIdentity } from "./auth/service.js";
@@ -62,6 +67,7 @@ import { assistantMessageIdFromEvent, completeProtocolRun } from "./protocol-run
 import { persistCurrentUserMessage } from "./conversation-memory.js";
 import { resolveEvidenceReferenceContext } from "./evidence-reference-context.js";
 import { createRunAgentAssembly, createRunAgentContext } from "./run-agent-assembly.js";
+import { MODEL_SERVICE_UNAVAILABLE, publicRunErrorEvent, reportRunError } from "./run-error-response.js";
 import { RunCheckpointProjector } from "./run-checkpoint-projector.js";
 import { TraceSectionCoordinator } from "./trace-section-coordinator.js";
 import { resolveCheckpointResumeSeed, type CheckpointResumeSeed } from "./run-checkpoint-resume.js";
@@ -513,7 +519,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             workspaceId: this.input.workspaceId
           }));
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = reportRunError(error, runId);
           persistEarlyFailedUserMessage({
             errorMessage: message,
             isResume: Boolean(interactionResume),
@@ -540,7 +546,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           userInput
         });
         if (identity.kind === "replay") {
-          identity.events.forEach((event) => subscriber.next(event));
+          identity.events.forEach((event) => subscriber.next(publicRunErrorEvent(event)));
           subscriber.complete();
           return;
         }
@@ -554,7 +560,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             userId: this.input.user.id
           });
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = reportRunError(error, runId);
           persistEarlyFailedUserMessage({
             errorMessage: message,
             isResume: Boolean(interactionResume),
@@ -690,8 +696,14 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           recentQueries: recentUserQueries(conversationMessages),
           relevantMemories: longTermMemories.map((memory) => memory.content_text)
         });
+        const filterValueAliases = effectiveRunConfig.enabledDatasourceIds.includes(DTC_GROWTH_DATASOURCE_ID)
+          ? builtinDtcGrowthFilterValueAliases(this.input.metadataStore, this.input.user.id)
+          : [];
         const agentAssembly = await createRunAgentAssembly({
           abortSignal: runAbortController.signal,
+          ...(filterValueAliases.length > 0
+            ? { analysisContractGrounder: createModelAnalysisContractGrounder(modelProvider, filterValueAliases) }
+            : {}),
           contextPackageRecorder,
           contextPackageExists: (reference) => Boolean(
             this.input.metadataStore.contextPackageSnapshots.findByPackageRevision({
@@ -897,7 +909,9 @@ class DataFoundryAgUiAgent extends AbstractAgent {
               return;
             }
             if (event.type === EventType.RUN_ERROR) {
-              failRun("AG-UI run error", event);
+              const errorMessage = "message" in event && typeof event.message === "string"
+                ? reportRunError(event.message, runId) : undefined;
+              failRun(errorMessage === MODEL_SERVICE_UNAVAILABLE ? errorMessage : "AG-UI run error", publicRunErrorEvent(event));
               return;
             }
             if (
@@ -1042,7 +1056,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
 
           },
           error: (error: unknown) => {
-            const message = error instanceof Error ? error.message : "Unknown AG-UI agent error";
+            const message = reportRunError(error instanceof Error ? error : "Unknown AG-UI agent error", runId);
             const event: BaseEvent = {
               type: EventType.RUN_ERROR,
               message,
@@ -1082,7 +1096,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
       };
 
       run().catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = reportRunError(error, runId);
         persistEarlyFailedUserMessage({
           errorMessage: message,
           isResume: Boolean(interactionResume),

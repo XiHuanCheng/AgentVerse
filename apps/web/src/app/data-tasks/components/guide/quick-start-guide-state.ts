@@ -18,7 +18,6 @@ export type QuickStartStepId =
   | "datasource"
   | "query"
   | "send"
-  | "console"
   | "output";
 
 export const QUICK_START_STEP_ORDER: QuickStartStepId[] = [
@@ -28,7 +27,6 @@ export const QUICK_START_STEP_ORDER: QuickStartStepId[] = [
   "model",
   "query",
   "send",
-  "console",
   "output",
 ];
 
@@ -173,17 +171,6 @@ export function resolveQuickStartStep(
           : t("guide.send.bodyWaiting"),
         cta: hasSubmittedTask ? t("guide.next") : t("guide.waitingForSend"),
         blocked: !hasSubmittedTask,
-      };
-    case "console":
-      return {
-        id: step,
-        targetId: "run-console",
-        title:
-          runStatus === "running"
-            ? t("guide.console.titleRunning")
-            : t("guide.console.titleIdle"),
-        body: t("guide.console.body"),
-        cta: t("guide.next"),
       };
     case "output":
       return {

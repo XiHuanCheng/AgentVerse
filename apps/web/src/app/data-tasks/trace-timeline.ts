@@ -8,6 +8,7 @@ import type {
 import { dataStepKindForTool, dataStepLabel } from "./data-task-state";
 import type { LiveAudit, LiveRun, LiveToolCallRecord } from "./live-run-state";
 import { deriveRunUsage, resolveTraceToolStatus } from "./live-run-state";
+import { formatModelServiceError } from "./run-error-message";
 import { parseToolResultRecord } from "./tool-result-normalize";
 
 export type TraceEntryKind =
@@ -446,6 +447,9 @@ function pushRunEndEntry(
     return;
   }
   if (segment.status === "failed") {
+    const message = segment.errorMessage === undefined
+      ? undefined
+      : formatModelServiceError(segment.errorMessage);
     entries.push({
       id: entryId,
       kind: "run_failed",
@@ -455,8 +459,8 @@ function pushRunEndEntry(
           ? formatTraceTime(segment.finishedAt)
           : undefined,
       title: "Run failed",
-      summary: segment.errorMessage ?? "Agent Run failed。",
-      errorMessage: segment.errorMessage,
+      summary: message ?? "Agent Run failed。",
+      errorMessage: message,
     });
   }
 }

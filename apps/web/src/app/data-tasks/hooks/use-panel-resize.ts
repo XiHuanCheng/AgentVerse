@@ -30,8 +30,8 @@ type UsePanelResizeResult = {
 };
 
 /**
- * Owns the right console width: drag-to-resize from the panel's left edge,
- * absolute min/max clamping (320–640px), persistence to localStorage, and a
+ * Owns the right preview width: drag-to-resize from the panel's left edge,
+ * viewport-aware clamping, persistence to localStorage, and a
  * double-click reset to the default width. Window resize does not shrink the
  * stored width — responsive fold/close is handled separately.
  */

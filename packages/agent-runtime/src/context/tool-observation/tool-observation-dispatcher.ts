@@ -34,7 +34,8 @@ export class ToolObservationDispatcher {
     return isObject(value) && this.governedObjects.has(value);
   }
 
-  private markGoverned(value: unknown): void {
+  /** Mark a model observation enriched by the protocol after its initial projection. */
+  markGoverned(value: unknown): void {
     if (isObject(value)) {
       this.governedObjects.add(value);
     }

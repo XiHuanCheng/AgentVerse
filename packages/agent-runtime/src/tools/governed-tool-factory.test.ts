@@ -86,7 +86,7 @@ describe("GovernedToolFactory protocol boundary", () => {
     });
   });
 
-  it("preserves governed result callbacks after Action Router execution", async () => {
+  it("preserves the governed observation and callback after Action Router execution", async () => {
     const runScope = { modelName: "test", resourceId: "user-1", runId: "run-1", sessionId: "session-1" };
     const boundary = createToolObservationBoundary({
       additionalAdapters: [{
@@ -131,6 +131,7 @@ describe("GovernedToolFactory protocol boundary", () => {
     const result = await tool.execute?.({}, { agent: { toolCallId: "call-1" } });
 
     expect(result).toEqual({ summary: "done" });
+    expect(dispatcher.isGoverned(result)).toBe(true);
     expect(callbacks).toHaveLength(1);
     expect(callbacks[0]).toMatchObject({
       contextPackage,

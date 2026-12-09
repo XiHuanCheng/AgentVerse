@@ -33,7 +33,7 @@ type DataTaskIdentityContextValue = {
 
 const DataTaskIdentityContext = createContext<DataTaskIdentityContextValue | null>(null);
 
-function identityInitials(identity: ConfigApiIdentity): string {
+export function identityInitials(identity: ConfigApiIdentity): string {
   const source = identity.displayName || identity.userId;
   const parts = source.split(/\s+/u).filter(Boolean);
   if (parts.length >= 2) {
@@ -168,7 +168,7 @@ export function DataTaskUserBar({
 
   if (compact) {
     return (
-      <div className="mt-auto flex flex-col items-center gap-2 border-t border-border px-2 pt-2">
+      <div className="mt-auto flex shrink-0 flex-col items-center gap-2 border-t border-border px-2 pt-2">
         {quickStartGuide}
         <button
           type="button"
@@ -185,7 +185,7 @@ export function DataTaskUserBar({
   }
 
   return (
-    <div className="relative mt-auto border-t border-border bg-surface-subtle px-2 py-2">
+    <div className="relative mt-auto shrink-0 border-t border-border bg-surface-subtle px-2 py-2">
       {open ? (
         <div className="account-menu-popover-in absolute bottom-full left-2 right-2 z-50 origin-bottom rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-popover)]">
           <div className="border-b border-border px-2 py-2">

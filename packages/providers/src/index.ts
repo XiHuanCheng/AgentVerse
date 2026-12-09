@@ -59,7 +59,8 @@ export const createModelProviderFromConfig = (config: ChatProviderConfig): Model
 
   const provider = createOpenAI({
     apiKey: config.api_key,
-    baseURL: config.base_url
+    baseURL: config.base_url,
+    ...(isDeepSeekChat(config, providerName) ? { fetch: fetchDeepSeekChat } : {})
   });
   const promptCompat = resolvePromptCompatibility(config);
 
@@ -71,7 +72,7 @@ export const createModelProviderFromConfig = (config: ChatProviderConfig): Model
   };
 };
 
-const normalizeChatProviderName = (provider: string): "openai-compatible" | undefined => {
+const normalizeChatProviderName = (provider: string) => {
   const normalized = provider.trim().toLowerCase().replaceAll("_", "-");
   if (
     normalized === "openai-compatible"
@@ -79,10 +80,32 @@ const normalizeChatProviderName = (provider: string): "openai-compatible" | unde
     || normalized === "deepseek"
     || normalized === "openai"
   ) {
-    return "openai-compatible";
+    return normalized;
   }
 
   return undefined;
+};
+
+type ChatProviderName = NonNullable<ReturnType<typeof normalizeChatProviderName>>;
+
+const isDeepSeekChat = (config: ChatProviderConfig, provider: ChatProviderName): boolean => {
+  const hostname = URL.canParse(config.base_url) ? new URL(config.base_url).hostname : undefined;
+  return provider === "deepseek"
+    || hostname === "api.deepseek.com"
+    || (provider === "openai-compatible"
+      && /^(?:deepseek-ai\/)?deepseek-(?:flash|v4(?:\.\d+)?-(?:flash|pro))$/iu.test(config.model.trim()));
+};
+
+// The OpenAI chat adapter does not replay the reasoning_content required on DeepSeek tool turns.
+const fetchDeepSeekChat: typeof fetch = (input, init) => {
+  if (typeof init?.body !== "string") {
+    return fetch(input, init);
+  }
+  const body = JSON.parse(init.body) as Record<string, unknown>;
+  return fetch(input, {
+    ...init,
+    body: JSON.stringify({ ...body, thinking: { type: "disabled" } })
+  });
 };
 
 const resolvePromptCompatibility = (config: ChatProviderConfig): ModelPromptCompatibility | undefined => {

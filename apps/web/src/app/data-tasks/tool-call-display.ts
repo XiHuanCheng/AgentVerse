@@ -40,6 +40,7 @@ export function parseToolResultError(result?: string): ParsedToolResultError | n
       reason?: unknown;
       error?: unknown;
       message?: unknown;
+      recovery?: { instruction?: unknown };
     };
 
     if (parsed.status === "error") {
@@ -74,15 +75,21 @@ export function parseToolResultError(result?: string): ParsedToolResultError | n
     }
 
     if (parsed.error !== undefined) {
+      const errorDetail =
+        parsed.error && typeof parsed.error === "object" && "message" in parsed.error
+          ? parsed.error.message
+          : parsed.error;
+      const instruction = parsed.recovery?.instruction;
       return {
         kind: "tool",
         title: "Tool execution failed",
         message:
           typeof parsed.message === "string" && parsed.message.trim()
             ? parsed.message
-            : typeof parsed.error === "string"
-              ? parsed.error
+            : typeof errorDetail === "string" && errorDetail.trim()
+              ? errorDetail
               : "Tool execution failed.",
+        ...(typeof instruction === "string" && instruction.trim() ? { hint: instruction } : {}),
       };
     }
   } catch {

@@ -2,11 +2,17 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import type { DatabaseSync } from "node:sqlite";
 
 export type ConfigResourceKind =
+  | "conversation-feedback"
   | "datasource-schema"
   | "knowledge-base"
   | "mcp-server"
   | "model-profile"
-  | "skill";
+  | "skill"
+  | "xhs-discovery"
+  | "xhs-mock-operations"
+  | "xhs-shop-review"
+  | "xhs-shop-review-demo"
+  | "xhs-workbench";
 
 export type ConfigResourceRecord = {
   id: string;

@@ -22,10 +22,12 @@ export function resizeChatTextarea(textarea: HTMLTextAreaElement): void {
     textarea.scrollHeight > maxHeight ? "auto" : "hidden";
 }
 
-let activeScheduleResize: (() => void) | null = null;
-
 export function scheduleChatTextareaResize(): void {
-  activeScheduleResize?.();
+  document
+    .querySelectorAll<HTMLTextAreaElement>('[data-guide-id="chat-input"] textarea')
+    .forEach((textarea) => {
+      if (textarea.getClientRects().length > 0) resizeChatTextarea(textarea);
+    });
 }
 
 /**
@@ -74,15 +76,6 @@ export function useChatTextareaAutoresize(refreshToken?: string) {
     },
     [scheduleResize],
   );
-
-  useEffect(() => {
-    activeScheduleResize = scheduleResize;
-    return () => {
-      if (activeScheduleResize === scheduleResize) {
-        activeScheduleResize = null;
-      }
-    };
-  }, [scheduleResize]);
 
   useEffect(() => {
     bindContainer(containerRef.current);

@@ -1226,15 +1226,17 @@ export class SessionRepository {
   }
 
   get(input: { user_id: string; session_id: string }): SessionRecord {
-    const session = mapSessionRow(
-      this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
-    );
-
+    const session = this.find(input);
     if (!session) {
       throw new Error(`Session not found: ${input.session_id}`);
     }
-
     return session;
+  }
+
+  find(input: { user_id: string; session_id: string }): SessionRecord | undefined {
+    return mapSessionRow(
+      this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
+    );
   }
 
   list(input: { cursor?: string; limit?: number; user_id: string }): SessionRecord[] {
@@ -1460,6 +1462,12 @@ export class SessionRepository {
 
       this.db.prepare(`
         DELETE FROM file_asset_refs WHERE user_id = ? AND session_id IN (${placeholders})
+      `).run(...scope);
+
+      this.db.prepare(`
+        DELETE FROM config_resources
+        WHERE kind IN ('xhs-mock-operations', 'xhs-shop-review', 'xhs-shop-review-demo', 'conversation-feedback')
+          AND user_id = ? AND id IN (${placeholders})
       `).run(...scope);
 
       this.db.prepare(`
@@ -2194,6 +2202,18 @@ export class ConversationMessageRepository {
     }
     sql += " ORDER BY position ASC";
     return this.db.prepare(sql).all(...params).map(mapRequiredConversationMessageRow);
+  }
+
+  findByReference(input: {
+    user_id: string;
+    session_id: string;
+    message_id: string;
+  }): ConversationMessageRecord | undefined {
+    return this.findByMessageId(input) ?? mapConversationMessageRow(
+      this.db.prepare(`
+        SELECT * FROM conversation_messages WHERE user_id = ? AND session_id = ? AND id = ?
+      `).get(input.user_id, input.session_id, input.message_id)
+    );
   }
 
   findLatestAssistantByRun(input: {

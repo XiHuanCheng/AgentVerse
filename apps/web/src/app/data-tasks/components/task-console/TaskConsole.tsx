@@ -51,6 +51,7 @@ import {
 } from "../../process-tool-groups";
 import type { TaskSelection } from "../../data-tasks-app";
 import { overviewSectionPlan } from "../../task-console-layout";
+import { formatModelServiceError } from "../../run-error-message";
 import {
   filterTableRows,
   sortTableRows,
@@ -548,7 +549,7 @@ function ConclusionZone({
 
       {liveRun.errorMessage ? (
         <p className="mt-3 rounded-lg bg-step-error/10 px-3 py-2 text-xs leading-5 text-step-error">
-          {liveRun.errorMessage}
+          {formatModelServiceError(liveRun.errorMessage, t)}
         </p>
       ) : null}
 

@@ -111,7 +111,6 @@ describe("quick start guide state", () => {
       "model",
       "query",
       "send",
-      "console",
       "output",
     ]);
     expect(getQuickStartInitialStep(resolveQuickStartReadiness(workspaceConfig()))).toBe(
@@ -173,7 +172,7 @@ describe("quick start guide state", () => {
     });
 
     expect(welcome.targetId).toBe("workspace-layout");
-    expect(welcome.body).toContain("Left");
+    expect(welcome.body).toContain("left");
     expect(welcome.body).toContain("middle");
     expect(welcome.body).toContain("right");
     expect(resources.targetId).toBe("workspace-resources");
@@ -190,6 +189,7 @@ describe("quick start guide state", () => {
     expect(query.cta).toBe("Use this query");
     expect(output.targetId).toBe("run-output");
     expect(output.title).toBe("Review the result");
+    expect(output.body).toContain("preview it on the right");
   });
 
   it("keeps the send step blocked until the user submits the task", () => {
@@ -258,7 +258,7 @@ describe("quick start guide state", () => {
       t: tZh,
     });
 
-    expect(query.body).toContain("查询最近 30 天的订单总量，按日期分组");
+    expect(query.body).toContain("按天列出数据里最近七天的订单数，告诉我哪天订单最多。");
     expect(query.cta).toBe("使用此查询");
   });
 });

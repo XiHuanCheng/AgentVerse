@@ -29,7 +29,9 @@ import {
 import { ProtocolRuntime, type ProtocolRuntimeOptions } from "./protocol-runtime.js";
 import { verifyAnalysisResult } from "./result-verifier.js";
 import {
+  analysisClaimCommitGuidance,
   createDataAnalysisProtocol,
+  omitUncontractedClaimValues,
   reduceDataAnalysisAction,
   type DataAnalysisState
 } from "./protocols/data-analysis.js";
@@ -336,24 +338,35 @@ export const createRunProtocolBoundary = async (
     serverPolicy: input.serverPolicy ?? allowAction,
     ...(input.resourceAuthorization ? { resourceAuthorization: input.resourceAuthorization } : {}),
     projectContext: input.projectContext,
-    projectFinalObservation: ({ actionName, domain, observation }) =>
-      actionName === "protocol.handoff.propose"
-        ? handoffObservation({
-            observation,
-            protocolId: activeProtocolId,
-            phase: protocolRuntime.getState(input.runId, segmentId).phase,
-            allowedActions: protocolRuntime.allowedActions(input.runId, segmentId),
-            toolPlanEntries: input.toolPlanEntries ?? actionNames.map((name) => ({
-              name,
-              source: "selected-run-tools",
-              exposed: true,
-              availability: "available" as const,
-              reasons: ["source:selected-run-tools"]
-            }))
-          })
-        : activeProtocolId === "data-analysis" && actionName === "inspect_schema"
-        ? projectGroundedSchemaObservation(observation, domain as DataAnalysisState)
-        : observation,
+    projectFinalObservation: ({ actionName, domain, observation, rawResult }) => {
+      if (actionName === "protocol.handoff.propose") {
+        return handoffObservation({
+          observation,
+          protocolId: activeProtocolId,
+          phase: protocolRuntime.getState(input.runId, segmentId).phase,
+          allowedActions: protocolRuntime.allowedActions(input.runId, segmentId),
+          toolPlanEntries: input.toolPlanEntries ?? actionNames.map((name) => ({
+            name,
+            source: "selected-run-tools",
+            exposed: true,
+            availability: "available" as const,
+            reasons: ["source:selected-run-tools"]
+          }))
+        });
+      }
+      if (activeProtocolId === "data-analysis") {
+        if (actionName === "inspect_schema") {
+          return projectGroundedSchemaObservation(observation, domain as DataAnalysisState);
+        }
+        if (actionName === "run_sql_readonly") {
+          return projectSqlClaimCommitGuidance(observation, rawResult, domain as DataAnalysisState);
+        }
+        if (actionName === "analysis.requirements.commit") {
+          return omitUncontractedClaimValues(domain as DataAnalysisState, observation);
+        }
+      }
+      return observation;
+    },
     projectProtocolEventResult: ({ actionName, rawResult }) => {
       if (actionName === "semantic.context.resolve") {
         return semanticResolutionEventResult(rawResult);
@@ -512,6 +525,26 @@ const projectGroundedSchemaObservation = (
             claim_values: structuredClone(assertion.claimValues)
           }))
         }))
+    }
+  };
+};
+
+const projectSqlClaimCommitGuidance = (observation: unknown, rawResult: unknown, state: DataAnalysisState): unknown => {
+  const artifactId = nestedString(rawResult, "result", "artifact_id");
+  const auditLogId = nestedString(rawResult, "result", "audit_log_id");
+  if (!artifactId || !auditLogId) return observation;
+  const requirements = analysisClaimCommitGuidance(state, artifactId, auditLogId);
+  if (requirements.length === 0) return observation;
+  const sqlObservation = typeof observation === "object" && observation !== null && !Array.isArray(observation)
+    ? observation as Record<string, unknown>
+    : { result: observation };
+  return {
+    ...sqlObservation,
+    analysis_claim_commit: {
+      instruction: "For prose_only, omit values because the requirement has no declared value fields. "
+        + "For ready, use verified_values as the claim values, keeping exact names, values, and supplied units. "
+        + "For needs_required_values, validate and bind the missing fields before committing the claim.",
+      requirements
     }
   };
 };

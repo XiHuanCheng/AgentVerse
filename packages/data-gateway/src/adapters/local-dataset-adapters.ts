@@ -77,7 +77,7 @@ export class CsvAdapter implements DataSourceAdapter {
     const filePath = stringConfig(this.config, "file_path");
     const raw = readFileSync(filePath, "utf8");
     throwIfAborted(signal);
-    const parsedRows = parseCsv(raw, limit === undefined ? Number.POSITIVE_INFINITY : limit + 1);
+    const parsedRows = parseLocalDatasetCsv(raw, limit === undefined ? Number.POSITIVE_INFINITY : limit + 1);
     const columns = parsedRows[0] ?? [];
     const rows = parsedRows.slice(1).map((row) => columnsToObject(columns, row));
 
@@ -125,7 +125,7 @@ export class XlsxAdapter implements DataSourceAdapter {
   private async readTable(limit?: number | undefined, signal?: AbortSignal | undefined): Promise<DatasetTable> {
     throwIfAborted(signal);
     const filePath = stringConfig(this.config, "file_path");
-    const rows = normalizeXlsxRows(await readXlsxFile(filePath, { dateFormat: "yyyy-mm-dd" }));
+    const rows = await readLocalDatasetXlsx(filePath);
     throwIfAborted(signal);
     const columns = (rows[0] ?? []).map((value: unknown) => String(value ?? ""));
     const objectRows = rows.slice(1, limit === undefined ? undefined : limit + 1).map((row) => columnsToObject(columns, row));
@@ -354,6 +354,9 @@ const normalizeXlsxRows = (value: unknown): unknown[][] => {
   throw new Error("Unsupported XLSX row format");
 };
 
+export const readLocalDatasetXlsx = async (file: string | Buffer, sheet?: string): Promise<unknown[][]> =>
+  normalizeXlsxRows(await readXlsxFile(file, { dateFormat: "yyyy-mm-dd", ...(sheet ? { sheet } : {}) }));
+
 const objectRowsToTableResult = (rows: Record<string, unknown>[], columns: string[]): TableResult => ({
   columns,
   rows: rows.map((row) => columns.map((column) => row[column] ?? null)),
@@ -403,7 +406,7 @@ const demoTables = (config: Record<string, unknown>): DatasetTable[] => {
   ];
 };
 
-const parseCsv = (raw: string, maxRows: number): string[][] => {
+export const parseLocalDatasetCsv = (raw: string, maxRows: number, strict = false): string[][] => {
   const rows: string[][] = [];
   let current = "";
   let currentRow: string[] = [];
@@ -449,6 +452,8 @@ const parseCsv = (raw: string, maxRows: number): string[][] => {
 
     current += char;
   }
+
+  if (strict && inQuotes) throw new Error("Unterminated CSV field");
 
   if (current.length > 0 || currentRow.length > 0) {
     currentRow.push(current);

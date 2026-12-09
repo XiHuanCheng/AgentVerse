@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useT } from "../../../../i18n/locale-context";
 import {
   configApi,
   type TraceDagDto,
@@ -8,6 +9,7 @@ import {
 } from "../../../../lib/config-api";
 import type { DataArtifact } from "../../data-task-state";
 import type { LiveRun } from "../../live-run-state";
+import { formatModelServiceError } from "../../run-error-message";
 import { buildTraceTimeline, traceTimelineStats } from "../../trace-timeline";
 import {
   formatPayload,
@@ -24,6 +26,7 @@ type TraceOverlayProps = {
   artifacts: DataArtifact[];
   liveRun: LiveRun;
   isOpen: boolean;
+  focusedEventId?: string;
   onClose: () => void;
   onCreateCheckpointBranch?: (checkpointId: string) => Promise<void> | void;
   onSelectArtifact: (artifactId: string) => void;
@@ -79,6 +82,7 @@ export function TraceOverlay({
   artifacts,
   liveRun,
   isOpen,
+  focusedEventId,
   onClose,
   onCreateCheckpointBranch,
   onSelectArtifact,
@@ -87,6 +91,7 @@ export function TraceOverlay({
   presentation = "overlay",
   sessionId,
 }: TraceOverlayProps) {
+  const t = useT();
   const [branchingCheckpointId, setBranchingCheckpointId] = useState<string | null>(null);
   const [dagError, setDagError] = useState<string | null>(null);
   const [isDagLoading, setIsDagLoading] = useState(false);
@@ -104,10 +109,14 @@ export function TraceOverlay({
     () => traceTimelineStats(liveRun, buildTraceTimeline(liveRun)),
     [liveRun],
   );
-  const selectedNode = useMemo(
-    () => traceDag?.nodes.find((node) => node.id === selectedNodeId) ?? null,
-    [selectedNodeId, traceDag],
-  );
+  const selectedNode = useMemo(() => {
+    if (selectedNodeId) return traceDag?.nodes.find((node) => node.id === selectedNodeId) ?? null;
+    if (!focusedEventId || selectedSectionId || !traceDag) return null;
+    const stepId = liveRun.events.find((event) => event.id === focusedEventId)?.stepId;
+    return traceDag.nodes.find((node) => node.id === focusedEventId || node.toolCallId === focusedEventId)
+      ?? (stepId ? traceDag.nodes.find((node) => node.id === stepId || node.toolCallId === stepId) : null)
+      ?? null;
+  }, [focusedEventId, liveRun.events, selectedNodeId, selectedSectionId, traceDag]);
   const selectedSection = useMemo(
     () => traceDag?.sections.find((section) => section.id === selectedSectionId) ?? null,
     [selectedSectionId, traceDag],
@@ -115,7 +124,7 @@ export function TraceOverlay({
 
   useEffect(() => {
     if (!isOpen || presentation !== "overlay") return;
-    // Capture so Esc closes only the trace overlay, not an underlying console drawer.
+    // The active trace overlay handles Escape before the file preview.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -125,6 +134,11 @@ export function TraceOverlay({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [isOpen, onClose, presentation]);
+
+  useEffect(() => {
+    setSelectedNodeId(null);
+    setSelectedSectionId(null);
+  }, [focusedEventId]);
 
   useEffect(() => {
     if (!isOpen || !sessionId) {
@@ -347,7 +361,7 @@ export function TraceOverlay({
                 Run duration {formatDuration(stats.durationMs)}
               </span>
               {liveRun.errorMessage ? (
-                <span className="text-step-error">{liveRun.errorMessage}</span>
+                <span className="text-step-error">{formatModelServiceError(liveRun.errorMessage, t)}</span>
               ) : null}
             </div>
           ) : null}
@@ -654,6 +668,7 @@ function TraceDagNodeDetails({
 }
 
 function TraceNodeReadableDetail({ node }: { node: TraceDagNodeDto }) {
+  const t = useT();
   const detail = node.detail;
   if (detail?.type === "context") {
     return <TraceContextReadableDetail detail={detail} summary={node.summary} />;
@@ -667,7 +682,9 @@ function TraceNodeReadableDetail({ node }: { node: TraceDagNodeDto }) {
   if (detail?.type === "terminal") {
     return <TraceTerminalReadableDetail detail={detail} summary={node.summary} />;
   }
-  return node.summary ? <p className="mt-3 text-xs leading-5 text-muted">{node.summary}</p> : null;
+  if (!node.summary) return null;
+  const summary = node.kind === "run-terminal" ? formatModelServiceError(node.summary, t) : node.summary;
+  return <p className="mt-3 text-xs leading-5 text-muted">{summary}</p>;
 }
 
 function TraceContextReadableDetail({
@@ -1002,10 +1019,14 @@ function TraceTerminalReadableDetail({
   detail: TraceTerminalDetail;
   summary?: string;
 }) {
-  const message = detail.error ?? detail.message ?? summary;
+  const t = useT();
+  const message = detail.error ?? detail.message ?? summary ?? "Run completed.";
   return (
     <div className="mt-4">
-      <TraceTextPreview title={detail.error ? "Run error" : "Run result"} text={message ?? "Run completed."} />
+      <TraceTextPreview
+        title={detail.error ? "Run error" : "Run result"}
+        text={formatModelServiceError(message, t)}
+      />
     </div>
   );
 }

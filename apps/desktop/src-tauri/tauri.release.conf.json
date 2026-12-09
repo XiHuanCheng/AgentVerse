@@ -1,0 +1,16 @@
+{
+  "build": {
+    "beforeBuildCommand": "node package-runtime.mjs"
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi"],
+    "useLocalToolsDir": true,
+    "resources": ["runtime.tar.gz", "runtime-id.txt"],
+    "windows": {
+      "wix": {
+        "upgradeCode": "ac022aa8-a9d4-57f4-8a69-044089e82ed3"
+      }
+    }
+  }
+}

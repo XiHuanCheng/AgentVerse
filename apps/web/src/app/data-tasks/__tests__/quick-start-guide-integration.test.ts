@@ -33,10 +33,6 @@ describe("quick start guide integration", () => {
     const chatInput = source(
       "src/app/data-tasks/components/chat/DataTaskChatInput.tsx",
     );
-    const taskConsole = source(
-      "src/app/data-tasks/components/task-console/TaskConsole.tsx",
-    );
-
     expect(page).toContain('data-guide-id="workspace-layout"');
     expect(page).toContain('data-guide-id="workspace-resources"');
     expect(page).toContain("data-guide-id={");
@@ -46,8 +42,7 @@ describe("quick start guide integration", () => {
     );
     expect(chatInput).toContain('ref={rootRef}');
     expect(chatInput).toContain('data-guide-id="chat-input"');
-    expect(taskConsole).toContain('data-guide-id="run-console"');
-    expect(taskConsole).toContain('data-guide-id="run-output"');
+    expect(page).toContain('data-guide-id="run-output"');
   });
 
   it("fills the chat draft through the chat input binding instead of clipboard-only copy", () => {

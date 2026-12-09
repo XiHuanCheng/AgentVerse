@@ -296,6 +296,69 @@ describe("live run state reducer", () => {
     });
   });
 
+  it.each([
+    { type: "html" },
+    { type: "file", mime_type: "text/html; charset=utf-8" },
+  ])("keeps streamed HTML as a renderable file for $type with an extensionless title", (format) => {
+    const html = "<!doctype html>\n<h1>Weekly report, October</h1>\n<p>Orders, 42</p>";
+    const { artifacts } = reduceLiveRunEvent(createInitialLiveRun(), {
+      type: "CUSTOM",
+      name: "artifact",
+      value: { id: "html-1", ...format, name: "Weekly report", preview_json: html },
+    });
+
+    expect(artifacts[0]).toMatchObject({
+      id: "html-1",
+      type: "file",
+      kind: "file",
+      detail: { type: "file", path: "Weekly report.html", content: html },
+    });
+  });
+
+  it("fetches HTML bytes for restored file metadata and keeps the direct file view", () => {
+    const { artifacts } = reduceLiveRunEvent(createInitialLiveRun(), {
+      type: "CUSTOM",
+      name: "artifact",
+      value: {
+        id: "html-restored",
+        type: "html",
+        name: "metrics.htm",
+        file_id: "file-1",
+        preview_json: { path: "reports/metrics.htm", type: "html" },
+      },
+    });
+    const artifact = artifacts[0]!;
+    expect(artifact).toMatchObject({
+      type: "file",
+      fileId: "file-1",
+      detail: { type: "file", path: "reports/metrics.htm" },
+    });
+    expect(artifactDetailNeedsPreviewFetch(artifact, artifact.detail)).toBe(true);
+
+    const html = "<h1>Orders</h1>";
+    expect(artifactDetailFromPreview(artifact, {
+      type: "html",
+      path: "metrics.htm",
+      content: html,
+      size: 15,
+      tool: "session_output",
+    })).toEqual({ type: "file", path: "metrics.htm", content: html, size: 15, tool: "session_output" });
+  });
+
+  it("preserves HTML file formatting when the preview response omits its type", () => {
+    const artifact = {
+      type: "file" as const,
+      kind: "file" as const,
+      title: "Weekly report",
+      detail: { type: "file" as const, path: "Weekly report.html" },
+    };
+    expect(artifactDetailFromPreview(artifact, { content: "<h1>Weekly report</h1>" })).toEqual({
+      type: "file",
+      path: "Weekly report.html",
+      content: "<h1>Weekly report</h1>",
+    });
+  });
+
   it("requests preview fetch for file artifacts that only have path metadata", () => {
     const artifact = {
       previewAvailable: true,

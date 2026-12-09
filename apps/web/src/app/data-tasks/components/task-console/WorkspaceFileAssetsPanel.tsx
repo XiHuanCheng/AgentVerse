@@ -22,11 +22,18 @@ type WorkspaceFileAssetsPanelProps = {
   /** Active chat session / thread id — required for session-scoped upload + promote. */
   sessionId?: string | null;
   onFilesChange?: (files: FileAssetRefDto[]) => void;
+  onPreviewFile?: (file: FileAssetRefDto) => void;
 };
+
+function isPreviewableDocument(file: FileAssetRefDto): boolean {
+  return /\.(?:html?|md|markdown|mdx)$/i.test(file.filename) ||
+    /^(?:text\/(?:html|markdown|x-markdown)|application\/xhtml\+xml)(?:\s*;|$)/i.test(file.mimeType ?? "");
+}
 
 export function WorkspaceFileAssetsPanel({
   sessionId,
   onFilesChange,
+  onPreviewFile,
 }: WorkspaceFileAssetsPanelProps) {
   const t = useT();
   const [files, setFiles] = useState<FileAssetRefDto[]>([]);
@@ -183,9 +190,20 @@ export function WorkspaceFileAssetsPanel({
               className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle px-3 py-2"
             >
               <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-foreground">
-                  {file.filename}
-                </div>
+                {onPreviewFile && isPreviewableDocument(file) ? (
+                  <button
+                    type="button"
+                    title={file.filename}
+                    onClick={() => onPreviewFile(file)}
+                    className="block max-w-full cursor-pointer truncate rounded-sm text-left text-xs font-semibold text-foreground hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    {file.filename}
+                  </button>
+                ) : (
+                  <div className="truncate text-xs font-semibold text-foreground">
+                    {file.filename}
+                  </div>
+                )}
                 <div className="mt-0.5 flex flex-wrap gap-2 text-[10px] text-muted-light">
                   <span>{formatBytes(file.sizeBytes)}</span>
                   {file.mimeType ? <span>{file.mimeType}</span> : null}
