@@ -173,7 +173,8 @@ import {
 } from "./components/chat/MockOperationsChat";
 import { ShopReviewConversation } from "./components/chat/ShopReviewConversation";
 import { ShopReviewDemoConversation } from "./components/chat/ShopReviewDemoConversation";
-import { ChatMessageAvatar, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback } from "./components/chat/ChatMessageMeta";
+import { ShopReviewDemoExport } from "./components/chat/ShopReviewDemoExport";
+import { ChatMessageAvatar, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback, CopyContentButton } from "./components/chat/ChatMessageMeta";
 import type { WorkspacePreviewTab } from "./components/task-console/WorkspaceFilePreview";
 import { useFilePreviewTabs } from "./use-file-preview-tabs";
 import type { MockOperationsReportDto } from "../../lib/config-api/mock-operations";
@@ -1078,7 +1079,7 @@ function DataTaskWorkspace({
   const [workspaceFilesPanelOpen, setWorkspaceFilesPanelOpen] = useState(false);
   const [dataLinkPanelOpen, setDataLinkPanelOpen] = useState(false);
   const [xhsWorkbenchOpen, setXhsWorkbenchOpen] = useState(false);
-  const [focusedRectificationId, setFocusedRectificationId] = useState<string>();
+  const [focusedRectification, setFocusedRectification] = useState<{ taskId: string; simulation: boolean }>();
   const [workspaceFileAssets, setWorkspaceFileAssets] = useState<FileAssetRefDto[]>([]);
   const localFileInput = useRef<HTMLInputElement>(null);
   const [localFileError, setLocalFileError] = useState<{ sessionId: string; message: string }>();
@@ -1258,16 +1259,16 @@ function DataTaskWorkspace({
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
-    setFocusedRectificationId(undefined);
+    setFocusedRectification(undefined);
     setXhsWorkbenchOpen((open) => !open);
   }, []);
 
-  const openXhsRectification = (taskId: string) => {
+  const openXhsRectification = (taskId: string, simulation = false) => {
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
     setFileSidebarOpen(false);
-    setFocusedRectificationId(taskId);
+    setFocusedRectification({ taskId, simulation });
     setXhsWorkbenchOpen(true);
   };
 
@@ -2192,7 +2193,8 @@ function DataTaskWorkspace({
       {xhsWorkbenchOpen ? (
         <XhsWorkbenchPanel
           onBack={closeXhsWorkbench}
-          focusedRectificationId={focusedRectificationId}
+          focusedRectificationId={focusedRectification?.taskId}
+          initialDemo={focusedRectification?.simulation}
           onBackToReview={returnToShopReview}
         />
       ) : dataLinkPanelOpen ? (
@@ -3005,72 +3007,6 @@ function buildStepElapsedInput(input: {
       ? { finishedAtMs: Math.max(...finishes) }
       : {}),
   };
-}
-
-function CopyContentButton({
-  className = "",
-  content,
-}: {
-  className?: string;
-  content: string;
-}) {
-  const t = useT();
-  const [copyResult, setCopyResult] = useState<"copied" | "failed" | null>(null);
-  const copied = copyResult === "copied";
-  const label = copied ? t("chat.copiedMessage") : t("chat.copyMessage");
-  useEffect(() => {
-    if (!copyResult) return;
-    const timer = window.setTimeout(() => setCopyResult(null), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copyResult]);
-  return (
-    <>
-      <button
-        type="button"
-        onClick={async (event) => {
-          event.stopPropagation();
-          try {
-            await navigator.clipboard.writeText(content);
-            setCopyResult("copied");
-          } catch {
-            setCopyResult("failed");
-          }
-        }}
-        className={[
-          "cursor-pointer rounded-md p-0.5 text-muted-light transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
-          className,
-        ].filter(Boolean).join(" ")}
-        title={label}
-        aria-label={label}
-      >
-      {copied ? (
-        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-          <path d="M5 10.5 8.5 14 15 7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      ) : (
-        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-          <path d="M4 4h8v8H4V4Z" />
-          <path d="M8 8h8v8H8V8Z" />
-        </svg>
-      )}
-    </button>
-      {copyResult ? (
-        <div
-          role={copied ? "status" : "alert"}
-          className="pointer-events-none fixed inset-x-0 bottom-24 z-[80] flex justify-center px-4"
-        >
-          <div className="inline-flex items-center gap-2 rounded-full bg-foreground/90 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
-            {copied ? (
-              <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-                <path d="M5 10.5 8.5 14 15 7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            ) : null}
-            {t(copied ? "chat.addedToClipboard" : "chat.copyFailed")}
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
 }
 
 function AssistantReplyFooter({ messageId, content, dateTime }: {
@@ -7834,7 +7770,7 @@ function ChatPane({
   localFileError?: string;
   onViewMockReport: (report: MockOperationsReportDto) => void;
   onViewShopReviewReport: (report: ShopReviewReport) => void;
-  onOpenXhsRectification: (taskId: string) => void;
+  onOpenXhsRectification: (taskId: string, simulation?: boolean) => void;
   onChatColumnWidthChange: (width: number) => void;
   onUseExamplePrompt: (prompt: string) => void;
   capabilitiesReady: boolean;
@@ -8001,6 +7937,9 @@ function ChatPane({
               className="rounded-md px-2 py-1.5 text-xs font-medium text-muted hover:bg-surface-subtle hover:text-foreground"
             >{t("filePreview.openFile")}</button>
           ) : null}
+          {activeThreadId && shopReviewDemoOpen && reviewsByThread[activeThreadId] ? (
+            <ShopReviewDemoExport key={activeThreadId} threadId={activeThreadId} />
+          ) : null}
           {activeThreadId && openArtifact ? (
             <ChatArtifactsPopover
               key={activeThreadId}
@@ -8041,7 +7980,7 @@ function ChatPane({
             threadId={activeThreadId}
             onViewReport={onViewShopReviewReport}
             onReportChange={saveReviewReport}
-            onOpenRectification={onOpenXhsRectification}
+            onOpenRectification={(taskId) => onOpenXhsRectification(taskId, true)}
           />
         ) : null}
         {shopReviewOpen && activeThreadId ? (

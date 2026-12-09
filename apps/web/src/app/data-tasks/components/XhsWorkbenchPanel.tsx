@@ -4,17 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { configApi, ConfigApiError } from "../../../lib/config-api";
 import type { XhsDiscoveryNoteDto, XhsProductDto, XhsRunDto, XhsSampleDto, XhsSampleStatus, XhsStage, XhsThresholdsDto, XhsWorkbenchDto } from "../../../lib/config-api";
+import { useDataTaskIdentity } from "../data-task-identity";
 import XhsAnalysisStages from "./XhsAnalysisStages";
 import XhsDeliveryStages, { historicalClickThrough } from "./XhsDeliveryStages";
 import XhsDiscoveryPanel, { xhsNoteUrlKey } from "./XhsDiscoveryPanel";
 import XhsStageRules from "./XhsStageRules";
 import XhsStageContext from "./XhsStageContext";
 import XhsRectificationPanel from "./XhsRectificationPanel";
-import { createDemoXhsWorkbench, isDemoXhsMetricSource } from "./xhs-demo-workbench";
+import { createDemoXhsWorkbench, isDemoXhsMetricSource, XHS_DEMO_RECTIFICATION_PRODUCT_ID } from "./xhs-demo-workbench";
 import { blankXhsRun, hasXhsBreakdown, hasXhsDraft, repeatedXhsRules, xhsRuleResults, xhsStages } from "./xhs-workflow";
 import layout from "./XhsWorkbenchPanel.module.css";
 
 type Page = "overview" | "products" | "rectifications" | XhsStage;
+type WorkspaceView = "actual" | "demo";
 type SampleFilter = "all" | XhsSampleStatus;
 type SampleMetrics = Pick<XhsSampleDto, "followers" | "likes" | "collections" | "comments">;
 type SampleDraft = Omit<XhsSampleDto, keyof SampleMetrics> & Record<keyof SampleMetrics, string> & { discoveryId?: string };
@@ -130,17 +132,43 @@ function countWorkflow(samples: XhsSampleDto[], runs: XhsRunDto[]): Record<XhsSt
   };
 }
 
-export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBackToReview }: {
+function isEmptyWorkspace(workbench: XhsWorkbenchDto | null): boolean {
+  return workbench?.revision === 0 && workbench.state.products.length === 0
+    && workbench.state.samples.length === 0 && workbench.state.runs.length === 0;
+}
+
+function readWorkspaceView(key: string): WorkspaceView | null {
+  try {
+    return sessionStorage.getItem(key) === "actual" ? "actual" : null;
+  } catch {
+    return null;
+  }
+}
+
+function focusDemoProduct(workbench: XhsWorkbenchDto): XhsWorkbenchDto {
+  return { ...workbench, state: { ...workbench.state, activeProductId: XHS_DEMO_RECTIFICATION_PRODUCT_ID } };
+}
+
+export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBackToReview, initialDemo = false }: {
   onBack: () => void;
   focusedRectificationId?: string;
   onBackToReview: (sessionId: string, template?: "shop-review-demo") => Promise<void>;
+  initialDemo?: boolean;
 }) {
+  const { scopeKey } = useDataTaskIdentity();
+  const viewPreferenceKey = `datalab.xhsWorkbench.view:${scopeKey}`;
   const [page, setPage] = useState<Page>(focusedRectificationId ? "rectifications" : "overview");
   const [focusedTaskId, setFocusedTaskId] = useState(focusedRectificationId);
   const [savedWorkbench, setWorkbench] = useState<XhsWorkbenchDto | null>(null);
-  const [demoWorkbench, setDemoWorkbench] = useState<XhsWorkbenchDto | null>(null);
+  const [view, setView] = useState<WorkspaceView | null>(() => initialDemo ? "demo" : readWorkspaceView(viewPreferenceKey));
+  const [demoState, setDemoState] = useState<XhsWorkbenchDto>(() => {
+    const fixture = createDemoXhsWorkbench();
+    return initialDemo && focusedRectificationId ? focusDemoProduct(fixture) : fixture;
+  });
+  const demoWorkbench = view === "demo" || (view === null && isEmptyWorkspace(savedWorkbench)) ? demoState : null;
   const workbench = demoWorkbench ?? savedWorkbench;
   const [reload, setReload] = useState(0);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -158,8 +186,10 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
 
   useEffect(() => {
     const controller = new AbortController();
-    configApi.getXhsWorkbench(controller.signal).then(setWorkbench).catch(() => {
-      if (!controller.signal.aborted) setError("加载工作台失败，请重试。");
+    configApi.getXhsWorkbench(controller.signal).then((loaded) => {
+      if (!controller.signal.aborted) setWorkbench(loaded);
+    }).catch(() => {
+      if (!controller.signal.aborted) setLoadError("加载工作台失败，请重试。");
     });
     return () => controller.abort();
   }, [reload]);
@@ -184,12 +214,20 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
     if (page === "rewrite" && sample.status !== "selected") return false;
     return eligibleRuns.some((run) => run.sampleId === sample.id);
   });
-  const stageSample = eligibleSamples.find((sample) => sample.id === stageSampleId) ?? eligibleSamples[0];
+  const waitingBackfill = demoWorkbench && page === "backfill"
+    ? eligibleRuns.find((run) => run.publication.state === "published" && !run.metrics)
+    : undefined;
+  const stageSample = eligibleSamples.find((sample) => sample.id === stageSampleId)
+    ?? eligibleSamples.find((sample) => sample.id === waitingBackfill?.sampleId)
+    ?? eligibleSamples[0];
   const stageRuns = eligibleRuns.filter((run) => run.sampleId === stageSample?.id);
   const activeRun = stageSample && (page === "decode"
     ? runs.find((run) => run.id === stageSample.id) ?? blankXhsRun(stageSample.id)
-    : stageRuns.find((run) => run.id === stageRunId) ?? stageRuns[0]);
-  const historicalSource = activeRun?.metricSource;
+    : stageRuns.find((run) => run.id === stageRunId)
+      ?? stageRuns.find((run) => run.id === waitingBackfill?.id) ?? stageRuns[0]);
+  const historicalSource = activeRun?.metricSource ?? (demoWorkbench && page === "backfill"
+    ? runs.find((run) => isDemoXhsMetricSource(run.metricSource))?.metricSource
+    : undefined);
   const simulatedSource = isDemoXhsMetricSource(historicalSource);
   const historicalRuns = historicalSource ? runs.filter((run) => run.metricSource?.url === historicalSource.url && run.metrics) : [];
   const notesByStage: Record<XhsStage, string[]> = {
@@ -228,8 +266,34 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
     navigate(next);
   }
 
+  function browseStage(next: XhsStage) {
+    if (demoWorkbench && next === "backfill" && page !== next) {
+      setStageSampleId("");
+      setStageRunId("");
+    }
+    navigate(next);
+  }
+
+  function focusRectification(taskId: string | undefined, simulation = false) {
+    setFocusedTaskId(taskId);
+    if (simulation) {
+      setView("demo");
+      setDemoState(focusDemoProduct);
+      setStageSampleId("");
+      setStageRunId("");
+    }
+  }
+
   function switchWorkspace() {
-    setDemoWorkbench(demoWorkbench ? null : createDemoXhsWorkbench());
+    const next = demoWorkbench ? "actual" : "demo";
+    setView(next);
+    if (next === "demo") setDemoState(createDemoXhsWorkbench());
+    try {
+      if (next === "actual") sessionStorage.setItem(viewPreferenceKey, "actual");
+      else sessionStorage.removeItem(viewPreferenceKey);
+    } catch {
+      // The current panel selection still applies when browser storage is unavailable.
+    }
     setStageSampleId("");
     setStageRunId("");
     setKeyword("");
@@ -243,7 +307,7 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
   async function save(next: XhsWorkbenchDto["state"], message: string): Promise<boolean> {
     if (!workbench || saveInFlight.current) return false;
     if (demoWorkbench) {
-      setDemoWorkbench({ revision: demoWorkbench.revision + 1, state: next });
+      setDemoState({ revision: demoWorkbench.revision + 1, state: next });
       setError("");
       setNotice(message);
       return true;
@@ -459,13 +523,13 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
           <button type="button" className={layout.navigationButton} aria-current={page === "overview" ? "page" : undefined} disabled={saving} onClick={() => navigate("overview")}>总览</button>
           <div className={layout.navigationGroup}>
             {xhsStages.map(({ id, label }) => (
-              <button key={id} type="button" className={layout.navigationButton} aria-current={page === id ? "page" : undefined} disabled={saving} onClick={() => navigate(id)}>
-                <span>{label}</span><span className="text-xs tabular-nums" aria-hidden="true">{counts[id]}</span>
+              <button key={id} type="button" className={layout.navigationButton} aria-current={page === id ? "page" : undefined} disabled={saving} onClick={() => browseStage(id)}>
+                <span>{label}</span>{state && <span className="text-xs tabular-nums" aria-hidden="true">{counts[id]}</span>}
               </button>
             ))}
           </div>
           <button type="button" className={layout.navigationButton} aria-current={page === "products" ? "page" : undefined} disabled={saving} onClick={() => navigate("products")}>
-            <span>产品档案</span><span className="text-xs tabular-nums" aria-hidden="true">{state?.products.length ?? 0}</span>
+            <span>产品档案</span>{state && <span className="text-xs tabular-nums" aria-hidden="true">{state.products.length}</span>}
           </button>
           <button type="button" className={layout.navigationButton} aria-current={page === "rectifications" ? "page" : undefined} disabled={saving} onClick={() => { setFocusedTaskId(undefined); navigate("rectifications"); }}>
             商品整改
@@ -487,19 +551,22 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
                   </select>
                 </Field>
               </div>}
-              <button type="button" className={secondary} disabled={saving || !savedWorkbench} onClick={switchWorkspace}>{demoWorkbench ? "返回我的工作区" : "查看演练数据"}</button>
+              <button type="button" className={secondary} disabled={saving} onClick={switchWorkspace}>{demoWorkbench ? "返回我的工作区" : "查看演练数据"}</button>
             </div>}
           </div>
-          {demoWorkbench && page !== "rectifications" && <p role="note" className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-950">演练数据保留在本次打开中，刷新或退出后重置。可用本地模板试走流程。</p>}
+          {demoWorkbench && page !== "rectifications" && <p role="note" className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-950">当前使用演练数据。改动保留在本次打开中，刷新或退出后重置。</p>}
         </header>
 
         {page === "rectifications" && (
-          <XhsRectificationPanel focusedTaskId={focusedTaskId} onFocusTask={setFocusedTaskId} onBackToReview={onBackToReview} />
+          <XhsRectificationPanel focusedTaskId={focusedTaskId} onFocusTask={focusRectification} onBackToReview={onBackToReview} />
         )}
         {page !== "rectifications" && error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-900">{error}</p>}
         {notice && <p role="status" className="rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-900">{notice}</p>}
-        {page !== "rectifications" && !state && (error ? (
-          <button type="button" className={secondary} onClick={() => { setError(""); setReload((value) => value + 1); }}>重新加载</button>
+        {page !== "rectifications" && !state && (loadError ? (
+          <div className={card}>
+            <p role="alert" className="mb-3 text-rose-900">{loadError}</p>
+            <button type="button" className={secondary} onClick={() => { setLoadError(""); setReload((value) => value + 1); }}>重新加载</button>
+          </div>
         ) : <p role="status" className="text-sm text-slate-600">正在加载工作台…</p>)}
 
         {state && page === "overview" && (
@@ -529,7 +596,7 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
               <h2 id="xhs-stages" className="text-base font-semibold">运营流程</h2>
               <div className={`${layout.metricGrid} mt-3`}>
                 {xhsStages.map((stage) => (
-                  <button key={stage.id} type="button" className={layout.metricCard} onClick={() => navigate(stage.id)}>
+                  <button key={stage.id} type="button" className={layout.metricCard} onClick={() => browseStage(stage.id)}>
                     <span className="text-sm font-semibold">{phaseDetails[stage.id].mark} · {stage.label}</span>
                     <strong className="text-3xl font-semibold tabular-nums">{counts[stage.id]}</strong>
                     <span className="text-xs text-slate-600">{phaseDetails[stage.id].queued}</span>
@@ -772,7 +839,7 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
               ) : page === "publish" || page === "backfill" || page === "diagnose" ? (
                 <XhsDeliveryStages key={`${page}-${activeRun.id}`} page={page} sample={stageSample} product={activeProduct} run={activeRun}
                   saving={saving} onSave={saveRun} thresholds={state.settings.thresholds} onSaveThresholds={saveThresholds}
-                  modelEnabled={!demoWorkbench}
+                  modelEnabled={!demoWorkbench} demo={!!demoWorkbench}
                   ruleHistory={xhsRuleResults(runs.filter((run) => !run.metricSource || isDemoXhsMetricSource(run.metricSource)), state.settings.thresholds)}
                   onNavigate={(next) => openStage(next, stageSample.id, activeRun.id)} />
               ) : null

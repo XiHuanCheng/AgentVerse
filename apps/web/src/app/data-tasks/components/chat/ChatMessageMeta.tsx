@@ -69,17 +69,79 @@ export function ChatMessageAvatar({ role, className = "" }: {
   );
 }
 
-export function ChatMessageTime({ dateTime }: { dateTime?: string }) {
+export function ChatMessageTime({ dateTime, timeOnly = false }: { dateTime?: string; timeOnly?: boolean }) {
   const { locale } = useLocale();
   const date = dateTime ? new Date(dateTime) : null;
   if (!date || !Number.isFinite(date.getTime())) return null;
   const label = new Intl.DateTimeFormat(locale, {
-    month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+    ...(timeOnly ? {} : { month: "numeric", day: "numeric" }),
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(date);
   const full = new Intl.DateTimeFormat(locale, {
-    dateStyle: "long", timeStyle: "medium",
+    dateStyle: "long", timeStyle: "medium", hourCycle: "h23",
   }).format(date);
   return <time dateTime={dateTime} title={full} className="whitespace-nowrap text-xs tabular-nums text-muted">{label}</time>;
+}
+
+export function CopyContentButton({ className = "", content }: { className?: string; content: string }) {
+  const t = useT();
+  const [copyResult, setCopyResult] = useState<"copied" | "failed" | null>(null);
+  const copied = copyResult === "copied";
+  const label = copied ? t("chat.copiedMessage") : t("chat.copyMessage");
+  useEffect(() => {
+    if (!copyResult) return;
+    const timer = window.setTimeout(() => setCopyResult(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copyResult]);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={async (event) => {
+          event.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(content);
+            setCopyResult("copied");
+          } catch {
+            setCopyResult("failed");
+          }
+        }}
+        className={[
+          "cursor-pointer rounded-md p-0.5 text-muted-light transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
+          className,
+        ].filter(Boolean).join(" ")}
+        title={label}
+        aria-label={label}
+      >
+        {copied ? (
+          <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+            <path d="M5 10.5 8.5 14 15 7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+            <path d="M4 4h8v8H4V4Z" />
+            <path d="M8 8h8v8H8V8Z" />
+          </svg>
+        )}
+      </button>
+      {copyResult ? (
+        <div
+          role={copied ? "status" : "alert"}
+          className="pointer-events-none fixed inset-x-0 bottom-24 z-[80] flex justify-center px-4"
+        >
+          <div className="inline-flex items-center gap-2 rounded-full bg-foreground/90 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
+            {copied ? (
+              <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                <path d="M5 10.5 8.5 14 15 7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : null}
+            {t(copied ? "chat.addedToClipboard" : "chat.copyFailed")}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 export function ChatReplyFeedback({ messageId }: { messageId: string }) {

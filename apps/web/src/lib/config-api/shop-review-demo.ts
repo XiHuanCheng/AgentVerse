@@ -12,14 +12,25 @@ type Period = { startDate: string; endDate: string };
 
 export type ShopReviewDemoState = {
   prompt: string;
+  promptSentAt?: string;
   report: ShopReviewDemoReport;
   draft: ShopReviewDemoDraft;
   approvedRevision?: number;
   approvedAt?: string;
   approvedBy?: string;
-  turns?: Array<{ id: string; user: string; assistant: string; profileName: string }>;
+  turns?: Array<{
+    id: string;
+    user: string;
+    assistant: string;
+    profileName: string;
+    assistantMessageId: string;
+    userSentAt?: string;
+    assistantRepliedAt?: string;
+  }>;
   inspection: {
     toolCallId: string;
+    messageId: string;
+    repliedAt?: string;
     storeName: string;
     profileName: string;
     baseline: Period;
@@ -32,6 +43,7 @@ export type ShopReviewDemoState = {
   };
   execution?: {
     toolCallId: string;
+    messageId: string;
     profileName: string;
     beforeCreative: string;
     afterCreative: string;

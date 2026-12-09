@@ -1,5 +1,6 @@
 import type { MetadataStore } from "@datafoundry/metadata";
 import { resolveSessionLineage } from "./session-branching.js";
+import { isShopReviewDemoReply } from "./shop-review-demo.js";
 
 export type MessageVote = "like" | "dislike";
 
@@ -36,6 +37,21 @@ export function listMessageFeedback(metadataStore: MetadataStore, scope: Session
   return Array.isArray(value) ? value.filter(isMessageFeedback) : [];
 }
 
+function resolveAssistantMessageId(metadataStore: MetadataStore, scope: SessionScope, reference: string): string | undefined {
+  if (isShopReviewDemoReply(metadataStore, scope, reference)) return reference;
+  const lineage = resolveSessionLineage({ metadataStore, sessionId: scope.sessionId, userId: scope.userId });
+  for (const segment of [...lineage.segments].reverse()) {
+    const candidate = metadataStore.conversationMessages.findByReference({
+      user_id: scope.userId,
+      session_id: segment.sessionId,
+      message_id: reference
+    });
+    if (!candidate || (segment.maxPosition !== undefined && candidate.position > segment.maxPosition)) continue;
+    if (candidate.role === "assistant" && candidate.content_text.trim()) return candidate.message_id ?? candidate.id;
+    return;
+  }
+}
+
 /** Update one vote inside the workspace configuration transaction. */
 export function setMessageFeedback(
   metadataStore: MetadataStore,
@@ -44,19 +60,8 @@ export function setMessageFeedback(
   vote: MessageVote | null
 ): MessageFeedback | { messageId: string; vote: null } | undefined {
   if (!metadataStore.sessions.find({ user_id: scope.userId, session_id: scope.sessionId })) return;
-  const lineage = resolveSessionLineage({ metadataStore, sessionId: scope.sessionId, userId: scope.userId });
-  const message = [...lineage.segments].reverse().flatMap((segment) => {
-    const candidate = metadataStore.conversationMessages.findByReference({
-      user_id: scope.userId,
-      session_id: segment.sessionId,
-      message_id: messageReference
-    });
-    return candidate && (segment.maxPosition === undefined || candidate.position <= segment.maxPosition)
-      ? [candidate] : [];
-  })[0];
-  if (message?.role !== "assistant" || !message.content_text.trim()) return;
-
-  const messageId = message.message_id ?? message.id;
+  const messageId = resolveAssistantMessageId(metadataStore, scope, messageReference);
+  if (!messageId) return;
   const resource = feedbackResource(scope);
   const feedback = listMessageFeedback(metadataStore, scope);
   const previous = feedback.find((entry) => entry.messageId === messageId);

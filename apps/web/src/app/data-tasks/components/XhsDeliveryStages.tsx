@@ -22,6 +22,7 @@ type DeliveryProps = {
   run: XhsRunDto;
   saving: boolean;
   modelEnabled?: boolean;
+  demo?: boolean;
   thresholds: XhsThresholdsDto;
   ruleHistory: RuleResult[];
   onSave: (run: XhsRunDto, message: string) => Promise<boolean>;
@@ -140,7 +141,7 @@ function GradeBadge({ grade }: { grade: Grade }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${gradeColors[grade]}`}>{grade}</span>;
 }
 
-function PublicationStage({ sample, product, run, saving, modelEnabled = true, onSave, onNavigate }: DeliveryProps) {
+function PublicationStage({ sample, product, run, saving, modelEnabled = true, demo = false, onSave, onNavigate }: DeliveryProps) {
   const { draft, publication } = run;
   const [checks, setChecks] = useState(publication.checks);
   const [url, setUrl] = useState(publication.url);
@@ -174,13 +175,14 @@ function PublicationStage({ sample, product, run, saving, modelEnabled = true, o
 
   async function savePublication(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const link = url.trim();
-    if (!noteUrl(link)) {
+    const link = demo ? "" : url.trim();
+    if (!demo && !noteUrl(link)) {
       setError("请输入完整的小红书笔记链接或小红书短链接。");
       return;
     }
     setError("");
-    await onSave({ ...run, publication: { ...publication, state: "published", url: link, publishedOn } }, "已记为发布，可以回填数据。");
+    await onSave({ ...run, publication: { ...publication, state: "published", url: link, publishedOn } },
+      demo ? "已登记模拟发布，可以回填演练数据。" : "已记为发布，可以回填数据。");
   }
 
   if (!draft.title.trim() || !draft.body.trim()) {
@@ -232,17 +234,17 @@ function PublicationStage({ sample, product, run, saving, modelEnabled = true, o
 
       {status === "finalized" && (
         <form className={`${panel} space-y-3`} onSubmit={(event) => void savePublication(event)}>
-          <h2 className={heading}>登记发布</h2>
-          <p className={muted}>在小红书发布定稿后，填写笔记链接和发布日期。</p>
-          <label className={label}>已发布笔记链接
+          <h2 className={heading}>{demo ? "登记模拟发布" : "登记发布"}</h2>
+          <p className={muted}>{demo ? "选择一个发布日期，练习发布后的数据回填。" : "在小红书发布定稿后，填写笔记链接和发布日期。"}</p>
+          {!demo && <label className={label}>已发布笔记链接
             <input type="url" autoComplete="off" className={input} maxLength={500} required value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://www.xiaohongshu.com/…" />
-          </label>
+          </label>}
           <label className={label}>发布日期
             <input type="date" className={input} required min="0001-01-01" max={today()} value={publishedOn} onChange={(event) => setPublishedOn(event.target.value)} />
           </label>
           <FormError message={error} />
           <div className="flex flex-wrap gap-2">
-            <button className={primary} disabled={saving}>标记已发布</button>
+            <button className={primary} disabled={saving}>{demo ? "确认模拟发布" : "标记已发布"}</button>
             <button type="button" className={secondary} disabled={saving} onClick={async () => {
               const cleared = { experience: false, claims: false, originality: false };
               if (await onSave({ ...run, publication: { ...publication, state: "draft", checks: cleared } }, "已退回草稿，需要重新检查。")) {
@@ -256,7 +258,7 @@ function PublicationStage({ sample, product, run, saving, modelEnabled = true, o
 
       {status === "published" && (
         <section className={`${panel} space-y-3`}>
-          <h2 className={heading}>已发布</h2>
+          <h2 className={heading}>{demo ? "已模拟发布" : "已发布"}</h2>
           <p className={muted}>{publication.publishedOn}</p>
           {noteUrl(publication.url) && <a href={publication.url} target="_blank" rel="noreferrer" className="break-all text-sm text-sky-800 underline">打开已发布笔记</a>}
           <div><button type="button" className={primary} onClick={() => onNavigate("backfill")}>去回填数据</button></div>
@@ -340,7 +342,7 @@ function HistoricalEvidence({ run }: { run: XhsRunDto }) {
   );
 }
 
-function BackfillStage({ run, saving, thresholds, onSave, onSaveThresholds, onNavigate }: DeliveryProps) {
+function BackfillStage({ run, saving, thresholds, demo = false, onSave, onSaveThresholds, onNavigate }: DeliveryProps) {
   const { publication, metrics } = run;
   const [form, setForm] = useState<MetricForm>(() => ({
     exposure: String(metrics?.exposure ?? ""),
@@ -402,9 +404,9 @@ function BackfillStage({ run, saving, thresholds, onSave, onSaveThresholds, onNa
   return (
     <div className="space-y-4">
       <form className={`${panel} space-y-3`} onSubmit={(event) => void saveMetrics(event)}>
-        <h2 className={heading}>手动回填</h2>
-        <p className={muted}>{run.draft.title} · {publication.publishedOn} 发布</p>
-        <p className={muted}>打开发布账号的小红书创作后台，将这篇笔记的指标填到下方。没有发生的指标填 0。</p>
+        <h2 className={heading}>{demo ? "回填演练数据" : "手动回填"}</h2>
+        <p className={muted}>{run.draft.title} · {publication.publishedOn} {demo ? "模拟发布" : "发布"}</p>
+        <p className={muted}>{demo ? "填写用于演练的曝光、阅读及互动数据。没有发生的指标填 0。" : "打开发布账号的小红书创作后台，将这篇笔记的指标填到下方。没有发生的指标填 0。"}</p>
         {noteUrl(publication.url) && <a href={publication.url} target="_blank" rel="noreferrer" className="text-sm text-sky-800 underline">打开笔记核对数据</a>}
         <div className="grid gap-3 sm:grid-cols-3">
           {metricFields.map(({ id, label: fieldLabel }) => (

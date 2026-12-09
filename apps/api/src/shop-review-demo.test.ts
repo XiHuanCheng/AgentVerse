@@ -92,6 +92,8 @@ it("uses the configured model's actual tool calls and writes only the latest app
     const created = await request(start);
     expect(created).toMatchObject({ status: 200 });
     const v1 = responseState(created);
+    expect(v1.promptSentAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(v1.inspection.repliedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(v1).toMatchObject({ prompt: start.prompt, report: { revision: 1 }, inspection: {
       toolCallId: modelRequests[1]?.id, storeName: "山径日用店", profileName: "stub-tool-model", signal: "decline",
       sales: { baseline: 200, current: 160, changePercent: -20 }, visitors: { baseline: 7000, current: 7000 }
@@ -197,6 +199,19 @@ it("uses the configured model's actual tool calls and writes only the latest app
     expect(responseState(further).turns).toHaveLength(2);
     expect(await request()).toEqual(further);
     expect(getRecord()?.payload.currentCreative).toBe(executed.execution?.afterCreative);
+
+    const firstReply = responseState(replied).turns?.[0];
+    expect(firstReply?.userSentAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(firstReply?.assistantRepliedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    const feedbackPath = `/api/v1/sessions/${id}/message-feedback`;
+    const vote = { messageId: firstReply?.assistantMessageId, vote: "like" };
+    expect(await request(vote, identity, feedbackPath)).toMatchObject({ status: 200, body: { data: vote } });
+    expect(await request(vote, otherIdentity, feedbackPath)).toMatchObject({ status: 404 });
+    expect(await request({ ...vote, messageId: followUp.messageId }, identity, feedbackPath)).toMatchObject({ status: 404 });
+    expect(await request(undefined, identity, feedbackPath)).toMatchObject({ body: { data: { feedback: [vote] } } });
+    expect(await request({ ...vote, vote: "dislike" }, identity, feedbackPath)).toMatchObject({ status: 200 });
+    expect(await request({ ...vote, vote: null }, identity, feedbackPath)).toMatchObject({ status: 200 });
+    expect(await request(undefined, identity, feedbackPath)).toMatchObject({ body: { data: { feedback: [] } } });
 
     expect(await request(undefined, identity, `/api/v1/sessions/${id}`, "DELETE")).toMatchObject({ status: 200 });
     expect(getRecord()).toBeUndefined();

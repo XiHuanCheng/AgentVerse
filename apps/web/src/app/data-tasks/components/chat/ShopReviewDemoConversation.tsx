@@ -11,8 +11,9 @@ import type {
   ShopReviewDemoState,
 } from "../../../../lib/config-api/shop-review-demo";
 import { resolveChatInputWidth } from "../../chat-input-layout";
-import { identityInitials, useDataTaskIdentity } from "../../data-task-identity";
+import { useDataTaskIdentity } from "../../data-task-identity";
 import { createClientId } from "../../data-task-state";
+import { ChatMessageAvatar, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback, CopyContentButton } from "./ChatMessageMeta";
 import { DataTaskChatInput } from "./DataTaskChatInput";
 import { useDataTaskChatInputBindings } from "./DataTaskChatInputBindingsContext";
 
@@ -30,7 +31,6 @@ const buttonClass = "inline-flex min-h-9 items-center rounded-lg px-3 py-1.5 tex
 const primaryClass = `${buttonClass} bg-foreground text-surface hover:opacity-85`;
 const secondaryClass = `${buttonClass} border border-border bg-surface text-foreground hover:bg-surface-subtle`;
 const cardClass = "space-y-3 rounded-xl border border-border bg-surface px-4 py-3";
-const avatarClass = "grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-surface-subtle text-xs font-semibold";
 const draftFields = ["diagnosis", "action", "replacementCreative"] as const;
 
 export function ShopReviewDemoConversation(props: Props) {
@@ -134,18 +134,27 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
   };
 
   const initialQuestion = state?.prompt ?? (submittedMessage?.action === "start" ? submittedMessage.prompt : undefined);
+  const reportText = state ? [
+    state.report.title,
+    state.inspection.summary,
+    state.draft.diagnosis,
+    `${t("shopReviewDemo.action")} · ${state.draft.action}`,
+    `${t("shopReviewDemo.replacementCreative")} · ${state.draft.replacementCreative}`,
+  ].join("\n\n") : "";
 
   return (
+    <ChatMessageFeedbackProvider threadId={threadId} enabled={!!state}>
     <section aria-label={t("shopReviewDemo.title")} data-testid="shop-review-demo-conversation"
       className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto px-4">
-        <div className="mx-auto max-w-full space-y-5 py-6" style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>
+        <div className="mx-auto flex max-w-full flex-col gap-7 py-7 sm:gap-8" style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>
           {state === undefined && !error ? <p role="status" className="text-sm text-muted">{t("shopReviewDemo.loading")}</p> : null}
           {state === null ? <DemoMessage><p>{t("shopReviewDemo.intro")}</p></DemoMessage> : null}
-          {initialQuestion ? <DemoMessage user>{initialQuestion}</DemoMessage> : null}
+          {initialQuestion ? <DemoMessage user dateTime={state?.promptSentAt}>{initialQuestion}</DemoMessage> : null}
           {state ? (
             <>
-              <DemoMessage>
+              <DemoMessage model={state.inspection.profileName} dateTime={state.inspection.repliedAt}
+                reply={{ messageId: state.inspection.messageId, text: reportText }}>
                 <Inspection inspection={state.inspection} />
                 <section className={`${cardClass} bg-surface-subtle`} aria-label={state.report.title}>
                   <h3 className="font-semibold">{state.report.title}</h3>
@@ -177,27 +186,43 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
                     </>
                   )}
                 </section>
+                {approved && !editing && !state.execution ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={primaryClass} disabled={!!pending}
+                      onClick={() => void request({ action: "execute", reportId: state.report.id, revision: state.report.revision, ...selectedModel })}>
+                      {t("shopReviewDemo.execute")}
+                    </button>
+                    {onOpenRectification ? (
+                      <button type="button" className={secondaryClass} onClick={() => onOpenRectification(state.report.id)}>
+                        {t("shopReviewDemo.viewRectification")}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </DemoMessage>
-              {approved && !editing && !state.execution ? (
-                <DemoMessage>
-                  <button type="button" className={primaryClass} disabled={!!pending}
-                    onClick={() => void request({ action: "execute", reportId: state.report.id, revision: state.report.revision, ...selectedModel })}>
-                    {t("shopReviewDemo.execute")}
-                  </button>
-                </DemoMessage>
-              ) : null}
-              {state.execution ? <DemoMessage><Execution execution={state.execution} /></DemoMessage> : null}
-              {approved && onOpenRectification ? (
-                <DemoMessage>
-                  <button type="button" className={secondaryClass} onClick={() => onOpenRectification(state.report.id)}>
-                    {t("shopReviewDemo.viewRectification")}
-                  </button>
+              {state.execution ? (
+                <DemoMessage model={state.execution.profileName} dateTime={state.execution.executedAt} reply={{
+                  messageId: state.execution.messageId,
+                  text: [t("shopReviewDemo.executed"),
+                    `${t("shopReviewDemo.beforeCreative")} · ${state.execution.beforeCreative}`,
+                    `${t("shopReviewDemo.afterCreative")} · ${state.execution.afterCreative}`,
+                  ].join("\n"),
+                }}>
+                  <Execution execution={state.execution} />
+                  {onOpenRectification ? (
+                    <button type="button" className={secondaryClass} onClick={() => onOpenRectification(state.report.id)}>
+                      {t("shopReviewDemo.viewRectification")}
+                    </button>
+                  ) : null}
                 </DemoMessage>
               ) : null}
               {state.turns?.map((turn) => (
-                <div key={turn.id} className="space-y-5" data-testid="shop-review-demo-turn">
-                  <DemoMessage user>{turn.user}</DemoMessage>
-                  <DemoMessage model={turn.profileName}><p className="whitespace-pre-wrap break-words">{turn.assistant}</p></DemoMessage>
+                <div key={turn.id} className="contents" data-testid="shop-review-demo-turn">
+                  <DemoMessage user dateTime={turn.userSentAt}>{turn.user}</DemoMessage>
+                  <DemoMessage model={turn.profileName} dateTime={turn.assistantRepliedAt}
+                    reply={{ messageId: turn.assistantMessageId, text: turn.assistant }}>
+                    <p className="whitespace-pre-wrap break-words">{turn.assistant}</p>
+                  </DemoMessage>
                 </div>
               ))}
               {submittedMessage?.action === "chat" && !state.turns?.some(({ id }) => id === submittedMessage.messageId)
@@ -243,6 +268,7 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
           />
       </div>
     </section>
+    </ChatMessageFeedbackProvider>
   );
 }
 
@@ -268,18 +294,38 @@ function commandCommitted(command: ShopReviewDemoCommand, state: ShopReviewDemoS
   return command.action === "confirm" || !!state.execution;
 }
 
-function DemoMessage({ user, model, children }: { user?: boolean; model?: string; children: ReactNode }) {
+function DemoMessage({ user, model, dateTime, reply, children }: {
+  user?: boolean;
+  model?: string;
+  dateTime?: string;
+  reply?: { messageId: string; text: string };
+  children: ReactNode;
+}) {
+  const t = useT();
   const { currentUser } = useDataTaskIdentity();
-  return user ? (
-    <div className="flex items-end justify-end gap-3" data-testid="shop-review-demo-user-message">
-      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-surface-subtle px-4 py-2.5 text-sm leading-relaxed">{children}</div>
-      <span role="img" aria-label={currentUser.displayName} title={currentUser.displayName} className={avatarClass}>{identityInitials(currentUser)}</span>
-    </div>
-  ) : (
-    <article className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
-      <span aria-hidden="true" className={avatarClass}>D</span>
-      <p className="text-xs font-semibold text-muted">DataLab{model ? <span className="font-normal"> · {model}</span> : null}</p>
-      <div className="col-start-2 min-w-0 space-y-3 text-sm leading-relaxed">{children}</div>
+  const name = user ? currentUser.displayName || currentUser.userId : "DataLab";
+  const role = user ? "user" : "assistant";
+  return (
+    <article className={`flex items-start gap-3 ${user ? "flex-row-reverse" : ""}`} data-testid={`shop-review-demo-${role}-message`}>
+      <ChatMessageAvatar role={role} />
+      <div className={user ? "min-w-0 max-w-[min(520px,85%)]" : "min-w-0 flex-1"}>
+        <div className={`mb-1.5 flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 ${user ? "justify-end text-right" : ""}`}>
+          <span className="break-words text-[13px] font-semibold text-foreground">{name}</span>
+          {model ? <span className="break-words text-xs text-muted">{model}</span> : null}
+          <ChatMessageTime dateTime={dateTime} timeOnly />
+        </div>
+        <div className={user
+          ? "whitespace-pre-wrap break-words rounded-2xl bg-surface-subtle px-4 py-3 text-sm leading-6"
+          : "space-y-3 text-sm leading-6"}>
+          {children}
+        </div>
+        {reply ? (
+          <div role="group" aria-label={t("chat.replyActions")} className="mt-2 flex flex-wrap items-center gap-1">
+            <CopyContentButton content={reply.text} className="grid size-7 place-items-center hover:bg-surface-subtle" />
+            <ChatReplyFeedback messageId={reply.messageId} />
+          </div>
+        ) : null}
+      </div>
     </article>
   );
 }
@@ -314,8 +360,7 @@ function Inspection({ inspection }: { inspection: ShopReviewDemoState["inspectio
 }
 
 function Execution({ execution }: { execution: NonNullable<ShopReviewDemoState["execution"]> }) {
-  const { locale, t } = useLocale();
-  const date = new Date(execution.executedAt);
+  const t = useT();
   return (
     <section className={cardClass} data-testid="shop-review-demo-execution" data-tool-call-id={execution.toolCallId}>
       <h3 className="font-semibold">{t("shopReviewDemo.executed")}</h3>
@@ -323,9 +368,6 @@ function Execution({ execution }: { execution: NonNullable<ShopReviewDemoState["
         <div><dt className="text-xs text-muted">{t("shopReviewDemo.beforeCreative")}</dt><dd className="break-words">{execution.beforeCreative}</dd></div>
         <div><dt className="text-xs text-muted">{t("shopReviewDemo.afterCreative")}</dt><dd className="break-words">{execution.afterCreative}</dd></div>
       </dl>
-      {Number.isFinite(date.getTime()) ? (
-        <time className="text-xs text-muted" dateTime={execution.executedAt}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date)}</time>
-      ) : null}
       <ToolCallDetails label={t("shopReviewDemo.executionCall")} id={execution.toolCallId} profile={execution.profileName} />
     </section>
   );

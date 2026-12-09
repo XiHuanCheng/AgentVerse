@@ -38,6 +38,7 @@ type Transaction = <T>(operation: () => T) => T;
 
 type Inspection = {
   toolCallId: string;
+  repliedAt?: string;
   storeName: string;
   profileName: string;
   baseline: ShopReviewAnalysis["baseline"];
@@ -57,10 +58,18 @@ type Execution = {
   executedAt: string;
 };
 
-type ChatTurn = { id: string; user: string; assistant: string; profileName: string };
+type ChatTurn = {
+  id: string;
+  user: string;
+  assistant: string;
+  profileName: string;
+  userSentAt?: string;
+  assistantRepliedAt?: string;
+};
 
 type State = {
   prompt: string;
+  promptSentAt?: string;
   report: { id: string; title: string; filename: string; html: string; revision: number };
   draft: Draft;
   approvedRevision?: number;
@@ -77,6 +86,12 @@ type StoredDemo = State & {
   currentCreative: string;
 };
 
+type PublicDemo = Omit<State, "inspection" | "execution" | "turns"> & {
+  inspection: Inspection & { messageId: string };
+  execution?: Execution & { messageId: string };
+  turns?: Array<ChatTurn & { assistantMessageId: string }>;
+};
+
 export class ShopReviewDemoError extends Error {
   constructor(message: string, readonly status: 400 | 409 | 502) {
     super(message);
@@ -87,13 +102,50 @@ function resourceKey(scope: Scope) {
   return { kind: SHOP_REVIEW_DEMO_KIND, user_id: scope.userId, workspace_id: scope.workspaceId, id: scope.sessionId } as const;
 }
 
-function publicState({ analysis: _analysis, sources: _sources, currentCreative: _creative, ...state }: StoredDemo): State {
-  return { ...state, report: withShopReviewActionLayout(state.report) };
+const replyIds = {
+  inspection: (id: string) => `xhs-demo:inspection:${id}`,
+  execution: (id: string) => `xhs-demo:execution:${id}`,
+  followUp: (id: string) => `xhs-demo:reply:${id}`,
+};
+
+function publicState({
+  analysis: _analysis, sources: _sources, currentCreative: _creative, inspection, execution, turns, ...state
+}: StoredDemo): PublicDemo {
+  const { report } = state;
+  return {
+    ...state,
+    report: withShopReviewActionLayout(report),
+    inspection: { ...inspection, messageId: replyIds.inspection(report.id) },
+    ...(execution && { execution: { ...execution, messageId: replyIds.execution(report.id) } }),
+    ...(turns && { turns: turns.map((turn) => ({ ...turn, assistantMessageId: replyIds.followUp(turn.id) })) }),
+  };
 }
 
-export function getShopReviewDemo(metadata: MetadataStore, scope: Scope): State | null {
+function readDemo(metadata: MetadataStore, scope: Scope) {
   const resource = metadata.configResources.find(resourceKey(scope));
-  return resource ? publicState(resource.payload as StoredDemo) : null;
+  if (!resource) return;
+  const state = resource.payload as StoredDemo;
+  return {
+    state: state.inspection.repliedAt ? state : {
+      ...state,
+      inspection: { ...state.inspection, repliedAt: resource.created_at },
+    },
+    resourceRevision: resource.revision,
+  };
+}
+
+export function getShopReviewDemo(metadata: MetadataStore, scope: Scope): PublicDemo | null {
+  const demo = readDemo(metadata, scope);
+  return demo ? publicState(demo.state) : null;
+}
+
+export function isShopReviewDemoReply(metadata: MetadataStore, scope: Scope, id: string): boolean {
+  if (!id.startsWith("xhs-demo:")) return false;
+  const state = readDemo(metadata, scope)?.state;
+  if (!state) return false;
+  return id === replyIds.inspection(state.report.id)
+    || Boolean(state.execution && id === replyIds.execution(state.report.id))
+    || Boolean(state.turns?.some((turn) => id === replyIds.followUp(turn.id)));
 }
 
 export function parseShopReviewDemoCommand(body: unknown): DemoCommand {
@@ -266,14 +318,11 @@ export async function advanceShopReviewDemo(input: {
   command: DemoCommand;
   resolveModel: (profileId?: string) => DemoModel;
   transaction: Transaction;
-}): Promise<State> {
+}): Promise<PublicDemo> {
   const { metadata, scope, command, transaction, resolveModel } = input;
   const key = resourceKey(scope);
   const sessionKey = { user_id: scope.userId, session_id: scope.sessionId };
-  const current = () => {
-    const resource = metadata.configResources.find(key);
-    return resource ? { state: resource.payload as StoredDemo, resourceRevision: resource.revision } : undefined;
-  };
+  const current = () => readDemo(metadata, scope);
   const save = (state: StoredDemo, resourceRevision?: number) => {
     metadata.configResources.upsert({ ...key, name: `${STORE_NAME} · 店铺复盘（模拟）`, payload: state,
       ...(resourceRevision === undefined ? {} : { expected_revision: resourceRevision }) });
@@ -284,6 +333,7 @@ export async function advanceShopReviewDemo(input: {
   if (command.action === "start") {
     const started = current();
     if (started) return publicState(started.state);
+    const promptSentAt = new Date().toISOString();
     const model = resolveModel(command.modelProfileId);
     const read = await runModelTool({ model, name: "inspect_demo_shop",
       description: "读取此会话的模拟店铺逐日数据，计算供复盘使用的异常证据。",
@@ -298,7 +348,8 @@ export async function advanceShopReviewDemo(input: {
         metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title: `${STORE_NAME} · 店铺复盘（模拟）`, title_source: "fallback" });
       }
       return publicState(save({
-        ...read, prompt: command.prompt, draft, currentCreative: INITIAL_CREATIVE,
+        ...read, prompt: command.prompt, promptSentAt, draft, currentCreative: INITIAL_CREATIVE,
+        inspection: { ...read.inspection, repliedAt: new Date().toISOString() },
         report: {
           id: randomUUID(), title: `${STORE_NAME} · 店铺复盘报告（模拟）`, filename: "datalab-demo-shop-review.html",
           revision: 1, html: reportHtml(read.analysis, read.sources, draft, 1)
@@ -316,6 +367,7 @@ export async function advanceShopReviewDemo(input: {
     const snapshot = current();
     if (!snapshot) throw new ShopReviewDemoError("请先发送店铺诊断问题并生成报告。", 409);
     if (findTurn(snapshot.state)) return publicState(snapshot.state);
+    const userSentAt = new Date().toISOString();
     const model = resolveModel(command.modelProfileId);
     const assistant = await answerDemoQuestion(model, command.text, snapshot.state);
     return transaction(() => {
@@ -325,7 +377,8 @@ export async function advanceShopReviewDemo(input: {
         throw new ShopReviewDemoError("复盘报告或对话已更新，请核对后重新发送。", 409);
       }
       return publicState(save({ ...latest.state, turns: [...(latest.state.turns ?? []), {
-        id: command.messageId, user: command.text, assistant, profileName: model.model_name
+        id: command.messageId, user: command.text, assistant, profileName: model.model_name,
+        userSentAt, assistantRepliedAt: new Date().toISOString(),
       }] }, latest.resourceRevision));
     });
   }

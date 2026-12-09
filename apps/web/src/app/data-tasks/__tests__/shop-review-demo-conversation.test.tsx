@@ -41,6 +41,7 @@ const editableState: ShopReviewDemoState = {
   draft: { diagnosis: "Sales dropped as traffic held steady.", action: "Test a different creative.", replacementCreative: "B · commuting demo" },
   inspection: {
     toolCallId: "call-inspect",
+    messageId: "report-reply-1",
     storeName: "Simulated shop",
     profileName: "Configured demo model",
     baseline: { startDate: "2026-09-07", endDate: "2026-09-13" },
@@ -62,6 +63,7 @@ describe("shop review demo conversation", () => {
     vi.stubGlobal("React", React);
     modelSettings.mockClear();
     activeLlmId = undefined;
+    vi.spyOn(configApi, "getSessionMessageFeedback").mockResolvedValue({ feedback: [] });
     localStorage.setItem(LOCALE_STORAGE_KEY, "en");
     host = document.createElement("div");
     document.body.append(host);
@@ -113,6 +115,7 @@ describe("shop review demo conversation", () => {
     const approved = { ...revised, approvedRevision: 2 };
     const executed: ShopReviewDemoState = { ...approved, execution: {
       toolCallId: "call-apply",
+      messageId: "execution-reply-1",
       profileName: "Configured demo model",
       beforeCreative: "Creative A",
       afterCreative: "Creative C",
@@ -182,7 +185,7 @@ describe("shop review demo conversation", () => {
   it("continues with the shared composer and restores follow-ups after execution", async () => {
     activeLlmId = "workspace-selected-profile";
     const executed: ShopReviewDemoState = { ...editableState, approvedRevision: 1, execution: {
-      toolCallId: "call-applied", profileName: "Original profile", beforeCreative: "A", afterCreative: "B",
+      toolCallId: "call-applied", messageId: "execution-reply-1", profileName: "Original profile", beforeCreative: "A", afterCreative: "B",
       executedAt: "2026-12-09T00:00:00.000Z",
     } };
     const user = "Explain what happened without applying another change";
@@ -191,7 +194,7 @@ describe("shop review demo conversation", () => {
     let restored: ShopReviewDemoState | undefined;
     const update = vi.spyOn(configApi, "updateShopReviewDemo").mockImplementationOnce(async (_id, command) => {
       if (command.action !== "chat") throw new Error("Expected a follow-up command");
-      restored = { ...executed, turns: [{ id: command.messageId, user, assistant, profileName: "Selected profile" }] };
+      restored = { ...executed, turns: [{ id: command.messageId, user, assistant, profileName: "Selected profile", assistantMessageId: "follow-up-reply-1" }] };
       return { state: restored };
     });
     const onReportChange = vi.fn();
@@ -214,5 +217,41 @@ describe("shop review demo conversation", () => {
     await mount();
     expect(host.querySelector('[data-testid="shop-review-demo-turn"]')?.textContent).toContain("Selected profile");
     expect(host.querySelector('[data-testid="shop-review-demo-execution"]')?.getAttribute("data-tool-call-id")).toBe("call-applied");
+  });
+
+  it("shows author names and 24-hour reply times and supports copy and feedback in Chinese", async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, "zh-CN");
+    const repliedAt = new Date(2026, 11, 9, 17, 5).toISOString();
+    const text = "支付订单减少四十笔，建议先核对支付转化。";
+    const state: ShopReviewDemoState = {
+      ...editableState,
+      promptSentAt: new Date(2026, 11, 9, 17, 4).toISOString(),
+      inspection: { ...editableState.inspection, repliedAt },
+      turns: [{ id: "follow-up-1", user: "怎么看订单下滑？", assistant: text,
+        profileName: "Configured demo model", assistantMessageId: "follow-up-reply-1", assistantRepliedAt: repliedAt }],
+    };
+    vi.spyOn(configApi, "getShopReviewDemo").mockResolvedValue({ state });
+    vi.mocked(configApi.getSessionMessageFeedback).mockResolvedValue({
+      feedback: [{ messageId: "follow-up-reply-1", vote: "like", updatedAt: repliedAt }],
+    });
+    const saveFeedback = vi.spyOn(configApi, "setSessionMessageFeedback")
+      .mockImplementation(async (_id, messageId, vote) => ({ messageId, vote }));
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await mount();
+
+    const user = host.querySelector('[data-testid="shop-review-demo-user-message"]');
+    expect(user?.textContent).toContain("Demo User");
+    expect(user?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Demo User");
+    const reply = host.querySelector('[data-testid="shop-review-demo-turn"] [data-testid="shop-review-demo-assistant-message"]');
+    expect(reply?.textContent).toContain("DataLab");
+    expect(reply?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("DataLab");
+    expect(reply?.querySelector("time")?.textContent).toBe("17:05");
+    expect(reply?.querySelector('button[aria-label="点赞"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => reply?.querySelector<HTMLButtonElement>('button[aria-label="点踩"]')?.click());
+    expect(saveFeedback).toHaveBeenLastCalledWith(threadId, "follow-up-reply-1", "dislike");
+    expect(reply?.querySelector('button[aria-label="点踩"]')?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => reply?.querySelector<HTMLButtonElement>('button[aria-label="复制此消息"]')?.click());
+    expect(copy).toHaveBeenCalledExactlyOnceWith(text);
   });
 });

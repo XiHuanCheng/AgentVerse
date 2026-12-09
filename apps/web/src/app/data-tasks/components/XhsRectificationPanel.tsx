@@ -8,7 +8,7 @@ import styles from "./XhsRectificationPanel.module.css";
 
 type Props = {
   focusedTaskId?: string;
-  onFocusTask?: (taskId: string | undefined) => void;
+  onFocusTask?: (taskId: string | undefined, simulation?: boolean) => void;
   onBackToReview: (sessionId: string, template?: "shop-review-demo") => Promise<void>;
 };
 
@@ -245,7 +245,7 @@ export default function XhsRectificationPanel({ focusedTaskId, onFocusTask, onBa
 
   function focus(taskId: string | undefined) {
     setSelected(taskId);
-    onFocusTask?.(taskId);
+    onFocusTask?.(taskId, records?.find((record) => record.taskId === taskId)?.simulation);
   }
 
   const active = selected ? records?.find(({ taskId }) => taskId === selected) : undefined;
