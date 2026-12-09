@@ -12,6 +12,7 @@ import {
   type ShopReviewSource,
   type ShopReviewSourceSummary
 } from "./shop-review-data.js";
+import { SHOP_REVIEW_DEMO_KIND, type getShopReviewDemo } from "./shop-review-demo.js";
 import { renderShopReviewReport, withShopReviewActionLayout } from "./shop-review-report.js";
 import { readMultipartFiles } from "./upload-parser.js";
 
@@ -48,6 +49,7 @@ type ReviewState = {
 };
 
 type StoredReview = ReviewState & { normalizedSources: ShopReviewSource[] };
+type StoredDemoReview = NonNullable<ReturnType<typeof getShopReviewDemo>> & { analysis: ShopReviewAnalysis };
 type ReviewImport = { storeName: string; sources: ShopReviewSource[] };
 type ReviewCommand =
   | { action: "analyze" | "generate_report"; importId: string }
@@ -252,11 +254,52 @@ function rectificationRecord(sessionId: string, review: StoredReview, task: Rect
 }
 
 export function listXhsRectifications(metadata: MetadataStore, scope: WorkspaceScope) {
-  return metadata.configResources.list(resourceScope(scope)).flatMap((resource) => {
+  const key = resourceScope(scope);
+  const manual = metadata.configResources.list(key).flatMap((resource) => {
     const review = resource.payload as StoredReview;
     const task = review.rectificationTask ?? legacyRectificationTask(review);
     return task ? [rectificationRecord(resource.id, review, task)] : [];
   });
+  const demo = metadata.configResources.list({ ...key, kind: SHOP_REVIEW_DEMO_KIND }).flatMap((resource) => {
+    const review = resource.payload as StoredDemoReview;
+    if (review.approvedRevision !== review.report.revision) return [];
+    return [demoRectificationRecord(resource.id, resource.created_at, review)];
+  });
+  return [...manual, ...demo];
+}
+
+function demoRectificationRecord(sessionId: string, reportCreatedAt: string, review: StoredDemoReview) {
+  const { analysis, draft, inspection, report, approvedAt, approvedBy, execution } = review;
+  const product = analysis.products[0];
+  const target = product?.name ?? inspection.storeName;
+  const targetScope = product ? "product" as const : "shop" as const;
+  const shopConversion = analysis.metrics.find(({ key, source }) => key === "conversion" && source === "shop");
+  return {
+    taskId: report.id,
+    sessionId,
+    reportId: report.id,
+    simulation: true as const,
+    storeName: inspection.storeName,
+    productKey: JSON.stringify(["simulation", inspection.storeName, targetScope, product?.sku ?? target]),
+    target,
+    targetScope,
+    ...(product ? { sku: product.sku, productName: product.name } : {}),
+    draft: { target, action: draft.action, replacementCreative: draft.replacementCreative, metric: "支付转化率" },
+    createdAt: approvedAt ?? reportCreatedAt,
+    ...(approvedAt ? { approvedAt } : {}),
+    ...(approvedBy ? { createdBy: approvedBy } : {}),
+    status: execution ? "executed" as const : "pending" as const,
+    ...(execution ? { execution } : {}),
+    evidence: {
+      baseline: inspection.baseline,
+      comparison: inspection.comparison,
+      summary: inspection.summary,
+      diagnosis: draft.diagnosis,
+      shopSales: [{ key: analysis.primaryMetric, baseline: inspection.sales.baseline, current: inspection.sales.current }],
+      ...(shopConversion ? { shopConversion: { baseline: shopConversion.baseline, current: shopConversion.current } } : {}),
+      ...(product ? { productSales: { key: analysis.primaryMetric, baseline: product.baseline, current: product.current } } : {})
+    }
+  };
 }
 
 /** Run inside the configuration transaction to serialize capture of an execution receipt. */

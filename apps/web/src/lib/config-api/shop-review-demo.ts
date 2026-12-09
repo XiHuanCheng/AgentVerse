@@ -15,6 +15,9 @@ export type ShopReviewDemoState = {
   report: ShopReviewDemoReport;
   draft: ShopReviewDemoDraft;
   approvedRevision?: number;
+  approvedAt?: string;
+  approvedBy?: string;
+  turns?: Array<{ id: string; user: string; assistant: string; profileName: string }>;
   inspection: {
     toolCallId: string;
     storeName: string;
@@ -39,6 +42,8 @@ export type ShopReviewDemoState = {
 export type ShopReviewDemoResponse = { state: ShopReviewDemoState | null };
 
 export type ShopReviewDemoCommand =
-  | { action: "start"; prompt: string }
+  | { action: "start"; prompt: string; modelProfileId?: string }
+  | { action: "chat"; messageId: string; text: string; modelProfileId?: string }
   | { action: "save"; reportId: string; revision: number; draft: ShopReviewDemoDraft }
-  | { action: "confirm" | "execute"; reportId: string; revision: number };
+  | { action: "confirm"; reportId: string; revision: number }
+  | { action: "execute"; reportId: string; revision: number; modelProfileId?: string };

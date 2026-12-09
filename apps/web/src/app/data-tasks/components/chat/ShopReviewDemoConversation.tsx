@@ -12,13 +12,18 @@ import type {
 } from "../../../../lib/config-api/shop-review-demo";
 import { resolveChatInputWidth } from "../../chat-input-layout";
 import { identityInitials, useDataTaskIdentity } from "../../data-task-identity";
+import { createClientId } from "../../data-task-state";
 import { DataTaskChatInput } from "./DataTaskChatInput";
 import { useDataTaskChatInputBindings } from "./DataTaskChatInputBindingsContext";
 
 type Props = {
   threadId: string;
   onViewReport: (report: ShopReviewDemoReport) => void;
+  onReportChange?: (report: ShopReviewDemoReport | null) => void;
+  onOpenRectification?: (taskId: string) => void;
 };
+
+type MessageCommand = Extract<ShopReviewDemoCommand, { action: "start" | "chat" }>;
 
 const fieldClass = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/30";
 const buttonClass = "inline-flex min-h-9 items-center rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-default disabled:opacity-50";
@@ -32,21 +37,25 @@ export function ShopReviewDemoConversation(props: Props) {
   return <DemoConversation key={props.threadId} {...props} />;
 }
 
-function DemoConversation({ threadId, onViewReport }: Props) {
+function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectification }: Props) {
   const t = useT();
   const chatInputBindings = useDataTaskChatInputBindings();
   const attachmentsApi = useAttachments({ config: { enabled: false } });
   const [state, setState] = useState<ShopReviewDemoState | null>();
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [prompt, setPrompt] = useState<string>();
-  const [submittedPrompt, setSubmittedPrompt] = useState<string>();
+  const [submittedMessage, setSubmittedMessage] = useState<MessageCommand>();
   const [error, setError] = useState<{ message: string; modelConfigMissing: boolean }>();
   const [pending, setPending] = useState<ShopReviewDemoCommand["action"]>();
   const [editing, setEditing] = useState(false);
+  const [resourceHelp, setResourceHelp] = useState(false);
   const activeRequest = useRef<AbortController>(null);
   const transcript = useRef<HTMLDivElement>(null);
+  const notifiedReport = useRef<string | null | undefined>(undefined);
   const report = state?.report;
   const approved = !!report && state?.approvedRevision === report.revision;
+  const selectedModel = chatInputBindings.activeLlmId ? { modelProfileId: chatInputBindings.activeLlmId } : {};
+  const resourceHint = t("shopReviewDemo.resourceHint");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -65,6 +74,14 @@ function DemoConversation({ threadId, onViewReport }: Props) {
     const scroller = transcript.current;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [state, pending, editing, error]);
+
+  useEffect(() => {
+    if (state === undefined || !onReportChange) return;
+    const changeKey = report ? `${report.id}:${report.revision}` : null;
+    if (notifiedReport.current === changeKey) return;
+    notifiedReport.current = changeKey;
+    onReportChange(report ?? null);
+  }, [onReportChange, report, state]);
 
   const request = async (command: ShopReviewDemoCommand) => {
     if (activeRequest.current) return false;
@@ -91,7 +108,9 @@ function DemoConversation({ threadId, onViewReport }: Props) {
         return true;
       }
       if (latest) setState(latest.state);
-      if (command.action === "start") setPrompt((current) => current?.trim() ? current : command.prompt);
+      if (command.action === "start" || command.action === "chat") {
+        setPrompt((current) => current?.trim() ? current : messageText(command));
+      }
       setError(requestError(cause));
       return false;
     } finally {
@@ -100,13 +119,21 @@ function DemoConversation({ threadId, onViewReport }: Props) {
     }
   };
 
-  const startReview = (text: string) => {
+  const sendMessage = (text: string) => {
     const value = text.trim();
-    if (!value || activeRequest.current || state !== null) return;
-    setPrompt(value);
-    setSubmittedPrompt(value);
-    void request({ action: "start", prompt: value });
+    if (!value || activeRequest.current || state === undefined) return;
+    const priorId = submittedMessage?.action === "chat" && submittedMessage.text === value ? submittedMessage.messageId : undefined;
+    const command: MessageCommand = state
+      ? { action: "chat", messageId: priorId ?? createClientId("demo-message"), text: value, ...selectedModel }
+      : { action: "start", prompt: value, ...selectedModel };
+    setPrompt("");
+    setSubmittedMessage(command);
+    void request(command).then((committed) => {
+      if (committed) setSubmittedMessage(undefined);
+    });
   };
+
+  const initialQuestion = state?.prompt ?? (submittedMessage?.action === "start" ? submittedMessage.prompt : undefined);
 
   return (
     <section aria-label={t("shopReviewDemo.title")} data-testid="shop-review-demo-conversation"
@@ -115,7 +142,7 @@ function DemoConversation({ threadId, onViewReport }: Props) {
         <div className="mx-auto max-w-full space-y-5 py-6" style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>
           {state === undefined && !error ? <p role="status" className="text-sm text-muted">{t("shopReviewDemo.loading")}</p> : null}
           {state === null ? <DemoMessage><p>{t("shopReviewDemo.intro")}</p></DemoMessage> : null}
-          {state?.prompt || submittedPrompt ? <DemoMessage user>{state?.prompt ?? submittedPrompt}</DemoMessage> : null}
+          {initialQuestion ? <DemoMessage user>{initialQuestion}</DemoMessage> : null}
           {state ? (
             <>
               <DemoMessage>
@@ -154,12 +181,27 @@ function DemoConversation({ threadId, onViewReport }: Props) {
               {approved && !editing && !state.execution ? (
                 <DemoMessage>
                   <button type="button" className={primaryClass} disabled={!!pending}
-                    onClick={() => void request({ action: "execute", reportId: state.report.id, revision: state.report.revision })}>
+                    onClick={() => void request({ action: "execute", reportId: state.report.id, revision: state.report.revision, ...selectedModel })}>
                     {t("shopReviewDemo.execute")}
                   </button>
                 </DemoMessage>
               ) : null}
               {state.execution ? <DemoMessage><Execution execution={state.execution} /></DemoMessage> : null}
+              {approved && onOpenRectification ? (
+                <DemoMessage>
+                  <button type="button" className={secondaryClass} onClick={() => onOpenRectification(state.report.id)}>
+                    {t("shopReviewDemo.viewRectification")}
+                  </button>
+                </DemoMessage>
+              ) : null}
+              {state.turns?.map((turn) => (
+                <div key={turn.id} className="space-y-5" data-testid="shop-review-demo-turn">
+                  <DemoMessage user>{turn.user}</DemoMessage>
+                  <DemoMessage model={turn.profileName}><p className="whitespace-pre-wrap break-words">{turn.assistant}</p></DemoMessage>
+                </div>
+              ))}
+              {submittedMessage?.action === "chat" && !state.turns?.some(({ id }) => id === submittedMessage.messageId)
+                ? <DemoMessage user>{submittedMessage.text}</DemoMessage> : null}
             </>
           ) : null}
           {pending ? <p role="status" className="text-sm text-muted">{t(`shopReviewDemo.pending.${pending}`)}</p> : null}
@@ -173,8 +215,8 @@ function DemoConversation({ threadId, onViewReport }: Props) {
                   {t("shopReviewDemo.retry")}
                 </button>
               ) : null}
-              {state === null && submittedPrompt ? (
-                <button type="button" className={secondaryClass} onClick={() => startReview(submittedPrompt)}>{t("shopReviewDemo.retry")}</button>
+              {state !== undefined && submittedMessage ? (
+                <button type="button" className={secondaryClass} onClick={() => sendMessage(messageText(submittedMessage))}>{t("shopReviewDemo.retry")}</button>
               ) : null}
               {error.modelConfigMissing ? (
                 <button type="button" className={secondaryClass} onClick={chatInputBindings.onOpenLlmConfig}>{t("shopReviewDemo.modelSettings")}</button>
@@ -183,24 +225,29 @@ function DemoConversation({ threadId, onViewReport }: Props) {
           ) : null}
         </div>
       </div>
-      {state === null ? (
-        <div className="shrink-0 pt-2">
+      <div className="shrink-0 pt-2">
+          {resourceHelp ? <p role="status" className="mx-auto max-w-full px-3 pb-1 text-xs text-muted"
+            style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>{resourceHint}</p> : null}
           <DataTaskChatInput
             {...chatInputBindings}
             localWorkflow
-            showSessionControls={false}
+            addFileAction={{ id: "demo-data", label: t("shopReviewDemo.demoData"), description: resourceHint, run: () => setResourceHelp(true) }}
             attachmentsApi={attachmentsApi}
-            value={prompt ?? t("shopReviewDemo.prompt")}
+            value={prompt ?? (state === null ? t("shopReviewDemo.prompt") : "")}
             onChange={setPrompt}
-            onSubmitMessage={pending ? undefined : startReview}
-            textArea={{ "aria-label": t("shopReviewDemo.question"), maxLength: 1000, disabled: !!pending }}
+            onSubmitMessage={pending || state === undefined ? undefined : sendMessage}
+            textArea={{ "aria-label": t("shopReviewDemo.question"), placeholder: state ? t("shopReviewDemo.followUp") : t("shopReviewDemo.question"),
+              maxLength: 1000, disabled: !!pending || state === undefined }}
             sendButton={{ "aria-label": t("shopReviewDemo.send") }}
             showDisclaimer={false}
           />
-        </div>
-      ) : null}
+      </div>
     </section>
   );
+}
+
+function messageText(command: MessageCommand) {
+  return command.action === "start" ? command.prompt : command.text;
 }
 
 function requestError(cause: unknown) {
@@ -212,6 +259,7 @@ function requestError(cause: unknown) {
 
 function commandCommitted(command: ShopReviewDemoCommand, state: ShopReviewDemoState) {
   if (command.action === "start") return state.prompt === command.prompt;
+  if (command.action === "chat") return state.turns?.some(({ id, user }) => id === command.messageId && user === command.text);
   if (state.report.id !== command.reportId) return false;
   if (command.action === "save") {
     return state.report.revision > command.revision && draftFields.every((field) => state.draft[field] === command.draft[field]);
@@ -220,7 +268,7 @@ function commandCommitted(command: ShopReviewDemoCommand, state: ShopReviewDemoS
   return command.action === "confirm" || !!state.execution;
 }
 
-function DemoMessage({ user, children }: { user?: boolean; children: ReactNode }) {
+function DemoMessage({ user, model, children }: { user?: boolean; model?: string; children: ReactNode }) {
   const { currentUser } = useDataTaskIdentity();
   return user ? (
     <div className="flex items-end justify-end gap-3" data-testid="shop-review-demo-user-message">
@@ -230,7 +278,7 @@ function DemoMessage({ user, children }: { user?: boolean; children: ReactNode }
   ) : (
     <article className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
       <span aria-hidden="true" className={avatarClass}>D</span>
-      <p className="text-xs font-semibold text-muted">DataLab</p>
+      <p className="text-xs font-semibold text-muted">DataLab{model ? <span className="font-normal"> · {model}</span> : null}</p>
       <div className="col-start-2 min-w-0 space-y-3 text-sm leading-relaxed">{children}</div>
     </article>
   );

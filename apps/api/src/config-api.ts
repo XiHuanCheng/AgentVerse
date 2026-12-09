@@ -178,6 +178,7 @@ export const handleConfigApiRequest = async (
   try {
     return await routeConfigRequest(request, pathname, {
       ...context,
+      serverModelEnv: context.serverModelEnv ?? process.env,
       workspaceId: context.workspaceId ?? DEFAULT_WORKSPACE_ID
     });
   } catch (error) {
@@ -996,12 +997,12 @@ const handleSessionRequest = async (
         scope,
         command: parseShopReviewDemoCommand(await readJsonBody(request)),
         transaction: (operation) => withConfigTransaction(metadataStore, operation),
-        resolveModel: () => {
-          const profileId = buildRunDefaults(context).activeLlmProfileId;
+        resolveModel: (selectedProfileId) => {
+          const profileId = selectedProfileId ?? buildRunDefaults(context).activeLlmProfileId;
           const profile = typeof profileId === "string" ? metadataStore.configResources.find({
             id: profileId, kind: "model-profile", user_id: userId, workspace_id: workspaceId
           }) : undefined;
-          if (!profile) throw new Error("PROVIDER_CONFIG_MISSING:workspace-default");
+          if (!profile || profile.status === "disabled") throw new Error("PROVIDER_CONFIG_MISSING:shop-review-demo");
           return resolveProfileProvider(profile, context);
         }
       });
@@ -1012,7 +1013,7 @@ const handleSessionRequest = async (
         return fail(error.status, code, error.message);
       }
       if (messageOf(error).startsWith("PROVIDER_CONFIG_MISSING:")) {
-        return fail(400, "PROVIDER_CONFIG_MISSING", "请先在工作区配置支持工具调用的默认模型。");
+        return fail(400, "PROVIDER_CONFIG_MISSING", "请选择或配置当前工作区中支持工具调用的模型。");
       }
       throw error;
     }
@@ -2163,7 +2164,7 @@ const handleGenericResourceRequest = async (
         capabilities: { reasoning: "unknown", toolCall: "untested" }
       };
       if (resource.id === "server-default") {
-        payload.llmEnvFingerprint = llmEnvFingerprint(process.env);
+        payload.llmEnvFingerprint = llmEnvFingerprint(context.serverModelEnv);
       }
       const updated = persistResourceTestStatus({
         context,
@@ -4899,7 +4900,7 @@ const resolveProfileProvider = (
   context: Required<ConfigApiContext>
 ): Exclude<ReturnType<typeof createModelProviderFromEnv>, { kind: "mock" }> => {
   const provider = resource.id === "server-default"
-    ? createModelProviderFromEnv(process.env)
+    ? createModelProviderFromEnv(context.serverModelEnv)
     : createModelProviderFromProfile({
         provider: stringValue(resource.payload.provider) ?? "openai-compatible",
         model: stringValue(resource.payload.modelName) ?? stringValue(resource.payload.model) ?? "",

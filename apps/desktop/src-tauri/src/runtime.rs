@@ -190,7 +190,10 @@ impl Services {
         web_command
             .env("HOSTNAME", "127.0.0.1")
             .env("PORT", WEB_PORT.to_string())
-            .env("API_PROXY_TARGET", format!("http://127.0.0.1:{API_PORT}"));
+            .env("API_PROXY_TARGET", format!("http://127.0.0.1:{API_PORT}"))
+            .env_remove("LLM_API_KEY")
+            .env_remove("WORKBUDDY_MODEL_CONFIG")
+            .env_remove("DEEPSEEK_API_KEY");
 
         let mut api = spawn_logged(api_command, &logs.join("api.log"))?;
         let web = match spawn_logged(web_command, &logs.join("web.log")) {

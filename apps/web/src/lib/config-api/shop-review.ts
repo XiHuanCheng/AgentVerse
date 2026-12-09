@@ -25,7 +25,7 @@ type ReviewPeriod = { startDate: string; endDate: string };
 type RectificationExecution = { note: string; recordedAt: string; recordedBy: string };
 type RectificationStatus = "pending" | "recorded";
 
-export type XhsRectificationRecord = {
+type XhsRectificationContext = {
   taskId: string;
   sessionId: string;
   reportId: string;
@@ -35,9 +35,7 @@ export type XhsRectificationRecord = {
   targetScope: "product" | "shop" | "unverified";
   productName?: string;
   sku?: string;
-  draft: ShopReviewDraft;
   createdAt: string;
-  createdBy: string;
   evidence?: {
     baseline: ReviewPeriod;
     comparison: ReviewPeriod;
@@ -47,9 +45,31 @@ export type XhsRectificationRecord = {
     shopConversion?: { baseline: number | null; current: number | null };
     productSales?: { key: "paidUnits" | "paidOrders"; baseline: number; current: number };
   };
-  status: RectificationStatus;
-  execution?: RectificationExecution;
 };
+
+export type XhsRectificationRecord = XhsRectificationContext & (
+  | {
+    simulation?: false;
+    draft: ShopReviewDraft;
+    createdBy: string;
+    status: RectificationStatus;
+    execution?: RectificationExecution;
+  }
+  | {
+    simulation: true;
+    draft: Pick<ShopReviewDraft, "target" | "action" | "metric"> & { replacementCreative: string };
+    approvedAt?: string;
+    createdBy?: string;
+    status: "pending" | "executed";
+    execution?: {
+      beforeCreative: string;
+      afterCreative: string;
+      executedAt: string;
+      profileName: string;
+      toolCallId: string;
+    };
+  }
+);
 
 export type ShopReviewAnalysis = {
   baseline: ReviewPeriod;

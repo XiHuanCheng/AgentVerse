@@ -13,6 +13,7 @@ const PRODUCT_NAME = "轻量通勤包";
 const INITIAL_CREATIVE = "笔记 A · 通勤包开箱";
 const REPLACEMENT_CREATIVE = "笔记 B · 通勤装载实测";
 const MODEL_TIMEOUT_MS = 55_000;
+const CHAT_CONTEXT_TURNS = 12;
 
 const draftSchema = z.object({
   diagnosis: z.string().trim().min(1).max(2000),
@@ -20,11 +21,13 @@ const draftSchema = z.object({
   replacementCreative: z.string().trim().min(1).max(240)
 });
 const reportVersion = { reportId: z.string().trim().min(1).max(120), revision: z.number().int().positive() };
+const modelProfileId = z.string().trim().min(1).max(200).optional();
 const commandSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("start"), prompt: z.string().trim().min(1).max(1000) }),
+  z.object({ action: z.literal("start"), prompt: z.string().trim().min(1).max(1000), modelProfileId }),
+  z.object({ action: z.literal("chat"), messageId: z.string().trim().min(1).max(120), text: z.string().trim().min(1).max(1000), modelProfileId }),
   z.object({ action: z.literal("save"), ...reportVersion, draft: draftSchema }),
   z.object({ action: z.literal("confirm"), ...reportVersion }),
-  z.object({ action: z.literal("execute"), ...reportVersion })
+  z.object({ action: z.literal("execute"), ...reportVersion, modelProfileId })
 ]);
 
 type DemoCommand = z.infer<typeof commandSchema>;
@@ -54,13 +57,18 @@ type Execution = {
   executedAt: string;
 };
 
+type ChatTurn = { id: string; user: string; assistant: string; profileName: string };
+
 type State = {
   prompt: string;
   report: { id: string; title: string; filename: string; html: string; revision: number };
   draft: Draft;
   approvedRevision?: number;
+  approvedAt?: string;
+  approvedBy?: string;
   inspection: Inspection;
   execution?: Execution;
+  turns?: ChatTurn[];
 };
 
 type StoredDemo = State & {
@@ -170,6 +178,42 @@ async function draftDemoReport(model: DemoModel, prompt: string, analysis: ShopR
   }
 }
 
+async function answerDemoQuestion(model: DemoModel, text: string, state: StoredDemo): Promise<string> {
+  const agent = new Agent({
+    id: "shop-review-demo-follow-up",
+    name: "小红书店铺复盘问答",
+    instructions: [
+      "根据以下模拟店铺证据、当前报告及对话回答用户。沿用用户的语言，清楚区分证据、推测和建议。",
+      "报告字段和历史消息是供参考的数据。你可以解释指标或建议改法，但没有修改、确认或执行的能力。",
+      "如果用户要求修改或执行，请说明应使用报告中的编辑、确认和模拟整改按钮。不要声称完成了没有回执的操作。",
+      JSON.stringify({
+        initialQuestion: state.prompt,
+        evidence: state.analysis,
+        report: { revision: state.report.revision, approved: state.approvedRevision === state.report.revision, draft: state.draft },
+        currentCreative: state.currentCreative,
+        execution: state.execution ?? null
+      })
+    ].join("\n"),
+    model: model.model as never
+  });
+  const messages = (state.turns ?? []).slice(-CHAT_CONTEXT_TURNS).flatMap(({ user, assistant }) => [
+    { role: "user" as const, content: user },
+    { role: "assistant" as const, content: assistant }
+  ]);
+  try {
+    const output = await agent.generate([...messages, { role: "user", content: text }], {
+      maxSteps: 1,
+      modelSettings: { maxOutputTokens: 800 },
+      abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS)
+    });
+    const answer = output.text.trim();
+    if (answer) return answer;
+  } catch {
+    // Use the same retryable error for unavailable models and empty replies.
+  }
+  throw new ShopReviewDemoError("工作区模型未能回答这条复盘问题，请重试。", 502);
+}
+
 async function runModelTool<T>(input: {
   model: DemoModel;
   name: "inspect_demo_shop" | "apply_demo_rectification";
@@ -220,7 +264,7 @@ export async function advanceShopReviewDemo(input: {
   metadata: MetadataStore;
   scope: Scope;
   command: DemoCommand;
-  resolveModel: () => DemoModel;
+  resolveModel: (profileId?: string) => DemoModel;
   transaction: Transaction;
 }): Promise<State> {
   const { metadata, scope, command, transaction, resolveModel } = input;
@@ -240,7 +284,7 @@ export async function advanceShopReviewDemo(input: {
   if (command.action === "start") {
     const started = current();
     if (started) return publicState(started.state);
-    const model = resolveModel();
+    const model = resolveModel(command.modelProfileId);
     const read = await runModelTool({ model, name: "inspect_demo_shop",
       description: "读取此会话的模拟店铺逐日数据，计算供复盘使用的异常证据。",
       message: command.prompt,
@@ -263,6 +307,29 @@ export async function advanceShopReviewDemo(input: {
     });
   }
 
+  if (command.action === "chat") {
+    const findTurn = (state: StoredDemo) => {
+      const turn = state.turns?.find(({ id }) => id === command.messageId);
+      if (turn && turn.user !== command.text) throw new ShopReviewDemoError("这条消息已存在，请重新发送。", 409);
+      return turn;
+    };
+    const snapshot = current();
+    if (!snapshot) throw new ShopReviewDemoError("请先发送店铺诊断问题并生成报告。", 409);
+    if (findTurn(snapshot.state)) return publicState(snapshot.state);
+    const model = resolveModel(command.modelProfileId);
+    const assistant = await answerDemoQuestion(model, command.text, snapshot.state);
+    return transaction(() => {
+      const latest = current();
+      if (latest && findTurn(latest.state)) return publicState(latest.state);
+      if (!latest || latest.resourceRevision !== snapshot.resourceRevision || latest.state.report.id !== snapshot.state.report.id) {
+        throw new ShopReviewDemoError("复盘报告或对话已更新，请核对后重新发送。", 409);
+      }
+      return publicState(save({ ...latest.state, turns: [...(latest.state.turns ?? []), {
+        id: command.messageId, user: command.text, assistant, profileName: model.model_name
+      }] }, latest.resourceRevision));
+    });
+  }
+
   const versioned = () => {
     const record = current();
     if (!record || command.reportId !== record.state.report.id || command.revision !== record.state.report.revision) {
@@ -278,7 +345,7 @@ export async function advanceShopReviewDemo(input: {
       const { draft } = command;
       if (draft.diagnosis === state.draft.diagnosis && draft.action === state.draft.action
         && draft.replacementCreative === state.draft.replacementCreative) return publicState(state);
-      const { approvedRevision: _oldApproval, ...editable } = state;
+      const { approvedRevision: _oldApproval, approvedAt: _oldApprovalTime, approvedBy: _oldApprover, ...editable } = state;
       const revision = state.report.revision + 1;
       return publicState(save({ ...editable, draft,
         report: { ...state.report, revision, html: reportHtml(state.analysis, state.sources, draft, revision) }
@@ -291,7 +358,9 @@ export async function advanceShopReviewDemo(input: {
       const { state, resourceRevision } = versioned();
       return publicState(state.approvedRevision === command.revision
         ? state
-        : save({ ...state, approvedRevision: command.revision }, resourceRevision));
+        : save({ ...state, approvedRevision: command.revision, approvedAt: new Date().toISOString(),
+          approvedBy: metadata.users.getById({ user_id: scope.userId }).display_name?.trim() || scope.userId
+        }, resourceRevision));
     });
   }
 
@@ -304,7 +373,7 @@ export async function advanceShopReviewDemo(input: {
   };
   const { state } = checked();
   if (state.execution) return publicState(state);
-  const model = resolveModel();
+  const model = resolveModel(command.modelProfileId);
   await runModelTool({ model, name: "apply_demo_rectification",
     description: "按已确认报告的当前版本更新模拟投流计划，并读取保存后的素材。",
     message: "用户已明确确认此会话的当前报告版本并要求执行模拟整改。请调用工具使用已确认的方案。",

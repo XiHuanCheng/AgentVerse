@@ -4,6 +4,7 @@ import type { FileAssetService } from "@datafoundry/files";
 import type { LocalKnowledgeService } from "@datafoundry/knowledge";
 import type { MetadataStore } from "@datafoundry/metadata";
 import type { RunCancelRegistry } from "../run-cancel-registry.js";
+import type { ServerModelEnv } from "../server-model-env.js";
 
 export type ConfigApiContext = {
   dataGateway: LocalDataGateway;
@@ -11,6 +12,7 @@ export type ConfigApiContext = {
   knowledgeService: LocalKnowledgeService;
   metadataStore: MetadataStore;
   runCancelRegistry: RunCancelRegistry;
+  serverModelEnv?: ServerModelEnv;
   userId: string;
   workspaceId?: string;
 };

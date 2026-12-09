@@ -15,6 +15,7 @@ import {
 import type { PolicyMcpClientConfig, PolicyMcpToolConfig } from "./policy-mcp-middleware.js";
 
 import { resolveEffectiveRunConfig, type EffectiveRunConfig } from "./run-input.js";
+import type { ServerModelEnv } from "./server-model-env.js";
 
 export type ResolvedRunConfig = {
   effectiveRunConfig: EffectiveRunConfig;
@@ -45,6 +46,7 @@ type ResolveRunConfigInput = {
   defaultDatasourceId?: string;
   metadataStore: MetadataStore;
   runInput: RunAgentInput;
+  serverModelEnv?: ServerModelEnv;
   userId: string;
   userInput: string;
   workspaceId: string;
@@ -81,7 +83,8 @@ export const resolveRunConfig = (input: ResolveRunConfigInput): ResolvedRunConfi
     effectiveRunConfig.activeLlmProfileId,
     input.metadataStore,
     input.userId,
-    input.workspaceId
+    input.workspaceId,
+    input.serverModelEnv ?? process.env
   );
   const modelSettings = resolveModelSettings(
     effectiveRunConfig.activeLlmProfileId,
@@ -241,12 +244,13 @@ const resolveRunModelProvider = (
   profileId: string | undefined,
   metadataStore: MetadataStore,
   userId: string,
-  workspaceId: string
+  workspaceId: string,
+  serverModelEnv: ServerModelEnv
 ): Exclude<ReturnType<typeof createModelProviderFromEnv>, { kind: "mock" }> => {
   if (!profileId || profileId === "server-default") {
-    const provider = createModelProviderFromEnv(process.env);
+    const provider = createModelProviderFromEnv(serverModelEnv);
     if (provider.kind === "mock") {
-      throw new Error("PROVIDER_CONFIG_MISSING:LLM_API_KEY is required for server-default.");
+      throw new Error("PROVIDER_CONFIG_MISSING:Configure a deployment model for server-default.");
     }
     return provider;
   }

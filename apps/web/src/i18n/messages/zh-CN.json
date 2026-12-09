@@ -106,6 +106,9 @@
     "resize": "调整文件预览宽度",
     "tooLarge": "{{name}} 超过 25 MB，无法在此预览。",
     "outputs": "聊天产物",
+    "primaryArtifacts": "主要产物",
+    "outputsEmpty": "当前会话还没有产物。",
+    "outputsUnavailable": "店铺复盘报告加载失败。",
     "unsupported": "此文件无法预览。",
     "loadFailed": "文件预览加载失败。",
     "downloadHtml": "下载 HTML"
@@ -232,6 +235,10 @@
     "replacementCreative": "替换素材",
     "execute": "执行模拟整改",
     "executed": "模拟整改已执行",
+    "viewRectification": "查看整改任务",
+    "followUp": "继续问复盘报告、模拟数据或整改结果",
+    "demoData": "演练数据说明",
+    "resourceHint": "演练仅使用内置模拟店铺及本次复盘上下文。附加文件、工作区数据源、知识库和外部工具不参与本次对话。",
     "beforeCreative": "原素材",
     "afterCreative": "更新后素材",
     "metric": "指标",
@@ -253,6 +260,7 @@
     },
     "pending": {
       "start": "Agent 正在诊断店铺数据…",
+      "chat": "Agent 正在回答…",
       "save": "正在保存修改…",
       "confirm": "正在确认本版报告…",
       "execute": "Agent 正在执行模拟整改…"

@@ -48,7 +48,8 @@ import {
 import { reclaimOrphanedQueuedAndRunningRuns } from "./stale-active-runs.js";
 import { loadPasswordAuthConfig } from "./auth/config.js";
 import { AuthService, type AuthIdentity } from "./auth/service.js";
-import { serverDefaultConnectionStatus, isServerLlmEnvConfigured } from "./model-profile-connection-status.js";
+import { ensureServerDefaultModelProfile } from "./model-profile-connection-status.js";
+import { loadServerModelEnv, type ServerModelEnv } from "./server-model-env.js";
 import {
   handleAuthApiRequest,
   isUnsafeMethod,
@@ -172,6 +173,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
   const timer = createStartupTimer();
   serverReady = false;
 
+  const serverModelEnv = loadServerModelEnv();
   const envConfig = createEnvConfig(process.env);
   const authConfig = loadPasswordAuthConfig(process.env);
   const conversationMemoryMode =
@@ -187,6 +189,11 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
   const fileAssetService = new LocalFileAssetService(metadataStore, {
     storageRoot: process.env.FILE_ASSET_STORAGE_ROOT ?? join(envConfig.storage.root_dir, "files")
   });
+  const ensureBuiltinConfigResourcesOnce = createAsyncMemoByKey(
+    (userId: string, workspaceId: string) =>
+      ensureBuiltinConfigResources(fileAssetService, metadataStore, userId, workspaceId, serverModelEnv),
+    (userId, workspaceId) => `${userId}:${workspaceId}`,
+  );
   const dataGateway = new LocalDataGateway(metadataStore, {
     defaultLimit: envConfig.sql.default_limit,
     maxLimit: envConfig.sql.max_limit,
@@ -285,8 +292,6 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
       }
       removeLegacyBuiltinDemoDataSourceOnce(metadataStore, authContext.user.id);
       await ensureBuiltinConfigResourcesOnce(
-        fileAssetService,
-        metadataStore,
         authContext.user.id,
         authContext.workspaceId,
       );
@@ -297,6 +302,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
         knowledgeService,
         metadataStore,
         runCancelRegistry,
+        serverModelEnv,
         userId: authContext.user.id,
         workspaceId: authContext.workspaceId
       });
@@ -333,6 +339,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
           memoryExtractionTimeoutMs: options.memoryExtractionTimeoutMs
             ?? envConfig.memory.completed_extraction_timeout_ms,
           runCancelRegistry,
+          serverModelEnv,
           user: authContext.user,
           workspaceId: authContext.workspaceId
         });
@@ -386,6 +393,7 @@ type HandleCopilotKitRequestInput = {
   knowledgeService: LocalKnowledgeService;
   memoryExtractionTimeoutMs: number;
   runCancelRegistry: RunCancelRegistry;
+  serverModelEnv: ServerModelEnv;
   taskStateRuntime: TaskStateRuntime;
   user: MeResponse;
   workspaceId: string;
@@ -403,6 +411,7 @@ const handleCopilotKitRequest = async ({
   knowledgeService,
   memoryExtractionTimeoutMs,
   runCancelRegistry,
+  serverModelEnv,
   taskStateRuntime,
   user,
   workspaceId
@@ -419,6 +428,7 @@ const handleCopilotKitRequest = async ({
         memoryExtractionTimeoutMs,
         metadataStore,
         runCancelRegistry,
+        getServerModelEnv: () => serverModelEnv,
         taskStateRuntime,
         user,
         workspaceId,
@@ -450,6 +460,7 @@ type DataFoundryAgUiAgentInput = {
   dataGateway: LocalDataGateway;
   defaultDatasourceId?: string;
   fileAssetService: LocalFileAssetService;
+  getServerModelEnv: () => ServerModelEnv;
   metadataStore: MetadataStore;
   knowledgeService: LocalKnowledgeService;
   memoryExtractionTimeoutMs: number;
@@ -514,6 +525,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
               : {}),
             metadataStore: this.input.metadataStore,
             runInput: normalizedRunInput,
+            serverModelEnv: this.input.getServerModelEnv(),
             userId: this.input.user.id,
             userInput,
             workspaceId: this.input.workspaceId
@@ -1217,54 +1229,11 @@ const ensureBuiltinConfigResources = async (
   fileAssetService: LocalFileAssetService,
   metadataStore: MetadataStore,
   userId: string,
-  workspaceId: string
+  workspaceId: string,
+  serverModelEnv: ServerModelEnv,
 ): Promise<void> => {
   const common = { workspace_id: workspaceId, user_id: userId };
-  const currentServerDefault = metadataStore.configResources.find({
-    ...common,
-    kind: "model-profile",
-    id: "server-default"
-  });
-  if (isServerLlmEnvConfigured(process.env)) {
-    if (!currentServerDefault) {
-      metadataStore.configResources.upsert({
-        ...common,
-        kind: "model-profile",
-        id: "server-default",
-        name: "default",
-        description: "Uses the server LLM environment variables.",
-        payload: { provider: "server", modelName: "server", baseUrl: "server" },
-        builtin: true,
-        status: "untested"
-      });
-    } else {
-      const nextStatus = serverDefaultConnectionStatus({
-        currentStatus: currentServerDefault.status,
-        storedFingerprint: stringRecordValue(currentServerDefault.payload, "llmEnvFingerprint"),
-        env: process.env
-      });
-      if (nextStatus !== currentServerDefault.status) {
-        metadataStore.configResources.upsert({
-          ...common,
-          kind: "model-profile",
-          id: "server-default",
-          name: currentServerDefault.name,
-          ...(currentServerDefault.description ? { description: currentServerDefault.description } : {}),
-          payload: currentServerDefault.payload,
-          default_enabled: currentServerDefault.default_enabled,
-          builtin: true,
-          status: nextStatus,
-          expected_revision: currentServerDefault.revision
-        });
-      }
-    }
-  } else if (currentServerDefault?.builtin) {
-    metadataStore.configResources.delete({
-      ...common,
-      kind: "model-profile",
-      id: "server-default"
-    });
-  }
+  ensureServerDefaultModelProfile(metadataStore, userId, workspaceId, serverModelEnv);
   ensureBuiltinDtcGrowthDatasource({
     metadataStore,
     userId,
@@ -1316,15 +1285,6 @@ const ensureBuiltinConfigResources = async (
   }
   await materializeConfiguredSkillCache(fileAssetService, metadataStore, userId, workspaceId);
 };
-
-/**
- * Builtins are idempotent for a process lifetime (content changes require redeploy).
- * Memoize per user/workspace and coalesce concurrent first hits.
- */
-const ensureBuiltinConfigResourcesOnce = createAsyncMemoByKey(
-  ensureBuiltinConfigResources,
-  (_fileAssetService, _metadataStore, userId, workspaceId) => `${userId}:${workspaceId}`,
-);
 
 const materializeConfiguredSkillCache = async (
   fileAssetService: LocalFileAssetService,

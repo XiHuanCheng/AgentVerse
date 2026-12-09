@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createTranslator } from "../../../i18n/translate";
 import {
   defaultWorkspaceConfig,
   getEnabledLlmItems,
+  loadActiveLlmId,
+  persistActiveLlmId,
   resolveActiveLlmProfileId,
+  resolveSendBlockReason,
   summarizeConfigItems,
   summarizeLlmItems,
   summarizeMcpItems,
@@ -57,6 +61,31 @@ describe("workspace config defaults", () => {
 });
 
 describe("active LLM selection", () => {
+  it("uses the deployed server model on a new account and keeps a saved custom choice", () => {
+    const shared = {
+      id: "server-default", name: "DeepSeek V4.1 Flash", description: "", enabled: true,
+      builtin: true, status: "untested" as const,
+    };
+    const custom = { ...shared, id: "custom", name: "Custom", builtin: false, status: "connected" as const };
+    const store = { ...defaultWorkspaceConfig(), llm: [custom, shared] };
+    const storage = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    } });
+    try {
+      expect(loadActiveLlmId(store, "new-account", shared.id)).toBe(shared.id);
+      persistActiveLlmId(custom.id, "existing-account");
+      expect(loadActiveLlmId(store, "existing-account", shared.id)).toBe(custom.id);
+      const t = createTranslator("en");
+      expect(resolveSendBlockReason(store, shared.id, undefined, t)).toBeNull();
+      expect(resolveSendBlockReason({ ...store, llm: [{ ...shared, status: "failed" }] }, shared.id, undefined, t)).toBeTruthy();
+      expect(resolveSendBlockReason({ ...store, llm: [{ ...custom, status: "untested" }] }, custom.id, undefined, t)).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a valid dialog selection instead of restoring the workspace default", () => {
     const profiles = [
       { id: "server-default", name: "default", description: "", enabled: true },

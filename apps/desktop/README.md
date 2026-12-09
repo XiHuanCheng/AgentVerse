@@ -1,6 +1,6 @@
 # DataLab Windows 工作台
 
-Tauri 2 提供桌面窗口，现有 Next.js 页面和 TypeScript API 在本机运行。桌面版使用独立的工作区数据，模型仍在工作台里配置。
+Tauri 2 提供桌面窗口，现有 Next.js 页面和 TypeScript API 在本机运行。桌面版使用独立的工作区数据，支持部署者提供默认模型，也支持用户在工作台配置自己的模型。
 
 ## 运行模拟监控
 
@@ -35,3 +35,9 @@ npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.conf.jso
 构建命令会准备 Windows Node.js、Next.js 和 API 的运行文件，并生成 MSI 安装包。默认产物目录是 `src-tauri/target/release/bundle/msi`。
 
 安装后直接打开 DataLab。首次启动会用 Windows 自带的 `tar.exe` 解包运行环境。进入工作台后，注册本地账号，把页面提供的验证码粘贴到验证框，再登录并配置模型。应用使用本机回环端口 `48786` 和 `48787`。工作区和启动日志位于 `%LOCALAPPDATA%\io.github.datagallery-lab.datafoundry`。
+
+## 提供默认模型
+
+在启动 DataLab 的环境中设置 `LLM_PROVIDER=openai-compatible`、`LLM_BASE_URL=https://api.deepseek.com/v1` 和 `LLM_MODEL=deepseek-flash`，并通过本机部署环境提供 `LLM_API_KEY`。登录后，每个账号都可使用「DeepSeek V4.1 Flash」，已有可用模型仍可选择。API 密钥由部署环境提供，安装包可独立构建和分发。
+
+若已在 WorkBuddy 配置自己的 DeepSeek Flash API，可以在启动 DataLab 前，将 `WORKBUDDY_MODEL_CONFIG` 设为该自定义 `models.json` 的绝对路径。API 读取其中的模型 ID、HTTPS `/chat/completions` 地址和 `apiKey`。`apiKey` 可以是部署环境中的 `${DEEPSEEK_API_KEY}` 引用。部署环境已有 `LLM_API_KEY` 时优先使用 `LLM_*` 配置。

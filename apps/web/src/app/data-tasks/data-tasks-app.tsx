@@ -166,6 +166,7 @@ const DatasourceTypeGallery = nextDynamic(
 );
 import { DatasourceTypeIcon } from "./components/DatasourceTypeIcon";
 import { DataTaskChatInput } from "./components/chat/DataTaskChatInput";
+import { ChatArtifactsPopover } from "./components/chat/ChatArtifactsPopover";
 import {
   MockOperationsTranscript,
   useMockOperations,
@@ -1328,9 +1329,7 @@ function DataTaskWorkspace({
   useEffect(() => {
     if (workspaceLoading) return;
     const enabled = getEnabledLlmItems(workspaceConfig);
-    const fallback =
-      runDefaults?.activeLlmProfileId ??
-      loadActiveLlmId(workspaceConfig, identityScopeKey);
+    const fallback = loadActiveLlmId(workspaceConfig, identityScopeKey, runDefaults?.activeLlmProfileId);
     const resolved = resolveActiveLlmProfileId(enabled, activeLlmId, fallback);
     if (resolved !== activeLlmId) {
       setActiveLlmId(resolved);
@@ -2082,7 +2081,7 @@ function DataTaskWorkspace({
     return current && current !== tab.artifact ? { ...tab, artifact: current } : tab;
   });
 
-  const returnToShopReview = async (threadId: string) => {
+  const returnToShopReview = async (threadId: string, taskTemplate?: "shop-review-demo") => {
     let session = sessions.find((item) => item.threadId === threadId);
     if (!session) {
       const conversation = await configApi.getSessionConversation(threadId, 1);
@@ -2092,11 +2091,12 @@ function DataTaskWorkspace({
         title: conversation.title,
         titleSource: conversation.titleSource,
         updatedAt: conversation.updatedAt,
+        taskTemplate,
       };
       session = serverSessionDtoToChatSession(serverSession);
       setSessions((current) => mergeServerChatSessions(current, [serverSession]));
     }
-    sessionStorage.setItem("datalab.shopReview.thread", threadId);
+    if (!taskTemplate) sessionStorage.setItem("datalab.shopReview.thread", threadId);
     switchConversationBranch(session.id);
   };
 
@@ -7846,6 +7846,14 @@ function ChatPane({
   const t = useT();
   const shopReviewDemoOpen = activeSession?.taskTemplate === "shop-review-demo";
   const mock = useMockOperations(shopReviewDemoOpen ? undefined : activeThreadId, capabilitiesReady);
+  const openArtifact = useContext(ChatArtifactOpenContext);
+  const [reviewsByThread, setReviewsByThread] = useState<Partial<Record<string, ShopReviewReport | null>>>({});
+  const saveReviewReport = useCallback((report: ShopReviewReport | null) => {
+    if (!activeThreadId) return;
+    setReviewsByThread((current) => current[activeThreadId] === report
+      ? current
+      : { ...current, [activeThreadId]: report });
+  }, [activeThreadId]);
   const [shopReviewThreadId, setShopReviewThreadId] = useState<string | null>(null);
   useEffect(() => {
     setShopReviewThreadId(sessionStorage.getItem("datalab.shopReview.thread"));
@@ -7993,6 +8001,19 @@ function ChatPane({
               className="rounded-md px-2 py-1.5 text-xs font-medium text-muted hover:bg-surface-subtle hover:text-foreground"
             >{t("filePreview.openFile")}</button>
           ) : null}
+          {activeThreadId && openArtifact ? (
+            <ChatArtifactsPopover
+              key={activeThreadId}
+              threadId={activeThreadId}
+              artifacts={liveRun.artifacts}
+              mockReport={mock.current?.value?.report}
+              reviewReport={reviewsByThread[activeThreadId]}
+              lookupManualReport={capabilitiesReady && !shopReviewDemoOpen && !shopReviewOpen}
+              onViewArtifact={openArtifact}
+              onViewMockReport={onViewMockReport}
+              onViewShopReviewReport={onViewShopReviewReport}
+            />
+          ) : null}
           {activeThreadId && onOpenFileSidebar ? (
             <button
               type="button"
@@ -8015,13 +8036,20 @@ function ChatPane({
       >
         <CollaborationResponseBridge />
         {shopReviewDemoOpen && activeThreadId ? (
-          <ShopReviewDemoConversation key={activeThreadId} threadId={activeThreadId} onViewReport={onViewShopReviewReport} />
+          <ShopReviewDemoConversation
+            key={activeThreadId}
+            threadId={activeThreadId}
+            onViewReport={onViewShopReviewReport}
+            onReportChange={saveReviewReport}
+            onOpenRectification={onOpenXhsRectification}
+          />
         ) : null}
         {shopReviewOpen && activeThreadId ? (
           <ShopReviewConversation
             key={activeThreadId}
             threadId={activeThreadId}
             onViewReport={onViewShopReviewReport}
+            onReportChange={saveReviewReport}
             onOpenRectification={onOpenXhsRectification}
             onOpenLocalFiles={onOpenLocalFiles}
           />

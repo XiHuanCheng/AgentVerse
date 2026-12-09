@@ -133,7 +133,7 @@ function countWorkflow(samples: XhsSampleDto[], runs: XhsRunDto[]): Record<XhsSt
 export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBackToReview }: {
   onBack: () => void;
   focusedRectificationId?: string;
-  onBackToReview: (sessionId: string) => Promise<void>;
+  onBackToReview: (sessionId: string, template?: "shop-review-demo") => Promise<void>;
 }) {
   const [page, setPage] = useState<Page>(focusedRectificationId ? "rectifications" : "overview");
   const [focusedTaskId, setFocusedTaskId] = useState(focusedRectificationId);

@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { createMetadataStore, createVerifiedTestIdentity } from "@datafoundry/metadata";
 import { expect, it } from "vitest";
 import { handleConfigApiRequest, type ConfigApiContext } from "./config-api.js";
+import { SHOP_REVIEW_DEMO_KIND } from "./shop-review-demo.js";
 import { getShopReview } from "./shop-review-workflow.js";
 
 function uploadFixture() {
@@ -18,6 +19,75 @@ function uploadFixture() {
   form.set("shopFile", new Blob(["date,paidUnits,visitors,payingBuyers,buyerMemo\n", rows.map((row, day) => `${row},100,${day < 7 ? 10 : 8},never-store-ignored`).join("\n")]), "店铺日报.csv");
   return form;
 }
+
+it("projects the confirmed demo report into the scoped, read-only rectification workbench", async () => {
+  const root = mkdtempSync(join(tmpdir(), "datalab-demo-rectification-"));
+  const metadataStore = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+  try {
+    const identity = createVerifiedTestIdentity(metadataStore);
+    const otherIdentity = createVerifiedTestIdentity(metadataStore);
+    const taskId = "demo-report";
+    const sessionId = "demo-session";
+    const path = "/api/v1/xhs-workbench/rectifications";
+    const key = { kind: SHOP_REVIEW_DEMO_KIND, id: sessionId, user_id: identity.userId, workspace_id: identity.workspaceId } as const;
+    const payload = {
+      report: { id: taskId, revision: 2 },
+      analysis: {
+        primaryMetric: "paidOrders",
+        products: [{ sku: "trail-bag", name: "轻量通勤包", baseline: 100, current: 80 }],
+        metrics: [{ key: "conversion", source: "shop", baseline: 2.76, current: 2.19 }]
+      },
+      draft: { diagnosis: "支付转化率下降。", action: "按复盘建议换素材。", replacementCreative: "新素材" },
+      inspection: {
+        storeName: "山径日用店",
+        baseline: { startDate: "2026-09-07", endDate: "2026-09-13" },
+        comparison: { startDate: "2026-09-14", endDate: "2026-09-20" },
+        summary: "支付订单数环比下降。",
+        sales: { baseline: 200, current: 160 }
+      }
+    };
+    const save = (state: Record<string, unknown>) => metadataStore.configResources.upsert({ ...key, name: "模拟店铺复盘", payload: state });
+    const request = (actor = identity, pathname = path, body?: Record<string, unknown>) => {
+      const incoming = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
+        method: body ? "POST" : "GET", url: pathname, headers: { "content-type": "application/json" }
+      }) as IncomingMessage;
+      return handleConfigApiRequest(incoming, pathname, { ...actor, metadataStore } as unknown as ConfigApiContext);
+    };
+
+    save(payload);
+    const empty = { status: 200, body: { data: { records: [] } } };
+    expect(await request()).toMatchObject(empty);
+    save({ ...payload, approvedRevision: 1 });
+    expect(await request()).toMatchObject(empty);
+
+    const approvedAt = "2026-12-09T09:00:00Z";
+    const approved = { ...payload, approvedRevision: 2, approvedAt, approvedBy: "运营负责人" };
+    const pendingRecord = {
+      taskId, reportId: taskId, sessionId, simulation: true, status: "pending", sku: "trail-bag",
+      createdAt: approvedAt, approvedAt, createdBy: "运营负责人",
+      draft: { target: "轻量通勤包", replacementCreative: "新素材", action: "按复盘建议换素材。" },
+      evidence: { shopSales: [{ key: "paidOrders", baseline: 200, current: 160 }] }
+    };
+    save(approved);
+    expect(await request()).toMatchObject({ status: 200, body: { data: { records: [pendingRecord] } } });
+    expect(await request(otherIdentity)).toMatchObject(empty);
+    expect(await request({ ...identity, workspaceId: otherIdentity.workspaceId })).toMatchObject(empty);
+
+    const before = metadataStore.configResources.find(key);
+    expect(await request(identity, `${path}/${taskId}`, { note: "不能手工登记模拟任务" })).toMatchObject({ status: 404 });
+    expect(metadataStore.configResources.find(key)).toEqual(before);
+
+    const execution = { beforeCreative: "原素材", afterCreative: "新素材", executedAt: "2026-12-09T09:30:00Z",
+      profileName: "workspace-model", toolCallId: "demo-execution-tool-call" };
+    save({ ...approved, execution });
+    expect(await request()).toMatchObject({
+      status: 200, body: { data: { records: [{ ...pendingRecord, status: "executed", execution }] } }
+    });
+  } finally {
+    metadataStore.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it("requires report acceptance and a chat request before creating one scoped rectification task", async () => {
   const root = mkdtempSync(join(tmpdir(), "datalab-shop-review-"));

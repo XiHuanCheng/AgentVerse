@@ -37,11 +37,13 @@ type ReviewRequest = (command: ShopReviewCommand | FormData) => Promise<boolean>
 export function ShopReviewConversation({
   threadId,
   onViewReport,
+  onReportChange,
   onOpenRectification,
   onOpenLocalFiles,
 }: {
   threadId: string;
   onViewReport: (report: ShopReviewReport) => void;
+  onReportChange?: (report: ShopReviewReport | null) => void;
   onOpenRectification: (taskId: string) => void;
   onOpenLocalFiles: () => void;
 }) {
@@ -109,6 +111,10 @@ export function ShopReviewConversation({
   };
 
   const report = state?.report;
+  const reportLoaded = state !== undefined;
+  useEffect(() => {
+    if (reportLoaded) onReportChange?.(report ?? null);
+  }, [onReportChange, report, reportLoaded]);
   const action = state?.action;
   const accepted = !!report && state?.reportAcceptance?.reportId === report.id;
   const rectification = state?.rectificationRequest;

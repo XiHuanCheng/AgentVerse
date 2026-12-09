@@ -22,7 +22,8 @@ function gate() {
 it("uses the configured model's actual tool calls and writes only the latest approved demo report once", async () => {
   const root = mkdtempSync(join(tmpdir(), "datalab-shop-review-demo-"));
   const database_path = join(root, "metadata.sqlite");
-  let metadataStore = createMetadataStore({ database_path });
+  const metadataOptions = { database_path, secret_master_key: "demo-test-master-key" };
+  let metadataStore = createMetadataStore(metadataOptions);
   const identity = createVerifiedTestIdentity(metadataStore);
   const otherIdentity = createVerifiedTestIdentity(metadataStore);
   const id = "shop-review-demo-thread";
@@ -37,6 +38,7 @@ it("uses the configured model's actual tool calls and writes only the latest app
   };
 
   let callTools = true;
+  let followUpAnswer: string | undefined;
   let pause: (() => Promise<void>) | undefined;
   const modelRequests: { path: string | undefined; tools: string[]; choice: unknown; id: string; input: string }[] = [];
   const modelDraft = {
@@ -55,7 +57,7 @@ it("uses the configured model's actual tool calls and writes only the latest app
     const message = callTools && name ? {
       role: "assistant", content: null,
       tool_calls: [{ id: toolCallId, type: "function", function: { name, arguments: "{}" } }]
-    } : { role: "assistant", content: name ? "我已经处理了。" : JSON.stringify(modelDraft) };
+    } : { role: "assistant", content: name ? "我已经处理了。" : followUpAnswer ?? JSON.stringify(modelDraft) };
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ id: `chat-${toolCallId}`, object: "chat.completion", created: 1, model: "stub-tool-model",
       choices: [{ index: 0, finish_reason: callTools && name ? "tool_calls" : "stop", message }],
@@ -153,11 +155,49 @@ it("uses the configured model's actual tool calls and writes only the latest app
     expect(await request({ ...command("save", v3), draft })).toMatchObject({ status: 409 });
 
     metadataStore.close();
-    metadataStore = createMetadataStore({ database_path });
+    metadataStore = createMetadataStore(metadataOptions);
     const requestsBeforeRetry = modelRequests.length;
     expect(await request()).toEqual(first);
     expect(await request(command("execute", v3))).toEqual(first);
     expect(modelRequests).toHaveLength(requestsBeforeRetry);
+
+    const selectedProfileId = "explicit-follow-up-profile";
+    const selection = { user_id: identity.userId, workspace_id: identity.workspaceId, kind: "model-profile" as const };
+    const secret_ref = metadataStore.secrets.put({ ...selection, owner_kind: selection.kind, owner_id: selectedProfileId,
+      value: { apiKey: "selected-stub-key" } });
+    metadataStore.configResources.upsert({ ...selection, id: selectedProfileId, name: "Selected profile", secret_ref,
+      payload: { provider: "openai-compatible", modelName: "selected-stub-model", baseUrl: `http://127.0.0.1:${address.port}/v1` },
+      default_enabled: false, status: "connected" });
+    const foreignProfileId = "foreign-follow-up-profile";
+    metadataStore.configResources.upsert({ ...selection, user_id: otherIdentity.userId, workspace_id: otherIdentity.workspaceId,
+      id: foreignProfileId, name: "Foreign profile", payload: {}, default_enabled: true, status: "connected" });
+
+    const followUp = { action: "chat", messageId: "first-follow-up", text: "请再改一次素材，解释原因", modelProfileId: selectedProfileId };
+    expect(await request({ ...followUp, modelProfileId: foreignProfileId })).toMatchObject({ status: 400, body: { error: { code: "PROVIDER_CONFIG_MISSING" } } });
+    expect(modelRequests).toHaveLength(requestsBeforeRetry);
+    followUpAnswer = "请在整改入口操作。我可以解释订单减少 40 的计算。";
+    const replied = await request(followUp);
+    expect(replied.status).toBe(200);
+    expect(responseState(replied)).toMatchObject({ execution: executed.execution, report: v3.report,
+      turns: [{ id: followUp.messageId, user: followUp.text, assistant: followUpAnswer, profileName: "selected-stub-model" }] });
+    expect(modelRequests.at(-1)?.tools).toEqual([]);
+    expect(modelRequests.at(-1)?.input).toContain("selected-stub-model");
+    expect(modelRequests.at(-1)?.input).toContain(executed.execution?.afterCreative);
+    expect(modelRequests.at(-1)?.input).toContain(draft.diagnosis);
+    expect(await request(followUp)).toEqual(replied);
+    expect(modelRequests).toHaveLength(requestsBeforeRetry + 1);
+    expect(await request({ ...followUp, text: "同 ID 不同问题" })).toMatchObject({ status: 409 });
+
+    const earlierAnswer = followUpAnswer;
+    followUpAnswer = "200 减去 160 等于 40。";
+    const further = await request({ action: "chat", messageId: "another-question", text: "怎么算出 40 的？" });
+    expect(further.status).toBe(200);
+    expect(modelRequests.at(-1)?.input).toContain(earlierAnswer);
+    expect(modelRequests.at(-1)?.input).toContain(followUp.text);
+    expect(responseState(further).turns).toHaveLength(2);
+    expect(await request()).toEqual(further);
+    expect(getRecord()?.payload.currentCreative).toBe(executed.execution?.afterCreative);
+
     expect(await request(undefined, identity, `/api/v1/sessions/${id}`, "DELETE")).toMatchObject({ status: 200 });
     expect(getRecord()).toBeUndefined();
   } finally {

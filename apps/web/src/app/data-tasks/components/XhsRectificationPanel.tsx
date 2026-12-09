@@ -9,7 +9,7 @@ import styles from "./XhsRectificationPanel.module.css";
 type Props = {
   focusedTaskId?: string;
   onFocusTask?: (taskId: string | undefined) => void;
-  onBackToReview: (sessionId: string) => Promise<void>;
+  onBackToReview: (sessionId: string, template?: "shop-review-demo") => Promise<void>;
 };
 
 type Evidence = NonNullable<XhsRectificationRecord["evidence"]>;
@@ -37,6 +37,7 @@ function recordTime(at: string) {
 }
 
 function statusLabel(status: XhsRectificationRecord["status"]) {
+  if (status === "executed") return "已模拟执行";
   return status === "recorded" ? "待复验" : "待执行";
 }
 
@@ -81,14 +82,14 @@ function RectificationDetails({ record, onUpdate, onBackToReview }: {
   const [busy, setBusy] = useState<"save" | "back" | null>(null);
   const [error, setError] = useState("");
   const request = useRef<AbortController>(null);
-  const { draft, evidence, execution } = record;
+  const { draft, evidence } = record;
 
   useEffect(() => () => request.current?.abort(), []);
 
   async function recordChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submittedNote = note.trim();
-    if (!submittedNote || request.current) return;
+    if (record.simulation || !submittedNote || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setError("");
@@ -108,7 +109,7 @@ function RectificationDetails({ record, onUpdate, onBackToReview }: {
     setError("");
     setBusy("back");
     try {
-      await onBackToReview(record.sessionId);
+      await onBackToReview(record.sessionId, record.simulation ? "shop-review-demo" : undefined);
     } catch {
       setError("暂时无法打开原复盘会话，请重试。");
     } finally {
@@ -122,17 +123,24 @@ function RectificationDetails({ record, onUpdate, onBackToReview }: {
         <div>
           <div className={styles.context}>
             <span>{record.storeName}</span>
+            {record.simulation && <span className={styles.sku}>模拟</span>}
             {record.sku && <span className={styles.sku}>SKU {record.sku}</span>}
             {record.targetScope === "shop" && <span>店铺范围</span>}
             {record.targetScope === "unverified" && <span>商品编号待核对</span>}
           </div>
           <h2 className={styles.title}>{subject(record)}</h2>
-          <p className={styles.subtle}>整改由 {record.createdBy} 于 {recordTime(record.createdAt)} 发起</p>
+          <p className={styles.subtle}>
+            {record.simulation ? (
+              record.approvedAt
+                ? `方案${record.createdBy ? `由 ${record.createdBy} ` : ""}于 ${recordTime(record.approvedAt)} 确认`
+                : `复盘创建于 ${recordTime(record.createdAt)}`
+            ) : `整改由 ${record.createdBy} 于 ${recordTime(record.createdAt)} 发起`}
+          </p>
         </div>
         <div className={styles.controls}>
-          <span className={styles.status} data-recorded={record.status === "recorded"}>{statusLabel(record.status)}</span>
+          <span className={styles.status} data-recorded={record.status !== "pending"}>{statusLabel(record.status)}</span>
           <button className={styles.secondary} type="button" disabled={!!busy} onClick={() => void backToReview()}>
-            返回店铺复盘
+            {record.simulation ? "返回模拟复盘" : "返回店铺复盘"}
           </button>
         </div>
       </header>
@@ -160,23 +168,39 @@ function RectificationDetails({ record, onUpdate, onBackToReview }: {
         <dl className={styles.plan}>
           <div><dt>改动对象</dt><dd>{draft.target}</dd></div>
           <div className={styles.change}><dt>具体改动</dt><dd>{draft.action}</dd></div>
-          <div><dt>负责人</dt><dd>{draft.owner}</dd></div>
-          <div><dt>截止日期</dt><dd>{draft.dueDate}</dd></div>
+          {record.simulation ? (
+            <div><dt>替换素材</dt><dd>{record.draft.replacementCreative}</dd></div>
+          ) : (
+            <>
+              <div><dt>负责人</dt><dd>{record.draft.owner}</dd></div>
+              <div><dt>截止日期</dt><dd>{record.draft.dueDate}</dd></div>
+            </>
+          )}
         </dl>
         <div className={styles.verification}>
           <p className={styles.finding}>复验指标</p>
           <p>{draft.metric}</p>
-          <p className={styles.subtle}>在整改执行记录中查看实际改动，再用同口径数据核对改动后的表现。</p>
+          {!record.simulation && <p className={styles.subtle}>在整改执行记录中查看实际改动，再用同口径数据核对改动后的表现。</p>}
         </div>
       </section>
 
       <section className={styles.card} aria-labelledby="xhs-rectification-execution">
         <h3 id="xhs-rectification-execution">整改执行记录</h3>
-        {execution ? (
+        {record.simulation ? (
+          record.execution ? (
+            <div role="status" className={styles.execution}>
+              <dl className={styles.plan}>
+                <div><dt>执行前素材</dt><dd>{record.execution.beforeCreative}</dd></div>
+                <div><dt>执行后素材</dt><dd>{record.execution.afterCreative}</dd></div>
+              </dl>
+              <p className={styles.subtle}>工作区模型 {record.execution.profileName} 于 {recordTime(record.execution.executedAt)} 执行。</p>
+            </div>
+          ) : <p className={styles.subtle}>请返回模拟复盘对话，让 Agent 执行已确认的整改方案。</p>
+        ) : record.execution ? (
           <div role="status" className={styles.execution}>
             <span className={styles.status} data-recorded="true">已登记整改 · 待复验</span>
-            <p className={styles.note}>{execution.note}</p>
-            <p className={styles.subtle}>{execution.recordedBy} 于 {recordTime(execution.recordedAt)} 登记</p>
+            <p className={styles.note}>{record.execution.note}</p>
+            <p className={styles.subtle}>{record.execution.recordedBy} 于 {recordTime(record.execution.recordedAt)} 登记</p>
           </div>
         ) : (
           <form className={styles.form} onSubmit={(event) => void recordChange(event)}>
@@ -277,8 +301,8 @@ export default function XhsRectificationPanel({ focusedTaskId, onFocusTask, onBa
               {[...latestProductTasks.values()].map((record) => (
                 <li key={record.productKey}>
                   <button type="button" onClick={() => focus(record.taskId)}>
-                    <span className={styles.listSubject}><strong>{subject(record)}</strong><small>{record.storeName}{record.sku ? ` · SKU ${record.sku}` : ""}</small></span>
-                    <span className={styles.status} data-recorded={record.status === "recorded"}>{statusLabel(record.status)}</span>
+                    <span className={styles.listSubject}><strong>{subject(record)}</strong><small>{record.storeName}{record.simulation ? " · 模拟" : ""}{record.sku ? ` · SKU ${record.sku}` : ""}</small></span>
+                    <span className={styles.status} data-recorded={record.status !== "pending"}>{statusLabel(record.status)}</span>
                     <span aria-hidden="true" className={styles.arrow}>→</span>
                   </button>
                 </li>

@@ -21,7 +21,7 @@ import {
   configItemStatusLabel,
   getLlmDisplayLabel,
   getLlmOptionSubtitle,
-  isConfigItemUsable,
+  isModelProfileUsable,
 } from "../../data-task-state";
 import { MentionChips, useMentionAutocomplete } from "./chat-mentions";
 import { useT } from "../../../../i18n/locale-context";
@@ -792,7 +792,7 @@ function ChatModelPicker({
   const activeItem =
     llmOptions.find((item) => item.id === activeLlmId) ?? llmOptions[0] ?? null;
   const label = activeItem ? getLlmDisplayLabel(activeItem) : t("chatInput.selectModel");
-  const activeUnavailable = activeItem ? !isConfigItemUsable(activeItem) : false;
+  const activeUnavailable = activeItem ? !isModelProfileUsable(activeItem) : false;
 
   useEffect(() => {
     if (!open) return;
@@ -847,7 +847,7 @@ function ChatModelPicker({
             <ul className="max-h-64 overflow-y-auto py-1">
               {llmOptions.map((item) => {
                 const selected = item.id === activeItem?.id;
-                const usable = isConfigItemUsable(item);
+                const usable = isModelProfileUsable(item);
                 return (
                   <li key={item.id}>
                     <button

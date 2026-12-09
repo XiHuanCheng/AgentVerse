@@ -864,6 +864,13 @@ export function isConfigItemUsable(
   return item?.status === "connected";
 }
 
+export function isModelProfileUsable(
+  item: Pick<WorkspaceConfigItem, "id" | "builtin" | "status"> | null | undefined,
+): boolean {
+  return isConfigItemUsable(item)
+    || (item?.id === "server-default" && item.builtin === true && item.status === "untested");
+}
+
 /** Short status word for compact rows/pickers (mirrors the badge labels). */
 export function configItemStatusLabel(
   status: ConfigItemStatus | undefined,
@@ -1255,20 +1262,16 @@ export function getEnabledLlmItems(
 export function loadActiveLlmId(
   workspaceConfig: WorkspaceConfigStore,
   scopeKey?: string | null,
+  defaultProfileId?: string | null,
 ): string | null {
   const enabled = getEnabledLlmItems(workspaceConfig);
-  const usable = enabled.filter(isConfigItemUsable);
-  const fallback = usable[0]?.id ?? enabled[0]?.id ?? null;
+  const fallback = resolveActiveLlmProfileId(enabled, null, defaultProfileId ?? null);
   if (typeof window === "undefined") return fallback;
   try {
     const raw = window.localStorage.getItem(
       scopedStorageKey(ACTIVE_LLM_STORAGE_KEY, SCOPED_ACTIVE_LLM_STORAGE_SUFFIX, scopeKey),
     );
-    if (!raw) return fallback;
-    const stored = enabled.find((item) => item.id === raw);
-    if (!stored) return fallback;
-    if (isConfigItemUsable(stored) || usable.length === 0) return stored.id;
-    return fallback;
+    return resolveActiveLlmProfileId(enabled, raw, fallback);
   } catch {
     return fallback;
   }
@@ -1286,16 +1289,14 @@ export function persistActiveLlmId(llmId: string, scopeKey?: string | null): voi
   }
 }
 
-/** Keeps a valid dialog selection; otherwise falls back to an available profile.
- * Prefer connectivity-proven (`connected`) profiles so failed defaults are not sticky.
- */
+/** Keeps a valid account selection, then falls back to the available workspace default. */
 export function resolveActiveLlmProfileId(
   enabledProfiles: WorkspaceConfigItem[],
   activeLlmId: string | null,
   fallback: string | null,
 ): string | null {
   const enabledIds = new Set(enabledProfiles.map((profile) => profile.id));
-  const usable = enabledProfiles.filter(isConfigItemUsable);
+  const usable = enabledProfiles.filter(isModelProfileUsable);
   const usableIds = new Set(usable.map((profile) => profile.id));
 
   if (activeLlmId && usableIds.has(activeLlmId)) return activeLlmId;
@@ -2804,7 +2805,7 @@ export function resolveSendBlockReason(
   t: TranslateFn,
 ): string | null {
   const llm = store.llm.find((item) => item.id === activeLlmId) ?? store.llm[0] ?? null;
-  if (llm && !isConfigItemUsable(llm)) {
+  if (llm && !isModelProfileUsable(llm)) {
     return t("chatInput.modelBlocked", { name: llm.name });
   }
   if (activeDatasourceId) {

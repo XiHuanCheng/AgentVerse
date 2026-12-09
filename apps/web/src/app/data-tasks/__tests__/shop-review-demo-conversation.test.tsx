@@ -10,6 +10,7 @@ import type { ShopReviewDemoState } from "../../../lib/config-api/shop-review-de
 import { ShopReviewDemoConversation } from "../components/chat/ShopReviewDemoConversation";
 
 const modelSettings = vi.fn();
+let activeLlmId: string | undefined;
 
 vi.mock("@copilotkit/react-core/v2", () => ({ useAttachments: () => ({}) }));
 vi.mock("../data-task-identity", () => ({
@@ -17,7 +18,7 @@ vi.mock("../data-task-identity", () => ({
   useDataTaskIdentity: () => ({ currentUser: { displayName: "Demo User" } }),
 }));
 vi.mock("../components/chat/DataTaskChatInputBindingsContext", () => ({
-  useDataTaskChatInputBindings: () => ({ chatColumnWidth: 700, onOpenLlmConfig: modelSettings }),
+  useDataTaskChatInputBindings: () => ({ activeLlmId, chatColumnWidth: 700, onOpenLlmConfig: modelSettings }),
 }));
 vi.mock("../components/chat/DataTaskChatInput", () => ({
   DataTaskChatInput: ({ value, onChange, onSubmitMessage, textArea, sendButton }: {
@@ -60,6 +61,7 @@ describe("shop review demo conversation", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("React", React);
     modelSettings.mockClear();
+    activeLlmId = undefined;
     localStorage.setItem(LOCALE_STORAGE_KEY, "en");
     host = document.createElement("div");
     document.body.append(host);
@@ -96,9 +98,9 @@ describe("shop review demo conversation", () => {
     });
   }
 
-  function mount(onViewReport = vi.fn()) {
+  function mount(onViewReport = vi.fn(), props: Partial<Parameters<typeof ShopReviewDemoConversation>[0]> = {}) {
     return act(async () => root.render(createElement(LocaleProvider, {
-      children: createElement(ShopReviewDemoConversation, { threadId, onViewReport }),
+      children: createElement(ShopReviewDemoConversation, { threadId, onViewReport, ...props }),
     })));
   }
 
@@ -175,5 +177,42 @@ describe("shop review demo conversation", () => {
     expect(viewReport).not.toHaveBeenCalled();
     await click("Open model settings");
     expect(modelSettings).toHaveBeenCalledOnce();
+  });
+
+  it("continues with the shared composer and restores follow-ups after execution", async () => {
+    activeLlmId = "workspace-selected-profile";
+    const executed: ShopReviewDemoState = { ...editableState, approvedRevision: 1, execution: {
+      toolCallId: "call-applied", profileName: "Original profile", beforeCreative: "A", afterCreative: "B",
+      executedAt: "2026-12-09T00:00:00.000Z",
+    } };
+    const user = "Explain what happened without applying another change";
+    const assistant = "The receipt records a change from A to B. The next comparison is still pending.";
+    const get = vi.spyOn(configApi, "getShopReviewDemo").mockResolvedValue({ state: executed });
+    let restored: ShopReviewDemoState | undefined;
+    const update = vi.spyOn(configApi, "updateShopReviewDemo").mockImplementationOnce(async (_id, command) => {
+      if (command.action !== "chat") throw new Error("Expected a follow-up command");
+      restored = { ...executed, turns: [{ id: command.messageId, user, assistant, profileName: "Selected profile" }] };
+      return { state: restored };
+    });
+    const onReportChange = vi.fn();
+    const onOpenRectification = vi.fn();
+    await mount(vi.fn(), { onReportChange, onOpenRectification });
+    expect(onReportChange).toHaveBeenCalledExactlyOnceWith(executed.report);
+    await click("View rectification task");
+    expect(onOpenRectification).toHaveBeenCalledExactlyOnceWith(executed.report.id);
+
+    await enter(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Shop review question"]'), user);
+    await click("Send");
+    expect(update).toHaveBeenCalledExactlyOnceWith(threadId, { action: "chat", messageId: expect.any(String), text: user,
+      modelProfileId: activeLlmId }, expect.any(AbortSignal));
+    expect(host.querySelector('[data-testid="shop-review-demo-turn"]')?.textContent).toContain(assistant);
+    expect(onReportChange).toHaveBeenCalledTimes(1);
+
+    if (!restored) throw new Error("Expected a saved conversation.");
+    get.mockResolvedValue({ state: restored });
+    await act(async () => root.render(null));
+    await mount();
+    expect(host.querySelector('[data-testid="shop-review-demo-turn"]')?.textContent).toContain("Selected profile");
+    expect(host.querySelector('[data-testid="shop-review-demo-execution"]')?.getAttribute("data-tool-call-id")).toBe("call-applied");
   });
 });
