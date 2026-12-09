@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderShopReviewReport, type ShopReviewReportInput } from "./shop-review-report.js";
+import { renderShopReviewReport, withShopReviewActionLayout, type ShopReviewReportInput } from "./shop-review-report.js";
 
 const input: ShopReviewReportInput = {
   storeName: "通勤选物",
@@ -52,11 +52,26 @@ describe("renderShopReviewReport", () => {
     expect(html).toContain("<svg class=\"chart\"");
     expect(html).toContain("补充商品逐日明细");
     expect(html).toContain("首屏增加容量实测");
+    expect(html).toMatch(/<section class="card findings">[\s\S]*?<\/section>\s*<section class="card next-action">[\s\S]*?<\/section>\s*<section[^>]*>\s*<div class="section-heading"><h2>支付件数逐日趋势/u);
     expect(html).toContain("运营负责人");
     expect(html).toContain("7 天支付转化率");
     expect(html).toContain("店铺日汇总.csv");
     expect(html).not.toContain("笔记互动指标对比");
     expect(html).not.toContain("商品下滑贡献");
+  });
+
+  it("moves the saved action card without changing report history or editing content", () => {
+    const findings = '<section class="card findings"><h2>复盘结论</h2></section>';
+    const trend = '<section class="card"><h2>逐日趋势</h2></section>';
+    const action = '<section class="card next-action"><h2>建议行动</h2><p>上次确认的原方案</p></section>';
+    const html = [findings, trend, action].join("\n    ");
+    const report = { id: "saved", revision: 2, html };
+
+    const updated = withShopReviewActionLayout(report);
+
+    expect(updated).toEqual({ ...report, html: [findings, action, trend].join("\n    ") });
+    expect(report.html).toBe(html);
+    expect(withShopReviewActionLayout(updated)).toBe(updated);
   });
 
   it("keeps optional product and note evidence separate and states when comparisons are unavailable", () => {

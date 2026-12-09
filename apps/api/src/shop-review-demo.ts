@@ -5,7 +5,7 @@ import { toStandardSchema } from "@mastra/core/schema";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { analyzeShopReview, type ShopReviewAnalysis, type ShopReviewSource } from "./shop-review-data.js";
-import { renderShopReviewReport } from "./shop-review-report.js";
+import { renderShopReviewReport, withShopReviewActionLayout } from "./shop-review-report.js";
 
 export const SHOP_REVIEW_DEMO_KIND = "xhs-shop-review-demo";
 const STORE_NAME = "山径日用店";
@@ -80,7 +80,7 @@ function resourceKey(scope: Scope) {
 }
 
 function publicState({ analysis: _analysis, sources: _sources, currentCreative: _creative, ...state }: StoredDemo): State {
-  return state;
+  return { ...state, report: withShopReviewActionLayout(state.report) };
 }
 
 export function getShopReviewDemo(metadata: MetadataStore, scope: Scope): State | null {

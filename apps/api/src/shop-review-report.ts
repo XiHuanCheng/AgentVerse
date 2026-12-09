@@ -140,6 +140,23 @@ function actionCard(action: ShopReviewReportInput["action"]): string {
   </section>`;
 }
 
+/** Reopen a saved report in the current layout without regenerating its snapshot. */
+export function withShopReviewActionLayout<T extends { html: string }>(report: T): T {
+  const { html } = report;
+  const findings = /<section class="card findings">[\s\S]*?<\/section>/u.exec(html);
+  const action = /\n[ \t]*<section class="card next-action">[\s\S]*?<\/section>/u.exec(html);
+  if (!findings || !action) return report;
+
+  const afterFindings = findings.index + findings[0].length;
+  if (action.index <= afterFindings || !html.slice(afterFindings, action.index).trim()) return report;
+
+  return {
+    ...report,
+    html: html.slice(0, afterFindings) + action[0]
+      + html.slice(afterFindings, action.index) + html.slice(action.index + action[0].length)
+  };
+}
+
 export function renderShopReviewReport({ storeName, sources, analysis, action, demoRevision }: ShopReviewReportInput): string {
   const shopMetrics = analysis.metrics.filter((metric) => metric.source === "shop");
   const primaryLabel = SHOP_REVIEW_METRIC_LABELS[analysis.primaryMetric];
@@ -177,11 +194,11 @@ export function renderShopReviewReport({ storeName, sources, analysis, action, d
       <p>${escapeHtml(analysis.diagnosis)}</p>
       ${analysis.missingEvidence.length ? `<h3>待补证据</h3><ul>${analysis.missingEvidence.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}
     </section>
+    ${actionCard(action)}
     ${salesChart(analysis, primaryLabel)}
     ${metricTable(shopMetrics, "店铺经营指标对比")}
     ${productTable(analysis)}
     ${metricTable(analysis.metrics.filter((metric) => metric.source === "note"), "笔记互动指标对比")}
-    ${actionCard(action)}
     ${evidenceSources(sources)}
   </main>
 </body>

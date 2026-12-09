@@ -12,7 +12,7 @@ import {
   type ShopReviewSource,
   type ShopReviewSourceSummary
 } from "./shop-review-data.js";
-import { renderShopReviewReport } from "./shop-review-report.js";
+import { renderShopReviewReport, withShopReviewActionLayout } from "./shop-review-report.js";
 import { readMultipartFiles } from "./upload-parser.js";
 
 type WorkspaceScope = { userId: string; workspaceId: string };
@@ -72,7 +72,7 @@ function resourceKey(scope: ReviewScope) {
 
 function exposeState(stored: StoredReview): ReviewState {
   const { normalizedSources, ...state } = stored;
-  return state;
+  return state.report ? { ...state, report: withShopReviewActionLayout(state.report) } : state;
 }
 
 function objectValue(input: unknown): Record<string, unknown> | undefined {
