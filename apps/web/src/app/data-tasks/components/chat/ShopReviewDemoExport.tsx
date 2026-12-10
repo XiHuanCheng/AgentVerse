@@ -61,7 +61,11 @@ export function formatShopReviewTranscript(state: ShopReviewDemoState, user: str
   ].join("\n\n") + "\n";
 }
 
-export function ShopReviewDemoExport({ threadId }: { threadId: string }) {
+export function ShopReviewDemoExport({ threadId, className, onDownloaded }: {
+  threadId: string;
+  className: string;
+  onDownloaded: () => void;
+}) {
   const { locale, t } = useLocale();
   const { currentUser } = useDataTaskIdentity();
   const [status, setStatus] = useState<"pending" | "error" | "empty" | null>(null);
@@ -84,6 +88,7 @@ export function ShopReviewDemoExport({ threadId }: { threadId: string }) {
       triggerBlobDownload(new Blob(["\uFEFF", text], { type: "text/plain;charset=utf-8" }),
         `datalab-shop-review-${state.report.id.slice(0, 8)}.txt`);
       setStatus(null);
+      onDownloaded();
     } catch {
       if (!controller.signal.aborted) setStatus("error");
     } finally {
@@ -93,25 +98,31 @@ export function ShopReviewDemoExport({ threadId }: { threadId: string }) {
 
   const label = t("shopReviewDemo.exportTranscript");
   return (
-    <div className="relative shrink-0">
+    <>
       <button
         type="button"
-        onClick={() => void download()}
+        role="menuitem"
+        onMouseDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          void download();
+        }}
         disabled={status === "pending"}
-        title={label}
-        aria-label={label}
-        className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-60"
+        className={`${className} disabled:cursor-wait disabled:opacity-60`}
       >
         <svg aria-hidden="true" viewBox="0 0 20 20" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
           <path d="M10 3v9m-3-3 3 3 3-3m-9 4v3h12v-3" />
         </svg>
-        <span className="hidden sm:inline">{label}</span>
+        {label}
       </button>
       {status === "error" || status === "empty" ? (
-        <p role={status === "error" ? "alert" : "status"} className="absolute right-0 top-full z-40 mt-1 w-max max-w-56 rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-muted shadow-md">
+        <p role={status === "error" ? "alert" : "status"} className="px-2.5 py-1.5 text-xs text-muted">
           {t(status === "error" ? "shopReviewDemo.exportFailed" : "shopReviewDemo.exportEmpty")}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }

@@ -4653,6 +4653,13 @@ function SessionActionMenu({
             <ShareMenuIcon />
             {t("session.share")}
           </button>
+          {session.taskTemplate === "shop-review-demo" ? (
+            <ShopReviewDemoExport
+              threadId={session.threadId}
+              className={menuItemClass}
+              onDownloaded={() => setOpen(false)}
+            />
+          ) : null}
           <button
             type="button"
             role="menuitem"
@@ -7936,9 +7943,6 @@ function ChatPane({
               onClick={onOpenLocalFiles}
               className="rounded-md px-2 py-1.5 text-xs font-medium text-muted hover:bg-surface-subtle hover:text-foreground"
             >{t("filePreview.openFile")}</button>
-          ) : null}
-          {activeThreadId && shopReviewDemoOpen && reviewsByThread[activeThreadId] ? (
-            <ShopReviewDemoExport key={activeThreadId} threadId={activeThreadId} />
           ) : null}
           {activeThreadId && openArtifact ? (
             <ChatArtifactsPopover
