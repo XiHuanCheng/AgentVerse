@@ -312,17 +312,25 @@ function DemoMessage({ user, model, dateTime, reply, children }: {
         <div className={`mb-1.5 flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 ${user ? "justify-end text-right" : ""}`}>
           <span className="break-words text-[13px] font-semibold text-foreground">{name}</span>
           {model ? <span className="break-words text-xs text-muted">{model}</span> : null}
-          <ChatMessageTime dateTime={dateTime} timeOnly />
         </div>
         <div className={user
           ? "whitespace-pre-wrap break-words rounded-2xl bg-surface-subtle px-4 py-3 text-sm leading-6"
           : "space-y-3 text-sm leading-6"}>
           {children}
         </div>
-        {reply ? (
-          <div role="group" aria-label={t("chat.replyActions")} className="mt-2 flex flex-wrap items-center gap-1">
-            <CopyContentButton content={reply.text} className="grid size-7 place-items-center hover:bg-surface-subtle" />
-            <ChatReplyFeedback messageId={reply.messageId} />
+        {reply || dateTime ? (
+          <div
+            role={reply ? "group" : undefined}
+            aria-label={reply ? t("chat.replyActions") : undefined}
+            className={`mt-2 flex flex-wrap items-center gap-1 ${user ? "justify-end" : ""}`}
+          >
+            {reply ? <>
+              <CopyContentButton content={reply.text} className="grid size-7 place-items-center hover:bg-surface-subtle" />
+              <ChatReplyFeedback messageId={reply.messageId} />
+            </> : null}
+            {dateTime ? (
+              <span className={reply ? "ml-1" : undefined}><ChatMessageTime dateTime={dateTime} timeOnly /></span>
+            ) : null}
           </div>
         ) : null}
       </div>

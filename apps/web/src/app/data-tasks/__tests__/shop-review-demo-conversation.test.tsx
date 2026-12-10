@@ -242,10 +242,20 @@ describe("shop review demo conversation", () => {
     const user = host.querySelector('[data-testid="shop-review-demo-user-message"]');
     expect(user?.textContent).toContain("Demo User");
     expect(user?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Demo User");
+    const userTime = user?.querySelector("time");
+    expect(userTime?.textContent).toBe("17:04");
+    if (!userTime) throw new Error("Expected a timestamp for the shop review question.");
+    const question = [...(user?.querySelectorAll("div") ?? [])].find((element) => element.textContent === prompt);
+    expect(question?.compareDocumentPosition(userTime)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
     const reply = host.querySelector('[data-testid="shop-review-demo-turn"] [data-testid="shop-review-demo-assistant-message"]');
     expect(reply?.textContent).toContain("DataLab");
     expect(reply?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("DataLab");
-    expect(reply?.querySelector("time")?.textContent).toBe("17:05");
+    const actions = reply?.querySelector('[role="group"][aria-label="回复操作"]');
+    const buttonsAndTime = [...(actions?.querySelectorAll("button, time") ?? [])];
+    expect(buttonsAndTime.slice(-3).map((element) => element.getAttribute("aria-label") ?? element.textContent)).toEqual([
+      "点赞", "点踩", "17:05",
+    ]);
     expect(reply?.querySelector('button[aria-label="点赞"]')?.getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => reply?.querySelector<HTMLButtonElement>('button[aria-label="点踩"]')?.click());
