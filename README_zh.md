@@ -12,7 +12,7 @@ DataLab 基于 [DataFoundry](https://github.com/datagallery-lab/datafoundry)，�
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong>
+  <a href="README.md">项目主页</a> · <strong>简体中文</strong>
 </p>
 
 <p align="center">
@@ -42,6 +42,8 @@ DataLab 基于 [DataFoundry](https://github.com/datagallery-lab/datafoundry)，�
 <p align="center">
   <img src="docs/assets/readme/gui-demo.gif" alt="DataFoundry Web 工作台演示" width="100%">
 </p>
+
+桌面端演示展示如何用内置模拟店铺数据生成复盘报告，以及如何确认报告版本、执行模拟整改并查阅素材变更记录。 [小红书店铺复盘与模拟整改](README.md#小红书店铺复盘与模拟整改)
 
 ---
 

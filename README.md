@@ -20,6 +20,18 @@ DataLab 是一个可自托管的 AI 数据分析工作台。用自然语言提�
 
 ## 业务演示
 
+### 小红书店铺复盘与模拟整改
+
+在 DataLab 桌面端选择「新建数据任务 → 小红书店铺复盘（演练）」，提问「帮我看看这家小红书店铺最近有什么问题」。Agent 调用实际配置的模型和诊断工具，对比内置模拟店铺两周的支付订单和访客数，生成复盘报告和整改建议。
+
+[![DataLab 桌面端演示，展示店铺复盘报告与模拟整改结果](docs/assets/readme/datalab-shop-review-cover.png)](https://raw.githubusercontent.com/222-R0GFInal/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
+
+视频从「主要产物」打开复盘报告，演示如何修改并确认报告、执行模拟整改，再通过「查看整改任务」前往「小红书运营」，核对模拟推广计划中的素材变更。模型等待时间已剪短。 [播放桌面演示视频（MP4）](https://raw.githubusercontent.com/222-R0GFInal/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
+
+配乐由 Ahjay Stelino 创作。 [Break Away（Mixkit）](https://mixkit.co/free-stock-music/corporate-music/)
+
+### 网店退款排查
+
 用一段完整操作看看 DataLab 怎么做网店退款排查。演示保留左侧工作区、中间对话和右侧控制台，录下新建任务、填写问题、查看表结构与只读查询、核对结果的过程。等待时间已剪短。
 
 > 我是网店运营，想先弄清退的钱主要出在哪个渠道。用全部示例订单比较退款最多的两个渠道。请列商品名、退款金额和订单数，最后用一句大白话告诉我先查哪笔退款。退款原因请以记录为准。
@@ -34,13 +46,14 @@ DataLab 是一个可自托管的 AI 数据分析工作台。用自然语言提�
 - **分析多表业务问题**。结合表结构、指标定义和字段关系，分步骤查询与验证。可选接入 DataLink，补充业务实体、表关联路径和关系置信度。
 - **控制数据访问**。主运行路径通过数据网关执行只读查询，提供凭据隔离、行数限制、超时、字段脱敏和 SQL 审计。
 - **保留分析证据**。支持并行会话、从历史步骤创建分支，以及引用已有的表格或文本片段继续提问。分析产出可以预览、导出和复用。
-- **自托管并配置模型**。提供网页工作台、终端界面和 API。可配置兼容 OpenAI 接口的模型服务，例如通义千问、DeepSeek 或 GPT。
+- **自托管并配置模型**。提供 Windows 桌面工作台、网页工作台、终端界面和 API。可配置兼容 OpenAI 接口的模型服务，例如通义千问、DeepSeek 或 GPT。
 
 ## 技术栈
 
 | 模块 | 技术 | 用途 |
 | --- | --- | --- |
 | 网页工作台 | Next.js 15、React 19、TypeScript 5、Tailwind CSS 4、Recharts 3 | 网页界面、同源 API 代理和数据可视化 |
+| Windows 桌面工作台 | Tauri 2、WebView2 | 在桌面窗口中运行工作台，随安装包启动本机网页和 API 服务 |
 | 主后端 | Node.js 22 或以上、TypeScript 5、npm 工作区 | 提供认证、工作区配置、数据访问和任务 API |
 | 分析智能体 | Mastra、CopilotKit、AG-UI、MCP | 组织模型和工具调用，通过事件流同步执行进度 |
 | 数据网关与存储 | SQLite、libSQL、DuckDB | 保存工作区元数据和智能体状态，并按需查询本地分析数据 |
@@ -112,7 +125,7 @@ npm run start
 | 目标 | 文档 |
 | --- | --- |
 | 了解功能和版本 | [产品概览](docs/zh/overview.md) · [能力全览](docs/zh/capabilities.md) · [v0.2.0 发布说明](docs/zh/releases/v0.2.0.md) |
-| 使用网页或终端 | [网页工作台](docs/zh/guides/web-workbench.md) · [终端界面](docs/zh/guides/tui.md) |
+| 使用桌面、网页或终端 | [Windows 桌面工作台](apps/desktop/README.md) · [网页工作台](docs/zh/guides/web-workbench.md) · [终端界面](docs/zh/guides/tui.md) |
 | 配置数据源 | [数据源指南](docs/zh/guides/data-sources.md) · [支持的数据源](docs/zh/reference/supported-datasources.md) |
 | 集成接口 | [REST API](docs/zh/reference/rest-api.md) · [运行时与 AG-UI](docs/zh/reference/agent-runtime.md) |
 | 了解架构与安全 | [架构概览](docs/zh/architecture/overview.md) · [安全说明](docs/zh/security.md) |
