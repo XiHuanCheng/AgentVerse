@@ -24,21 +24,11 @@ DataLab 是一个可自托管的 AI 数据分析工作台。用自然语言提�
 
 在 DataLab 桌面端选择「新建数据任务 → 小红书店铺复盘（演练）」，提问「帮我看看这家小红书店铺最近有什么问题」。Agent 调用实际配置的模型和诊断工具，对比内置模拟店铺两周的支付订单和访客数，生成复盘报告和整改建议。
 
-[![DataLab 桌面端演示，展示店铺复盘报告与模拟整改结果](docs/assets/readme/datalab-shop-review-cover.png)](https://raw.githubusercontent.com/222-R0GFInal/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
+![DataLab 桌面端演示，展示店铺诊断、报告确认与模拟整改结果](docs/assets/readme/datalab-shop-review.gif)
 
-视频从「主要产物」打开复盘报告，演示如何修改并确认报告、执行模拟整改，再通过「查看整改任务」前往「小红书运营」，核对模拟推广计划中的素材变更。模型等待时间已剪短。 [播放桌面演示视频（MP4）](https://raw.githubusercontent.com/222-R0GFInal/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
+视频从「主要产物」打开复盘报告，演示如何修改并确认报告、执行模拟整改，再通过「查看整改任务」前往「小红书运营」，核对模拟推广计划中的素材变更。模型等待时间已剪短。 [下载带配乐的 MP4](https://raw.githubusercontent.com/222-R0GFInal/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
 
 配乐由 Ahjay Stelino 创作。 [Break Away（Mixkit）](https://mixkit.co/free-stock-music/corporate-music/)
-
-### 网店退款排查
-
-用一段完整操作看看 DataLab 怎么做网店退款排查。演示保留左侧工作区、中间对话和右侧控制台，录下新建任务、填写问题、查看表结构与只读查询、核对结果的过程。等待时间已剪短。
-
-> 我是网店运营，想先弄清退的钱主要出在哪个渠道。用全部示例订单比较退款最多的两个渠道。请列商品名、退款金额和订单数，最后用一句大白话告诉我先查哪笔退款。退款原因请以记录为准。
-
-[![DataLab 全页操作演示，展示退款提问、工具追踪、查询详情和业务结果](docs/assets/readme/datalab-refunds-walkthrough.gif)](docs/assets/readme/datalab-refunds-walkthrough.mp4)
-
-在内置示例的 32 笔订单中，天猫「修护护肤套装」退款 399 元，抖音「高浓度精华 A」退款 299 元，各涉及一笔订单。可以先查天猫这笔退款工单。控制台的「追踪」和「详情」会展示 DataLab 为得出结论实际调用了哪些工具。
 
 ## 核心能力
 
