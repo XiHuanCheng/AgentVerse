@@ -26,7 +26,7 @@ DataLab 是一个可自托管的 AI 数据分析工作台。用自然语言提�
 
 ![DataLab 桌面端演示，展示店铺诊断、报告确认与模拟整改结果](docs/assets/readme/datalab-shop-review.gif)
 
-视频从「主要产物」打开复盘报告，演示如何修改并确认报告、执行模拟整改，再通过「查看整改任务」前往「小红书运营」，核对模拟推广计划中的素材变更。模型等待时间已剪短。 [下载带配乐的 MP4](https://raw.githubusercontent.com/222-R0GFInal/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
+视频从「主要产物」打开复盘报告，演示如何修改并确认报告、执行模拟整改，再通过「查看整改任务」前往「小红书运营」，核对模拟推广计划中的素材变更。模型等待时间已剪短。 [下载带配乐的 MP4](https://raw.githubusercontent.com/XiHuanCheng/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
 
 配乐由 Ahjay Stelino 创作。 [Break Away（Mixkit）](https://mixkit.co/free-stock-music/corporate-music/)
 
@@ -66,7 +66,7 @@ DataLab 是一个可自托管的 AI 数据分析工作台。用自然语言提�
 先克隆代码并进入仓库根目录。
 
 ```bash
-git clone https://github.com/222-R0GFInal/DataLab.git
+git clone https://github.com/XiHuanCheng/DataLab.git
 cd DataLab
 ```
 
