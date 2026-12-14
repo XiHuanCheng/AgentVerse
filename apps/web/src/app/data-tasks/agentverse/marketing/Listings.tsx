@@ -1,0 +1,181 @@
+import { useEffect, useState } from "react";
+import { ArrowUpRight, ChevronRight, Image, Sparkles } from "lucide-react";
+import { channels, languageLabel } from "./data";
+import { Drawer, Empty, SearchBox } from "./MediaPreview";
+import type { Language, Product, Stage, Strategy, Translate, Workspace } from "./types";
+import css from "./business.module.css";
+
+function stageLabel(stage: Stage, t: Translate) {
+  return {
+    pending: t("待审核", "In review"), making: t("制作中", "In production"),
+    ready: t("待上架", "Ready"), listed: t("已上架", "Listed"),
+    fix: t("待整改", "Needs changes"), rejected: t("已驳回", "Rejected"),
+  }[stage];
+}
+
+function StageBadge({ stage, t }: { stage: Stage; t: Translate }) {
+  return <span className={css.badge} data-state={stage}>{stageLabel(stage, t)}</span>;
+}
+
+function Action({ w, strategy, close }: { w: Workspace; strategy: Strategy; close?: () => void }) {
+  const { t } = w;
+  if (strategy.stage === "ready") {
+    return <button type="button" className={css.primary} onClick={() => {
+      close?.();
+      w.publish(strategy.id);
+    }}>{t("模拟上架", "Simulate listing")}</button>;
+  }
+  if (strategy.stage === "pending") {
+    const valid = strategy.point.trim() && strategy.price.trim() && strategy.offer.trim();
+    return <button type="button" className={css.primary} disabled={!valid}
+      onClick={() => w.accept({ ...strategy, point: strategy.point.trim(), price: strategy.price.trim(), offer: strategy.offer.trim() })}>
+      {t("采纳并制作", "Accept & create")}
+    </button>;
+  }
+  if (strategy.stage === "making") {
+    return <button type="button" className={css.secondary} onClick={() => w.accept(strategy)}>
+      {t("继续制作", "Continue")}
+    </button>;
+  }
+  if (strategy.stage === "fix") {
+    const alert = w.alerts.find(item => item.strategyId === strategy.id && item.status !== "resolved");
+    if (alert) return <button type="button" className={css.secondary} onClick={() => w.fix(alert.id)}>
+      {t("去整改", "Revise")}
+    </button>;
+  }
+  return null;
+}
+
+function StrategyDetails({ product, strategy, w, close }: {
+  product: Product; strategy: Strategy; w: Workspace; close(): void;
+}) {
+  const { t } = w;
+  const [edited, setEdited] = useState(strategy);
+  const editable = strategy.stage === "pending";
+  const assets = strategy.assetIds.map(id => w.assets.find(a => a.id === id)).filter(a => !!a);
+  return <Drawer title={t("上品策略详情", "Listing strategy")} t={t} close={close} actions={strategy.stage !== "listed" && strategy.stage !== "rejected" && <>
+    {editable && <button type="button" className={css.secondary} onClick={() => {
+      close();
+      w.reject(strategy.id);
+    }}>{t("驳回策略", "Reject")}</button>}
+    <Action w={w} strategy={editable ? edited : strategy} close={close} />
+  </>}>
+    <div className={css.details}>
+      <div className={css.identity}>
+        <img src={product.imageUrl} alt="" />
+        <div><h3>{product.name}</h3>
+          <p>{strategy.market} · {t(`库存 ${product.stock} 件`, `${product.stock} in stock`)}</p>
+        </div>
+        <StageBadge stage={strategy.stage} t={t} />
+      </div>
+      <section className={css.advice}>
+        <h4><Sparkles size={15} aria-hidden />{t("AI 推荐理由", "AI rationale")}</h4>
+        <p>{strategy.reason}</p>
+      </section>
+      {editable ? <fieldset className={css.fields}>
+        <legend>{t("调整上品方案", "Adjust strategy")}</legend>
+        <label>{t("推荐渠道", "Channel")}
+          <select value={edited.channel} onChange={e => setEdited({ ...edited, channel: e.target.value })}>
+            {channels.map(channel => <option key={channel}>{channel}</option>)}
+          </select>
+        </label>
+        <label>{t("文案语种", "Copy language")}
+          <select value={edited.language} onChange={e => setEdited({ ...edited, language: e.target.value as Language })}>
+            {(["ja", "th", "vi", "en"] as const).map(lang =>
+              <option key={lang} value={lang}>{languageLabel(lang, t)}</option>)}
+          </select>
+        </label>
+        <label>{t("建议售价", "Price")}
+          <input required value={edited.price} onChange={e => setEdited({ ...edited, price: e.target.value })}/>
+        </label>
+        <label>{t("优惠方案", "Offer")}
+          <input required value={edited.offer} onChange={e => setEdited({ ...edited, offer: e.target.value })}/>
+        </label>
+        <label className={css.full}>{t("核心卖点", "Key selling point")}
+          <textarea required rows={3} value={edited.point} onChange={e => setEdited({ ...edited, point: e.target.value })}/>
+        </label>
+      </fieldset> : <dl className={css.fields}>
+        <div><dt>{t("渠道", "Channel")}</dt><dd>{strategy.channel}</dd></div>
+        <div><dt>{t("文案语种", "Language")}</dt><dd>{languageLabel(strategy.language, t)}</dd></div>
+        <div><dt>{t("建议售价", "Price")}</dt><dd>{strategy.price}</dd></div>
+        <div><dt>{t("优惠方案", "Offer")}</dt><dd>{strategy.offer}</dd></div>
+        <div className={css.full}><dt>{t("核心卖点", "Selling point")}</dt><dd>{strategy.point}</dd></div>
+      </dl>}
+      {assets.length > 0 && <section className={css.related}>
+        <h4>{t("关联素材", "Linked assets")} · {assets.length}</h4>
+        {assets.map(a => <button key={a.id} type="button" onClick={() => w.viewAsset(a.id)}>
+          {a.poster ? <img src={a.poster} alt="" /> : <Image size={20} aria-hidden />}
+          <span>{a.title}</span>
+          <ArrowUpRight size={15} aria-hidden />
+        </button>)}
+      </section>}
+      {strategy.stage === "making" && <p>{t(
+        "请在生成任务中审核成品，审核通过后即可模拟上架。",
+        "Approve a result in Tasks to make this product ready for listing.")}</p>}
+    </div>
+  </Drawer>;
+}
+
+export function Listings({ w, filter, strategyId, close }: {
+  w: Workspace; filter?: Stage; strategyId?: string; close(): void;
+}) {
+  const { t } = w;
+  const [stage, setStage] = useState(filter);
+  const [query, setQuery] = useState("");
+  const [selection, setSelection] = useState<string>();
+  useEffect(() => { setStage(filter); }, [filter]);
+  const selected = w.strategies.find(item => item.id === (strategyId ?? selection));
+  const selectedProduct = w.products.find(p => p.id === selected?.productId);
+  const stages = [undefined, "pending", "making", "ready", "listed", "fix", "rejected"] as const;
+  const search = query.trim().toLowerCase();
+  const items = w.strategies.flatMap(s => {
+    const p = w.products.find(product => product.id === s.productId);
+    if (!p || ![p.name, s.channel, s.market].some(value => value.toLowerCase().includes(search))) return [];
+    return [{ strategy: s, product: p }];
+  });
+  const visible = items.filter(({ strategy }) => !stage || strategy.stage === stage);
+  return <section className={css.page} aria-label={t("商品上架", "Product listings")}>
+    <div className={css.toolbar}>
+      <div className={css.filters} role="group" aria-label={t("上架状态", "Listing status")}>
+        {stages.map(value => <button type="button" key={value ?? "all"} aria-pressed={stage === value}
+          onClick={() => setStage(value)}>
+          {value ? stageLabel(value, t) : t("全部", "All")}
+          <span>{items.filter(item => !value || item.strategy.stage === value).length}</span>
+        </button>)}
+      </div>
+      <SearchBox value={query} change={setQuery} label={t("搜索商品、市场或渠道", "Product, market or channel")} />
+    </div>
+    {visible.length > 0 ? <div className={css.table}>
+      <div className={css.tableHead} aria-hidden>
+        <span>{t("商品 / 库存", "Product / stock")}</span>
+        <span>{t("市场 / 渠道", "Market / channel")}</span>
+        <span>{t("核心卖点", "Selling point")}</span>
+        <span>{t("建议售价 / 优惠", "Price / offer")}</span>
+        <span>{t("状态", "Status")}</span>
+        <span>{t("操作", "Actions")}</span>
+      </div>
+      {visible.map(({ product: p, strategy: s }) => <div key={s.id} className={css.row}>
+        <button type="button" className={css.identity} onClick={() => setSelection(s.id)}>
+          <img src={p.imageUrl} alt="" loading="lazy" />
+          <span><strong>{p.name}</strong>
+            <small>{t(`库存 ${p.stock} 件`, `${p.stock} in stock`)}</small>
+          </span>
+        </button>
+        <div>{s.market}<small>{s.channel}</small></div>
+        <p className={css.point} title={s.point}>{s.point}</p>
+        <div className={css.price}>{s.price}<small>{s.offer}</small></div>
+        <StageBadge stage={s.stage} t={t} />
+        <div className={css.actions}>
+          <Action w={w} strategy={s}/>
+          <button type="button" className={css.link} onClick={() => setSelection(s.id)}
+            aria-label={t(`查看${p.name}上品策略详情`, `View strategy for ${p.name}`)}>
+            {t("详情", "Details")}<ChevronRight size={14} aria-hidden />
+          </button>
+        </div>
+      </div>)}
+    </div> : <Empty title={t("暂无符合条件的商品", "No matching products")} t={t}
+      reset={() => { setQuery(""); setStage(undefined); }} />}
+    {selected && selectedProduct && <StrategyDetails key={selected.id} strategy={selected}
+      product={selectedProduct} w={w} close={() => { setSelection(undefined); if (strategyId) close(); }} />}
+  </section>;
+}

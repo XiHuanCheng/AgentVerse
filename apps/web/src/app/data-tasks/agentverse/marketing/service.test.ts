@@ -1,0 +1,186 @@
+/** @vitest-environment happy-dom */
+import { afterEach, expect, it, vi } from "vitest";
+import { catalog, localizedCopy } from "./data";
+import { makeDraft } from "./draft";
+import {
+  accept, approve, enqueue, followUp, loadDemo, present, progress, publish,
+  reject, seed, storageKey, type Demo,
+} from "./service";
+import type { Draft, Translate } from "./types";
+
+const zh: Translate = text => text;
+const en: Translate = (_, text) => text;
+const now = Date.UTC(2026, 11, 14, 3);
+const products = catalog(zh);
+
+function strategy(state: Demo, id: string) {
+  return present(state, zh).strategies.find(item => item.id === id)!;
+}
+function alertFor(state: Demo, id: string) {
+  return present(state, zh).alerts.find(item => item.id === id)!;
+}
+function draft(productId: string, options: Partial<Draft> = {}) {
+  return makeDraft(products.find(p => p.id === productId)!, options, zh);
+}
+function produce(state: Demo, strategyId: string, jobId: string, options: Partial<Draft> = {}) {
+  const item = strategy(state, strategyId);
+  const input = draft(item.productId, { strategyId, language: item.language, channel: item.channel, ...options });
+  const queued = enqueue(state, input, jobId, now);
+  return approve(queued, jobId, now + queued.jobs[0].duration);
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+it("seeds Ruihe products, assets, tasks, listing strategies and alerts with valid references", () => {
+  const state = seed(now, zh);
+  const { products, assets, tasks, strategies, alerts } = present(state, zh);
+  expect(products).toHaveLength(12);
+  expect(new Set(products.map(p => p.category))).toEqual(new Set(["furniture", "home", "rug", "mat"]));
+  expect(tasks).toHaveLength(12);
+  expect(assets).toHaveLength(57);
+  const assetIds = new Set(assets.map(a => a.id));
+  expect(assetIds.size).toBe(assets.length);
+  expect(assets.filter(a => a.kind === "clip").map(a => a.clipStart)).toEqual([42, 148, 286]);
+  expect(strategies).toHaveLength(11);
+  expect(strategies.filter(s => s.stage === "pending")).toHaveLength(6);
+  expect(alerts).toHaveLength(5);
+  expect(alerts.every(a => strategies.some(s => s.id === a.strategyId))).toBe(true);
+  expect([...state.favorites, ...strategies.flatMap(s => s.assetIds)].every(id => assetIds.has(id))).toBe(true);
+  for (const task of tasks) expect(assetIds.has(task.result.id)).toBe(task.outcome === "done");
+});
+
+it("keeps copy in the campaign language when switching UI locale", () => {
+  for (const product of products) {
+    const copy = (["ja", "th", "vi", "en"] as const).map(language => localizedCopy(product.id, language));
+    expect(new Set(copy).size).toBe(4);
+    expect(copy.every(text => text.length && !text.includes("undefined"))).toBe(true);
+  }
+  let state = seed(now, zh);
+  for (const language of ["ja", "th", "vi", "en"] as const) {
+    const input = draft("rug", { language, kind: "copy" });
+    state = approve(enqueue(state, input, language, now), language, now + 3000);
+  }
+  const cn = present(state, zh).assets;
+  const english = present(state, en).assets;
+  for (const language of ["ja", "th", "vi", "en"] as const) {
+    const id = "asset-" + language;
+    const asset = cn.find(a => a.id === id)!;
+    expect(asset).toMatchObject({ kind: "copy", language, url: "", copy: localizedCopy("rug", language) });
+    expect(english.find(a => a.id === id)).toMatchObject({ copy: asset.copy, title: expect.stringContaining("Cloud pile rug") });
+  }
+});
+
+it("resumes a queued job by timestamp and isolates favorites and drafts between accounts", () => {
+  const key = storageKey("operator-a");
+  const input = draft("rug", { kind: "video", prompt: "柔和日光", variant: "animate", referenceId: "scene-rug" });
+  const state = enqueue(seed(now, zh), input, "local-video", now);
+  state.favorites = ["scene-bath"];
+  localStorage.setItem(key, JSON.stringify(state));
+  const restored = loadDemo(key, zh);
+  const job = restored.jobs[0];
+  expect(restored.favorites).toEqual(state.favorites);
+  expect(restored.draft).toMatchObject(input);
+  expect(progress(job, now)).toEqual({ status: "queued", progress: 0 });
+  expect(progress(job, now + job.duration / 2)).toEqual({ status: "running", progress: 50 });
+  expect(progress(job, now + job.duration)).toEqual({ status: "review", progress: 100 });
+  const other = loadDemo(storageKey("operator-b"), zh);
+  expect(other.jobs.some(j => j.id === job.id)).toBe(false);
+  expect(other.favorites).not.toEqual(state.favorites);
+});
+
+it("recovers from a corrupt demo, unknown product or unavailable local storage", () => {
+  const key = storageKey("operator");
+  localStorage.setItem(key, "{");
+  expect(loadDemo(key, zh).jobs).toHaveLength(12);
+  const invalid = seed(now, zh);
+  invalid.jobs[0].draft.productId = "deleted";
+  localStorage.setItem(key, JSON.stringify(invalid));
+  expect(present(loadDemo(key, zh), zh).tasks).toHaveLength(12);
+  vi.stubGlobal("localStorage", { getItem: () => { throw new Error("Storage unavailable"); } });
+  expect(loadDemo(key, zh).jobs).toHaveLength(12);
+});
+
+it("shares three attempts across retry and redo, rejects duplicate submissions and locks approved tasks", () => {
+  let state = seed(now, zh);
+  const failed = state.jobs.find(j => j.outcome === "failed")!;
+  expect(approve(state, failed.id, now)).toBe(state);
+  expect(enqueue(state, draft("rug"), failed.id, now)).toBe(state);
+  let at = now;
+  for (let i = 1; i <= 3; i++) {
+    const next = i === 1 ? failed.draft : { ...failed.draft, redoId: failed.id, prompt: "修改 " + i };
+    state = enqueue(state, next, failed.id, at);
+    const job = state.jobs[0];
+    expect(job).toMatchObject({ id: failed.id, retries: i });
+    expect(job.draft.redoId).toBeUndefined();
+    expect(enqueue(state, next, failed.id, at)).toBe(state);
+    expect(approve(state, failed.id, at)).toBe(state);
+    at += job.duration;
+  }
+  expect(enqueue(state, failed.draft, failed.id, at)).toBe(state);
+  state = approve(state, failed.id, at);
+  expect(approve(state, failed.id, at)).toBe(state);
+  expect(present(state, zh).assets.filter(a => a.id === "asset-" + failed.id)).toHaveLength(1);
+  const done = state.jobs.find(job => job.outcome === "done" && job.retries === 0)!;
+  expect(enqueue(state, done.draft, done.id, at)).toBe(state);
+});
+
+it("publishes only approved, linked assets and protects listed and rejected strategies", () => {
+  let state = seed(now, zh);
+  const bath = { ...strategy(state, "bath"), point: "吸水条纹", price: "฿429" };
+  state = accept(state, bath);
+  expect(strategy(state, "bath")).toMatchObject({ stage: "making", point: bath.point, price: bath.price });
+  expect(publish(state, "bath")).toBe(state);
+  state = produce(state, "bath", "photo");
+  state = produce(state, "bath", "film", { kind: "video", variant: "animate", referenceId: "asset-photo" });
+  expect(strategy(state, "bath")).toMatchObject({ stage: "ready", assetIds: ["asset-film", "asset-photo"] });
+  state = publish(state, "bath");
+  expect(alertFor(state, "ctr-rug")).toBeUndefined();
+  const listed = strategy(state, "bath");
+  expect(listed.stage).toBe("listed");
+  expect(strategy(produce(state, "bath", "remix"), "bath")).toEqual(listed);
+  state = reject(state, "oak");
+  expect(strategy(produce(state, "oak", "late"), "oak")).toMatchObject({ stage: "rejected", assetIds: [] });
+});
+
+it("opens a single CTR warning for the cream rug, resolved only on republishing the approved fix", () => {
+  let state = seed(now, zh);
+  state = accept(state, strategy(state, "rug"));
+  state = produce(state, "rug", "hero");
+  expect(alertFor(state, "ctr-rug")).toBeUndefined();
+  state = publish(state, "rug");
+  const alert = alertFor(state, "ctr-rug");
+  expect(alert).toMatchObject({ status: "open", type: "ctr", strategyId: "rug" });
+  expect(alert.values).toHaveLength(7);
+  state = followUp(state, strategy(state, "rug"), alert, false);
+  state = produce(state, "rug", "unrelated");
+  expect(strategy(state, "rug").stage).toBe("fix");
+  state = produce(state, "rug", "revised", { alertId: alert.id, prompt: alert.advice });
+  expect(strategy(state, "rug")).toMatchObject({ stage: "ready", assetIds: ["asset-revised", "asset-hero"] });
+  expect(alertFor(state, alert.id).status).toBe("fixing");
+  state = publish(state, "rug");
+  expect(alertFor(state, alert.id).status).toBe("resolved");
+  expect(strategy(state, "rug").stage).toBe("listed");
+  expect(present(publish(state, "rug"), zh).alerts.filter(a => a.id === alert.id)).toHaveLength(1);
+});
+
+it("requires revised copy for compliance and keeps simultaneous alerts separate", () => {
+  let state = seed(now, zh);
+  const compliance = alertFor(state, "compliance");
+  const stock = alertFor(state, "stock");
+  const item = strategy(state, compliance.strategyId);
+  expect(followUp(state, item, compliance, true)).toBe(state);
+  state = followUp(state, item, compliance, false);
+  state = followUp(state, strategy(state, stock.strategyId), stock, false);
+  state = produce(state, item.id, "wrong", { kind: "copy", alertId: stock.id });
+  expect(strategy(state, item.id).stage).toBe("fix");
+  state = produce(state, item.id, "fixed", { kind: "copy", alertId: compliance.id });
+  expect(alertFor(state, compliance.id).status).toBe("fixing");
+  state = publish(state, item.id);
+  expect(alertFor(state, compliance.id).status).toBe("resolved");
+  expect(alertFor(state, stock.id).status).toBe("fixing");
+  state = followUp(state, strategy(state, stock.strategyId), stock, true);
+  expect(alertFor(state, stock.id).status).toBe("resolved");
+});

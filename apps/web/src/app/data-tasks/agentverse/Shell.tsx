@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Rea
 import dynamic from "next/dynamic";
 import { ChevronDown, ChevronRight, Ellipsis, ListFilter, MessageSquare, Pin, Search, SquarePen, X } from "lucide-react";
 import { useLocale } from "../../../i18n/locale-context";
-import { DataTaskUserBar } from "../data-task-identity";
+import { DataTaskUserBar, useDataTaskIdentity } from "../data-task-identity";
 import type { ChatSession, WorkspaceConfigItem } from "../data-task-state";
 import { DataHistoryFolder } from "./DataHistoryFolder";
 import { GeneralPane } from "./GeneralPane";
@@ -178,6 +178,7 @@ type ShellProps = Models & {
 export function AgentVerseShell({ children, sidebarWidth, dataSessions, onDataSession, toggleData, dataSearch, leaveData, ...props }: ShellProps) {
   const { locale } = useLocale();
   const en = locale === "en";
+  const { scopeKey } = useDataTaskIdentity();
   const chat = useGeneralChat(en);
   const [view, setView] = useState(() => resolveView(location.pathname, location.hash));
   const [collapsed,setCollapsed] = useState(false);
@@ -225,7 +226,7 @@ export function AgentVerseShell({ children, sidebarWidth, dataSessions, onDataSe
         </div>
         {view !== "datalab" && view !== "home" && <div className="av-page">
           <header className="av-heading"><b>{en ? current?.en : current?.name}</b></header>
-          <div className="av-preview"><Preview module={view} locale={locale}/></div>
+          <div className="av-preview"><Preview module={view} locale={locale} scopeKey={scopeKey}/></div>
         </div>}
         <div className="av-datalab" hidden={!data} inert={!data}>{children}</div>
       </div>

@@ -3,16 +3,19 @@
 import { useId, useState } from "react";
 import { planeTabs } from "./plane";
 import { guideTabs } from "./guide";
-import { marketingTabs } from "./marketing";
+import { Marketing } from "../marketing/Marketing";
 import { bizTabs } from "./bizpilot";
 import css from "./preview.module.css";
 
-const previews = { plane: planeTabs, guide: guideTabs, marketing: marketingTabs, bizpilot: bizTabs };
+const previews = { plane: planeTabs, guide: guideTabs, bizpilot: bizTabs };
 
 type PreviewProps = { module: keyof typeof previews; locale: "zh-CN" | "en" };
 
-export function ModulePreview(props: PreviewProps) {
-  return <PreviewTabs key={props.module} {...props} />;
+export function ModulePreview({ module, locale, scopeKey }: {
+  module: PreviewProps["module"] | "marketing"; locale: PreviewProps["locale"]; scopeKey?: string;
+}) {
+  if (module === "marketing") return <Marketing key={scopeKey} scopeKey={scopeKey ?? "preview"} locale={locale} />;
+  return <PreviewTabs key={module} module={module} locale={locale} />;
 }
 
 function PreviewTabs({ module, locale }: PreviewProps) {

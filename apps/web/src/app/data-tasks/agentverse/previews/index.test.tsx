@@ -5,6 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ModulePreview } from "./index";
 
 vi.mock("./preview.module.css", () => ({ default: {} }));
+vi.mock("../marketing/marketing.module.css", () => ({ default: {} }));
+vi.mock("../marketing/studio.module.css", () => ({ default: {} }));
+vi.mock("../marketing/media.module.css", () => ({ default: {} }));
+vi.mock("../marketing/business.module.css", () => ({ default: {} }));
 
 let root: Root;
 let host: HTMLDivElement;
@@ -14,6 +18,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("React", React);
   vi.stubGlobal("fetch", fetchMock);
+  localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -22,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -48,7 +54,7 @@ function input(type: string, text: string) {
   });
 }
 
-it.each(["plane", "guide", "marketing", "bizpilot"] as const)(
+it.each(["plane", "guide", "bizpilot"] as const)(
   "%s labels every section as sample data, with filterable selectable rows", module => {
     render(module);
     for (const tab of buttons('[role="tab"]')) {
@@ -89,11 +95,43 @@ it("selects the right locale, translation and shipment for a buyer", () => {
   expect(host.textContent).toContain("等待本地配送");
 });
 
-it("updates the clip range and quote without performing any writes", () => {
+it("runs the rug campaign from strategy through approval, listing and remediation", () => {
+  vi.useFakeTimers();
   render("marketing");
-  click("直播切片");
-  click("帐篷里的暖光");
-  expect(host.textContent).toContain("04:46 – 05:17");
+  expect(buttons('[role="tab"]')).toHaveLength(6);
+  click("采纳并制作");
+  expect(host.querySelector("textarea")?.value).toContain("日本");
+  click("生成图片");
+  expect(host.querySelector("dialog[open]")?.textContent).toContain("排队中");
+  act(() => { vi.advanceTimersByTime(6000); });
+  click("审核入库");
+  click("图生视频");
+  expect(host.textContent).toContain("3 个镜头");
+  click("生成视频");
+  // Reload the module while the video is in flight.
+  render("plane");
+  act(() => { vi.advanceTimersByTime(9500); });
+  render("marketing");
+  click("生成任务");
+  click("去审核");
+  expect(host.querySelector("dialog video")?.getAttribute("src")).toBe("/marketing/rug.mp4");
+  click("审核入库");
+  click("查看素材");
+  expect(host.querySelector("dialog[open]")?.textContent).toContain("奶油风客厅地毯");
+  click("商品上架");
+  click("模拟上架");
+  click("监控预警");
+  const first = buttons("button[aria-label]").find(b => b.getAttribute("aria-label")?.includes("查看预警详情，奶油风客厅地毯"));
+  expect(first).toBeDefined();
+  act(() => first!.click());
+  click("采纳整改建议");
+  expect(host.querySelector("textarea")?.value).toContain("更换客厅场景主图");
+  render("marketing", "en");
+  expect(host.textContent).toContain("Alert follow-up");
+  expect(host.textContent).toContain("Ruihe · Sample data");
+});
+
+it("updates the quote without performing any writes", () => {
   render("bizpilot");
   click("查货报价");
   input("number", "200");
