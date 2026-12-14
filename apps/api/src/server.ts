@@ -39,6 +39,7 @@ import { fileURLToPath } from "node:url";
 import { Observable } from "rxjs";
 
 import { handleConfigApiRequest } from "./config-api.js";
+import { getPlatformOpsIndex } from "./platform-ops.js";
 import { createAsyncMemoByKey, createStartupTimer } from "./async-memo.js";
 import {
   builtinDtcGrowthFilterValueAliases,
@@ -495,6 +496,14 @@ class DataFoundryAgUiAgent extends AbstractAgent {
       const runId = interactionResume?.interrupt.runId ?? runInput.runId;
       const run = async (): Promise<void> => {
         const sessionId = runInput.threadId;
+        // Operations threads only accept their versioned commands. Reject before even a
+        // failed general/DataLab run can append a message to the shared session.
+        if (getPlatformOpsIndex(this.input.metadataStore, {
+          userId: this.input.user.id, workspaceId: this.input.workspaceId
+        }, [sessionId]).has(sessionId)) {
+          emitEarlyRunFailure(subscriber, runId, "请在跨境平台运营的 AI 助手中继续对话。");
+          return;
+        }
         // CopilotKit may send a fresh runId on resume; Mastra embeds runInput.runId in
         // on_interrupt payloads, so keep AG-UI identity aligned with the suspended run.
         const normalizedRunInput =

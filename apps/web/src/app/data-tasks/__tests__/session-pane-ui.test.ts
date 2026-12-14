@@ -96,13 +96,10 @@ describe("session pane ui conventions", () => {
     const groups = getWorkspaceResourceNavGroups({
       t,
       workspaceConfig,
-      workspaceFileCount: 7,
       activeConfigPanel: null,
       activeDataLinkPanel: false,
-      activeFilesPanel: false,
       activeXhsWorkbench: true,
       capabilitiesReady: true,
-      supportsFiles: true,
       supportsKnowledge: true,
       supportsMcp: true,
       supportsSkills: true,
@@ -115,7 +112,6 @@ describe("session pane ui conventions", () => {
       "Knowledge",
       "Agent Tools",
       "Models",
-      "Assets",
     ]);
     expect(groups[0]).toMatchObject({
       id: "xhs-workbench",
@@ -139,12 +135,7 @@ describe("session pane ui conventions", () => {
       action: { type: "config", panel: "llm" },
       active: false,
     });
-    expect(groups.find((group) => group.id === "assets")).toMatchObject({
-      title: "Assets",
-      summary: "7",
-      action: { type: "assets" },
-      active: false,
-    });
+    expect(groups.map(group => group.id)).not.toContain("assets");
     expect(groups.find((group) => group.id === "agent-tools")).toMatchObject({
       title: "Agent Tools",
       summary: "3",
@@ -163,13 +154,10 @@ describe("session pane ui conventions", () => {
           item("warehouse", "Warehouse", "untested"),
         ],
       },
-      workspaceFileCount: 0,
       activeConfigPanel: null,
       activeDataLinkPanel: false,
-      activeFilesPanel: false,
       activeXhsWorkbench: false,
       capabilitiesReady: true,
-      supportsFiles: true,
       supportsKnowledge: true,
       supportsMcp: true,
       supportsSkills: true,
@@ -185,30 +173,20 @@ describe("session pane ui conventions", () => {
     const groups = getWorkspaceResourceNavGroups({
       t,
       workspaceConfig: { ...workspaceConfig, db: [] },
-      workspaceFileCount: 0,
       activeConfigPanel: "kb",
       activeDataLinkPanel: false,
-      activeFilesPanel: false,
       activeXhsWorkbench: false,
       capabilitiesReady: true,
-      supportsFiles: false,
       supportsKnowledge: false,
       supportsMcp: true,
       supportsSkills: true,
     });
 
     const dataSources = groups.find((group) => group.id === "data-sources");
-    const assets = groups.find((group) => group.id === "assets");
     const knowledge = groups.find((group) => group.id === "knowledge");
     expect(dataSources).toMatchObject({ summary: "0" });
-    expect(assets).toMatchObject({
-      title: "Assets",
-      summary: "0",
-      statusLabel: "Backend unsupported",
-    });
     expect(knowledge).toMatchObject({ active: true, statusLabel: "Backend unsupported" });
     expect(groups.map((group) => group.statusLabel).filter(Boolean)).toEqual([
-      "Backend unsupported",
       "Backend unsupported",
     ]);
   });

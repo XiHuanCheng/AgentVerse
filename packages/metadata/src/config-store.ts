@@ -7,6 +7,7 @@ export type ConfigResourceKind =
   | "knowledge-base"
   | "mcp-server"
   | "model-profile"
+  | "platform-ops-demo"
   | "skill"
   | "xhs-discovery"
   | "xhs-mock-operations"

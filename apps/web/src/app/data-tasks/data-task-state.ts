@@ -448,7 +448,7 @@ export function serverSessionDtoToChatSession(dto: ServerChatSessionDto): ChatSe
     threadId,
     title: normalizeSessionTitle(dto.title ?? "") || "New data task",
     titleSource: normalizeTitleSource(dto.titleSource),
-    ...(dto.taskTemplate === "shop-review-demo" ? { taskTemplate: dto.taskTemplate } : {}),
+    ...(dto.taskTemplate ? { taskTemplate: dto.taskTemplate } : {}),
     createdAt,
     updatedAt,
     lastMessageAt: timestampFromIso(dto.lastMessageAt, updatedAt),

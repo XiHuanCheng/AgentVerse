@@ -98,6 +98,14 @@ import {
   SHOP_REVIEW_DEMO_KIND,
   ShopReviewDemoError
 } from "./shop-review-demo.js";
+import {
+  advancePlatformOps,
+  getPlatformOps,
+  getPlatformOpsIndex,
+  parseOpsCommand,
+  PlatformOpsError,
+  queryPlatformOps
+} from "./platform-ops.js";
 import { isMessageVote, listMessageFeedback, setMessageFeedback } from "./message-feedback.js";
 import {
   advanceShopReview,
@@ -196,6 +204,10 @@ const routeConfigRequest = async (
 
   if (root === "me") {
     return handleMeRequest(request, context);
+  }
+  if (pathname === "/api/v1/platform-ops/query") {
+    if (request.method !== "POST") return methodNotAllowed();
+    return ok(queryPlatformOps(context.metadataStore, context, await readJsonBody(request)));
   }
   if (pathname === "/api/v1/xhs-workbench") {
     return handleXhsWorkbenchRequest(request, context);
@@ -917,6 +929,15 @@ function hasActiveConversationRun(store: MetadataStore, userId: string, sessionI
   return false;
 }
 
+function resolveDemoModel(context: Required<ConfigApiContext>, selectedProfileId?: string) {
+  const profileId = selectedProfileId ?? buildRunDefaults(context).activeLlmProfileId;
+  const profile = typeof profileId === "string" ? context.metadataStore.configResources.find({
+    id: profileId, kind: "model-profile", user_id: context.userId, workspace_id: context.workspaceId
+  }) : undefined;
+  if (!profile || profile.status === "disabled") throw new Error("PROVIDER_CONFIG_MISSING:demo");
+  return resolveProfileProvider(profile, context);
+}
+
 const handleSessionRequest = async (
   request: IncomingMessage,
   segments: string[],
@@ -941,8 +962,9 @@ const handleSessionRequest = async (
     const demoSessions = new Set(kind === "general" ? [] : context.metadataStore.configResources.list({
       kind: SHOP_REVIEW_DEMO_KIND, user_id: context.userId, workspace_id: context.workspaceId
     }).map(({ id }) => id));
+    const ops = getPlatformOpsIndex(context.metadataStore, context, records.map(session => session.id));
     return ok({
-      sessions: records.map((session) => ({
+      sessions: records.filter(session => ops.get(session.id) !== "other").map((session) => ({
         ...sessionListDto(
           session,
           resolveLiveSessionActiveRun({
@@ -952,7 +974,8 @@ const handleSessionRequest = async (
             sessionId: session.id
           })
         ),
-        ...(demoSessions.has(session.id) ? { taskTemplate: "shop-review-demo" } : {})
+        ...(demoSessions.has(session.id) ? { taskTemplate: "shop-review-demo" } : {}),
+        ...(ops.has(session.id) ? { taskTemplate: "platform-ops-demo" } : {})
       })),
       ...(records.length === limit ? { nextCursor: encodeSessionCursor(records.at(-1) as SessionRecord) } : {})
     });
@@ -960,7 +983,12 @@ const handleSessionRequest = async (
   if (!sessionId) {
     return fail(400, "BAD_REQUEST", "Session id is required.");
   }
-  if (action === "shop-review-demo" || action === "shop-review" || action === "mock-operations") {
+  const opsOwner = getPlatformOpsIndex(context.metadataStore, context, [sessionId]).get(sessionId);
+  if (opsOwner === "other") return fail(404, "RESOURCE_NOT_FOUND", "Session not found.");
+  if (action === "shop-review-demo" || action === "shop-review" || action === "mock-operations" || action === "platform-ops-demo") {
+    if (opsOwner && action !== "platform-ops-demo") {
+      return fail(409, "CONFLICT", "请在普通数据任务中使用此功能。");
+    }
     const existing = context.metadataStore.sessions.find({ user_id: context.userId, session_id: sessionId });
     if ((existing?.session_kind ?? newSessionKind(sessionId, undefined)) === "general") {
       return fail(409, "CONFLICT", "Open a DataLab session to use this workflow.");
@@ -1009,26 +1037,25 @@ const handleSessionRequest = async (
       throw error;
     }
   }
-  if (action === "shop-review-demo" && segments.length === 2) {
+  if ((action === "shop-review-demo" || action === "platform-ops-demo") && segments.length === 2) {
     const { metadataStore, userId, workspaceId } = context;
     const scope = { sessionId, userId, workspaceId };
-    if (request.method === "GET") return ok({ state: getShopReviewDemo(metadataStore, scope) });
+    if (request.method === "GET") {
+      return ok({ state: action === "platform-ops-demo"
+        ? getPlatformOps(metadataStore, scope) : getShopReviewDemo(metadataStore, scope) });
+    }
     if (request.method !== "POST") return methodNotAllowed();
     try {
-      const state = await advanceShopReviewDemo({
+      const body = await readJsonBody(request);
+      const input = {
         metadata: metadataStore,
         scope,
-        command: parseShopReviewDemoCommand(await readJsonBody(request)),
-        transaction: (operation) => withConfigTransaction(metadataStore, operation),
-        resolveModel: (selectedProfileId) => {
-          const profileId = selectedProfileId ?? buildRunDefaults(context).activeLlmProfileId;
-          const profile = typeof profileId === "string" ? metadataStore.configResources.find({
-            id: profileId, kind: "model-profile", user_id: userId, workspace_id: workspaceId
-          }) : undefined;
-          if (!profile || profile.status === "disabled") throw new Error("PROVIDER_CONFIG_MISSING:shop-review-demo");
-          return resolveProfileProvider(profile, context);
-        }
-      });
+        transaction: <T>(operation: () => T) => withConfigTransaction(metadataStore, operation),
+        resolveModel: (profileId?: string) => resolveDemoModel(context, profileId)
+      };
+      const state = action === "platform-ops-demo"
+        ? await advancePlatformOps({ ...input, command: parseOpsCommand(body) })
+        : await advanceShopReviewDemo({ ...input, command: parseShopReviewDemoCommand(body) });
       return ok({ state });
     } catch (error) {
       if (error instanceof ShopReviewDemoError) {
@@ -4436,6 +4463,10 @@ const handleSkillSelectionPreview = async (
 };
 
 const errorResponse = (error: unknown): ConfigApiResponse => {
+  if (error instanceof PlatformOpsError) {
+    const code = error.status === 400 ? "BAD_REQUEST" : error.status === 409 ? "CONFLICT" : "INTERNAL_ERROR";
+    return fail(error.status, code, error.message);
+  }
   const message = messageOf(error);
   if (message.startsWith("REVISION_CONFLICT")) {
     return fail(409, "REVISION_CONFLICT", message);

@@ -609,7 +609,7 @@ export type SessionListItemDto = {
   updatedAt?: string;
   lastMessageAt?: string;
   activeRun?: SessionActiveRunDto | null;
-  taskTemplate?: "shop-review-demo";
+  taskTemplate?: "shop-review-demo" | "platform-ops-demo";
 };
 
 export type SessionListResponseDto = {

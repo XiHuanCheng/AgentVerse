@@ -1472,7 +1472,7 @@ export class SessionRepository {
 
       this.db.prepare(`
         DELETE FROM config_resources
-        WHERE kind IN ('xhs-mock-operations', 'xhs-shop-review', 'xhs-shop-review-demo', 'conversation-feedback')
+        WHERE kind IN ('xhs-mock-operations', 'xhs-shop-review', 'xhs-shop-review-demo', 'platform-ops-demo', 'conversation-feedback')
           AND user_id = ? AND id IN (${placeholders})
       `).run(...scope);
 

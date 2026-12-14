@@ -1,6 +1,7 @@
 import type { MetadataStore } from "@datafoundry/metadata";
 import { resolveSessionLineage } from "./session-branching.js";
 import { isShopReviewDemoReply } from "./shop-review-demo.js";
+import { getPlatformOps } from "./platform-ops.js";
 
 export type MessageVote = "like" | "dislike";
 
@@ -39,6 +40,7 @@ export function listMessageFeedback(metadataStore: MetadataStore, scope: Session
 
 function resolveAssistantMessageId(metadataStore: MetadataStore, scope: SessionScope, reference: string): string | undefined {
   if (isShopReviewDemoReply(metadataStore, scope, reference)) return reference;
+  if (getPlatformOps(metadataStore, scope)?.turns.some(turn => turn.id === reference)) return reference;
   const lineage = resolveSessionLineage({ metadataStore, sessionId: scope.sessionId, userId: scope.userId });
   for (const segment of [...lineage.segments].reverse()) {
     const candidate = metadataStore.conversationMessages.findByReference({

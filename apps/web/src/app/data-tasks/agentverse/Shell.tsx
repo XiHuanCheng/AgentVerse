@@ -20,6 +20,7 @@ type Nav = {
   search(): void;
   filter(): void;
   pinsOnly: boolean;
+  chat: GeneralChat;
 };
 const Navigation = createContext<Nav | null>(null);
 
@@ -104,21 +105,13 @@ function History({ chat, query, pinsOnly, onOpen, dataSessions, onDataSession }:
 }) {
   const { locale } = useLocale();
   const en = locale === "en";
-  const [menu, setMenu] = useState("");
-  const [editing, setEditing] = useState("");
-  const [error, setError] = useState(false);
   const term = query.trim().toLowerCase();
-  const rows = chat.sessions.filter(s => s.title.toLowerCase().includes(term));
   const dataRows = dataSessions.filter(s => (!pinsOnly || s.pinned) && s.title.toLowerCase().includes(term));
   const [folderOpen, setFolderOpen] = useState(false);
   const [hideMatches, setHideMatches] = useState(false);
   const filtering = Boolean(term || pinsOnly);
   useEffect(() => { setHideMatches(false); }, [term, pinsOnly]);
-  const apply = (key: string, action: "pin" | "rename" | "delete", title?: string) => {
-    setMenu(""); setEditing(""); setError(false);
-    void chat.change(key, action, title).catch(() => setError(true));
-  };
-  return <div className="av-history" onKeyDown={e => { if (e.key === "Escape") { setEditing(""); setMenu(""); } }}>
+  return <div className="av-history">
     <DataHistoryFolder count={dataRows.length} open={filtering ? !hideMatches : folderOpen}
       onToggle={() => filtering ? setHideMatches(v => !v) : setFolderOpen(v => !v)}>
       <div className="av-session-tree">
@@ -130,6 +123,35 @@ function History({ chat, query, pinsOnly, onOpen, dataSessions, onDataSession }:
         </button>)}
       </div>
     </DataHistoryFolder>
+    <GeneralHistory chat={chat} query={query} pinsOnly={pinsOnly} onOpen={onOpen} />
+  </div>;
+}
+
+// Both sidebars consume the same live chat store. Opening a general thread leaves
+// DataLab mounted, preserving its filters, drafts, and in-flight operations.
+export function DataSidebarGeneralHistory({query, pinsOnly}: {query:string; pinsOnly:boolean}) {
+  const nav = useContext(Navigation);
+  if (!nav || nav.view !== "datalab") return null;
+  return <div className="av-history av-in-data">
+    <GeneralHistory chat={nav.chat} query={query} pinsOnly={pinsOnly} onOpen={() => nav.go("home")} />
+  </div>;
+}
+
+function GeneralHistory({ chat, query, pinsOnly, onOpen }: {
+  chat: GeneralChat; query: string; pinsOnly: boolean; onOpen(): void;
+}) {
+  const en = useLocale().locale === "en";
+  const isHome = useContext(Navigation)?.view === "home";
+  const [menu, setMenu] = useState("");
+  const [editing, setEditing] = useState("");
+  const [error, setError] = useState(false);
+  const term = query.trim().toLowerCase();
+  const rows = chat.sessions.filter(s => s.title.toLowerCase().includes(term));
+  const apply = (key: string, action: "pin" | "rename" | "delete", title?: string) => {
+    setMenu(""); setEditing(""); setError(false);
+    void chat.change(key, action, title).catch(() => setError(true));
+  };
+  return <div onKeyDown={e => { if (e.key === "Escape") { setEditing(""); setMenu(""); } }}>
     {chat.syncError && <button onClick={chat.refresh}>{en ? "Reload history" : "重新加载历史对话"}</button>}
     {error && <p role="alert">{en ? "Couldn't update chat" : "更新失败，请重试"}</p>}
     {[true, false].map(pinned => {
@@ -138,7 +160,7 @@ function History({ chat, query, pinsOnly, onOpen, dataSessions, onDataSession }:
       return <section key={String(pinned)}>
         <h3>{pinned ? en ? "Pinned" : "置顶" : en ? "Recent chats" : "最近对话"}</h3>
         {!group.length && <p>{query ? en ? "No matches" : "没有匹配的对话" : en ? "No chats yet" : "暂无对话"}</p>}
-        {group.map(s => <div key={s.id} className="av-history-row" data-active={s.id === chat.id}>
+        {group.map(s => <div key={s.id} className="av-history-row" data-active={isHome && s.id === chat.id}>
           {editing === s.id ?
             <form onSubmit={e => {e.preventDefault(); apply(s.id,"rename",String(new FormData(e.currentTarget).get("title")));}}>
               <input name="title" autoFocus defaultValue={s.title} required maxLength={80} onBlur={() => setEditing("")}/>
@@ -210,7 +232,7 @@ export function AgentVerseShell({ children, sidebarWidth, dataSessions, onDataSe
   };
   const configure = () => { go("datalab"); props.configure(); };
   const toggle = () => data ? toggleData() : setCollapsed(s => !s);
-  return <Navigation.Provider value={{ view, go, newChat, search: find, filter: () => setPinsOnly(!pinsOnly), pinsOnly }}>
+  return <Navigation.Provider value={{ view, go, newChat, chat, search: find, filter: () => setPinsOnly(!pinsOnly), pinsOnly }}>
     <div className="av-shell">
       <WindowBar actions={{toggle, newChat, search: find, data: () => go("datalab"), home: () => go("home"), models: configure}}/>
       <div className="av-body">

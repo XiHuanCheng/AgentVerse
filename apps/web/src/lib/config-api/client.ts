@@ -1,3 +1,4 @@
+import type { OpsCommand, OpsDashboard, OpsFilter, OpsRecord, OpsState } from "@datafoundry/contracts";
 import type {
   ApiResult,
   ArtifactExportFormat,
@@ -208,6 +209,24 @@ export const configApi = {
       method: "POST",
       body: command instanceof FormData ? command : JSON.stringify(command),
       signal,
+    });
+  },
+
+  getOperations(filter: OpsFilter, signal?: AbortSignal) {
+    return requestEnvelope<{ dashboard: OpsDashboard; records: OpsRecord[] }>("/api/v1/platform-ops/query", {
+      method: "POST", body: JSON.stringify(filter), signal,
+    });
+  },
+
+  getOperation(sessionId: string, signal?: AbortSignal) {
+    return requestEnvelope<{ state: OpsState | null }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/platform-ops-demo`, {
+      cache: "no-store", signal,
+    });
+  },
+
+  updateOperation(sessionId: string, command: OpsCommand, signal?: AbortSignal) {
+    return requestEnvelope<{ state: OpsState }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/platform-ops-demo`, {
+      method: "POST", body: JSON.stringify(command), signal,
     });
   },
 

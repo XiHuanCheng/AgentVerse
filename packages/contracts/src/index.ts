@@ -1,4 +1,5 @@
 import type { BaseEvent, EventType } from "@ag-ui/core";
+export type * from "./platform-ops.js";
 
 export type ApiResult<T> = {
   success: boolean;

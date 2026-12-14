@@ -17,12 +17,11 @@ export function isSessionRunActive(status: LiveRunStatus): boolean {
 
 export type WorkspaceResourceNavAction =
   | { type: "config"; panel: "db" | "kb" | "mcp" | "skill" | "llm" }
-  | { type: "assets" }
   | { type: "datalink" }
   | { type: "xhs-workbench" };
 
 export type WorkspaceResourceNavGroup = {
-  id: "xhs-workbench" | "data-sources" | "data-link" | "assets" | "knowledge" | "agent-tools" | "models";
+  id: "xhs-workbench" | "data-sources" | "data-link" | "knowledge" | "agent-tools" | "models";
   title: string;
   summary?: string;
   icon: "xhs-workbench" | "database" | "graph" | "assets" | "book" | "tools" | "models";
@@ -34,32 +33,25 @@ export type WorkspaceResourceNavGroup = {
 export function getWorkspaceResourceNavGroups({
   t,
   workspaceConfig,
-  workspaceFileCount,
   activeConfigPanel,
   activeDataLinkPanel,
-  activeFilesPanel,
   activeXhsWorkbench,
   capabilitiesReady,
-  supportsFiles,
   supportsKnowledge,
   supportsMcp,
   supportsSkills,
 }: {
   t: TranslateFn;
   workspaceConfig: WorkspaceConfigStore;
-  workspaceFileCount: number;
   activeConfigPanel: "db" | "kb" | "mcp" | "skill" | "llm" | null;
   activeDataLinkPanel: boolean;
-  activeFilesPanel: boolean;
   activeXhsWorkbench: boolean;
   capabilitiesReady: boolean;
-  supportsFiles: boolean;
   supportsKnowledge: boolean;
   supportsMcp: boolean;
   supportsSkills: boolean;
 }): WorkspaceResourceNavGroup[] {
   const backendUnsupported = t("resources.backendUnsupported");
-  const assetsUnsupported = capabilitiesReady && !supportsFiles;
   const knowledgeUnsupported = capabilitiesReady && !supportsKnowledge;
   const mcpUnsupported = capabilitiesReady && !supportsMcp;
   const skillsUnsupported = capabilitiesReady && !supportsSkills;
@@ -121,15 +113,6 @@ export function getWorkspaceResourceNavGroups({
       icon: "models",
       action: { type: "config", panel: "llm" },
       active: activeConfigPanel === "llm",
-    },
-    {
-      id: "assets",
-      title: t("resources.assets"),
-      summary: String(workspaceFileCount),
-      icon: "assets",
-      action: { type: "assets" },
-      active: activeFilesPanel,
-      statusLabel: assetsUnsupported ? backendUnsupported : undefined,
     },
   ];
 }

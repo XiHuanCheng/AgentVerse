@@ -61,13 +61,10 @@ describe("workbench shell i18n", () => {
     const groups = getWorkspaceResourceNavGroups({
       t,
       workspaceConfig: { db: [], kb: [], mcp: [], skill: [], llm: [] },
-      workspaceFileCount: 0,
       activeConfigPanel: null,
       activeDataLinkPanel: false,
-      activeFilesPanel: false,
       activeXhsWorkbench: false,
       capabilitiesReady: true,
-      supportsFiles: true,
       supportsKnowledge: true,
       supportsMcp: true,
       supportsSkills: true,
@@ -79,7 +76,6 @@ describe("workbench shell i18n", () => {
       "Knowledge",
       "Agent Tools",
       "Models",
-      "Assets",
     ]);
   });
 });

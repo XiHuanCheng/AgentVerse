@@ -144,6 +144,12 @@ const DataLinkPanel = nextDynamic(
   () => import("./components/DataLinkPanel").then((m) => m.DataLinkPanel),
   { ssr: false, loading: () => null },
 );
+const isTaskThread = (session: ChatSession) => session.taskTemplate !== "platform-ops-demo";
+
+const OperationsPanel = nextDynamic(
+  () => import("./agentverse/operations/OperationsPanel"),
+  { ssr: false },
+);
 const XhsWorkbenchPanel = nextDynamic(
   () => import("./components/XhsWorkbenchPanel"),
   { ssr: false, loading: () => null },
@@ -165,7 +171,8 @@ const DatasourceTypeGallery = nextDynamic(
   { ssr: false, loading: () => null },
 );
 import { DatasourceTypeIcon } from "./components/DatasourceTypeIcon";
-import { AgentVerseShell, DataLabGuide, ModuleLinks, SidebarSearch, useDataLabActive } from "./agentverse/Shell";
+import { OperationsMenu, useOperationsNavigation, type OperationsNav } from "./agentverse/operations/Navigation";
+import { AgentVerseShell, DataLabGuide, DataSidebarGeneralHistory, ModuleLinks, SidebarSearch, useDataLabActive } from "./agentverse/Shell";
 import { DataHistoryFolder } from "./agentverse/DataHistoryFolder";
 import {
   Activity, BookOpen, ChevronDown, Cpu, Database, FilePlus2, FolderOpen,
@@ -1075,6 +1082,18 @@ function DataTaskWorkspace({
     cancelJob,
   } = useWorkspaceConfigApi();
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [historyReady, setHistoryReady] = useState(false);
+  const operations = useOperationsNavigation(identityScopeKey, useCallback((record) => {
+    setSessions(current => {
+      const existing = current.find(item => item.threadId === record.sessionId);
+      return mergeServerChatSessions(current, [{
+        id: record.sessionId, title: existing?.titleSource === "user" ? existing.title : record.title,
+        titleSource: existing?.titleSource === "user" ? "user" : "llm",
+        taskTemplate: "platform-ops-demo", updatedAt: record.updatedAt, lastMessageAt: record.updatedAt,
+      }]);
+    });
+  }, []));
+  const closeOperations = operations.close;
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<TaskSelection>(null);
@@ -1124,7 +1143,8 @@ function DataTaskWorkspace({
   const [chatColumnWidth, setChatColumnWidth] = useState(1280);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
 
-  const activeSession = sessions.find((session) => session.id === activeSessionId) ?? sessions[0] ?? null;
+  const activeSession = sessions.find(session => session.id === activeSessionId && isTaskThread(session))
+    ?? sessions.find(isTaskThread) ?? null;
   const activeThreadId = activeSession?.threadId;
   const {
     current: filePreview,
@@ -1175,7 +1195,7 @@ function DataTaskWorkspace({
     setSelectedEvidenceRefs([]);
   }, []);
 
-  const filePreviewBlocked = Boolean(configPanel) || dataLinkPanelOpen || xhsWorkbenchOpen;
+  const filePreviewBlocked = Boolean(configPanel) || dataLinkPanelOpen || xhsWorkbenchOpen || Boolean(operations.location);
   const showFilePreview = !filePreviewBlocked && filePreview.isOpen;
   const {
     containerRef: gridRef,
@@ -1236,6 +1256,7 @@ function DataTaskWorkspace({
   const openConfigPanel = useCallback((panel: WorkspaceConfigPanelKey) => {
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    closeOperations();
     setXhsWorkbenchOpen(false);
     setConfigPanel((current) => (current === panel ? null : panel));
   }, []);
@@ -1243,6 +1264,7 @@ function DataTaskWorkspace({
   const openWorkspaceFilesPanel = useCallback(() => {
     setConfigPanel(null);
     setDataLinkPanelOpen(false);
+    closeOperations();
     setXhsWorkbenchOpen(false);
     setWorkspaceFilesPanelOpen((open) => !open);
   }, []);
@@ -1254,6 +1276,7 @@ function DataTaskWorkspace({
   const openDataLinkPanel = useCallback(() => {
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
+    closeOperations();
     setXhsWorkbenchOpen(false);
     setDataLinkPanelOpen((open) => !open);
   }, []);
@@ -1267,6 +1290,7 @@ function DataTaskWorkspace({
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
     setFocusedRectification(undefined);
+    closeOperations();
     setXhsWorkbenchOpen((open) => !open);
   }, []);
 
@@ -1276,30 +1300,45 @@ function DataTaskWorkspace({
     setDataLinkPanelOpen(false);
     setFileSidebarOpen(false);
     setFocusedRectification({ taskId, simulation });
+    closeOperations();
     setXhsWorkbenchOpen(true);
   };
 
   const closeXhsWorkbench = useCallback(() => {
+    closeOperations();
     setXhsWorkbenchOpen(false);
   }, []);
 
   useEffect(() => {
     const stored = loadChatSessions(identityScopeKey);
-    if (stored.length > 0) {
+    const initial = stored.find(isTaskThread);
+    if (initial) {
       setSessions(stored);
-      setActiveSessionId(stored[0].id);
+      setActiveSessionId(initial.id);
       return;
     }
     const first = createChatSession(defaultSessionTitle);
-    setSessions([first]);
+    setSessions([first, ...stored]);
     setActiveSessionId(first.id);
   }, [defaultSessionTitle, identityScopeKey]);
 
   useEffect(() => {
     let cancelled = false;
-    void configApi.listSessions({ limit: 50 })
+    async function loadHistory() {
+      const sessions: Awaited<ReturnType<typeof configApi.listSessions>>["sessions"] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await configApi.listSessions({ limit: 100, cursor });
+        if (cancelled) break;
+        sessions.push(...page.sessions);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return { sessions };
+    }
+    void loadHistory()
       .then((response) => {
         if (cancelled) return;
+        setHistoryReady(true);
         if (response.sessions.length === 0) {
           setSessions((current) => {
             if (current.length > 0) return current;
@@ -1312,9 +1351,10 @@ function DataTaskWorkspace({
         }
         setSessions((current) => {
           const merged = mergeServerChatSessions(current, response.sessions);
+          if (!merged.some(isTaskThread)) merged.push(createChatSession(defaultSessionTitle));
           setActiveSessionId((active) => {
-            if (active && merged.some((session) => session.id === active)) return active;
-            return merged[0]?.id ?? active;
+            if (active && merged.some((session) => isTaskThread(session) && session.id === active)) return active;
+            return merged.find(isTaskThread)?.id ?? null;
           });
           return merged;
         });
@@ -1401,7 +1441,7 @@ function DataTaskWorkspace({
   );
 
   const activeAgentId = activeThreadId ? dataTaskSessionAgentId(activeThreadId) : runtimeAgentId;
-  const sessionThreadIds = useMemo(() => sessions.map((session) => session.threadId), [sessions]);
+  const sessionThreadIds = useMemo(() => sessions.filter(isTaskThread).map((session) => session.threadId), [sessions]);
   const sessionAgentsReady = useSessionAgentRegistry(sessionThreadIds);
   const activeDatasourceId = resolveActiveDatasourceId(
     workspaceConfig,
@@ -1590,6 +1630,7 @@ function DataTaskWorkspace({
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    closeOperations();
     setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
   }, [clearDraftPromptRequest, defaultSessionTitle, demoSessionTitle]);
@@ -1639,6 +1680,7 @@ function DataTaskWorkspace({
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    closeOperations();
     setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
   }, [clearDraftPromptRequest]);
@@ -1675,6 +1717,7 @@ function DataTaskWorkspace({
     (sessionId: string) => {
       const target = sessions.find((session) => session.id === sessionId);
       const serverSessionId = target?.threadId ?? sessionId;
+      if (serverSessionId === operations.location?.sessionId) closeOperations();
       if (activeSessionId === sessionId) setXhsWorkbenchOpen(false);
       let previousSessions: ChatSession[] | null = null;
       let previousActiveSessionId: string | null = activeSessionId;
@@ -1682,13 +1725,13 @@ function DataTaskWorkspace({
       setSessions((current) => {
         previousSessions = current;
         const next = deleteChatSession(current, sessionId);
-        if (next.length === 0) {
+        if (!next.some(isTaskThread)) {
           const fallback = createChatSession(defaultSessionTitle);
           setActiveSessionId(fallback.id);
-          return [fallback];
+          return [fallback,...next];
         }
         if (activeSessionId === sessionId) {
-          setActiveSessionId(next[0]?.id ?? null);
+          setActiveSessionId(next.find(isTaskThread)?.id ?? null);
         }
         return next;
       });
@@ -1703,14 +1746,14 @@ function DataTaskWorkspace({
               (session) => !deletedIds.has(session.id) && !deletedIds.has(session.threadId),
             );
             if (filtered.length === current.length) return current;
-            if (filtered.length === 0) {
+            if (!filtered.some(isTaskThread)) {
               const fallback = createChatSession(defaultSessionTitle);
               setActiveSessionId(fallback.id);
-              return [fallback];
+              return [fallback,...filtered];
             }
             setActiveSessionId((active) => {
-              if (active && filtered.some((session) => session.id === active)) return active;
-              return filtered[0]?.id ?? active;
+              if (active && filtered.some((session) => isTaskThread(session) && session.id === active)) return active;
+              return filtered.find(isTaskThread)?.id ?? null;
             });
             return filtered;
           });
@@ -1730,7 +1773,7 @@ function DataTaskWorkspace({
           );
         });
     },
-    [activeSessionId, clearSessionFilePreview, defaultSessionTitle, sessions],
+    [activeSessionId, clearSessionFilePreview, defaultSessionTitle, sessions, operations.location?.sessionId, closeOperations],
   );
 
   const togglePinSession = useCallback((sessionId: string) => {
@@ -1871,7 +1914,7 @@ function DataTaskWorkspace({
       evidenceRefs: inputs.selectedEvidenceRefs,
     });
     const checkpointId =
-      inputs.pendingCheckpointResume?.sessionId === inputs.activeThreadId
+      inputs.pendingCheckpointResume && inputs.pendingCheckpointResume.sessionId === inputs.activeThreadId
         ? inputs.pendingCheckpointResume.checkpointId
         : undefined;
     return buildRunForwardedProps(inputs.activeDatasourceId, runConfig, checkpointId);
@@ -2004,9 +2047,7 @@ function DataTaskWorkspace({
       handler: async ({ sessionId }) => {
         const target = sessions.find((session) => session.id === sessionId);
         if (!target) return `Session not found: ${sessionId}`;
-        setActiveSessionId(target.id);
-        setSelection(null);
-        setXhsWorkbenchOpen(false);
+        selectDataSession(target.id);
         return `Selected: ${target.title}`;
       },
       followUp: false,
@@ -2123,7 +2164,21 @@ function DataTaskWorkspace({
     setUserSidebarCollapsed(false);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".av-datalab .av-find-data")?.click());
   };
+  const openOperations: OperationsNav["open"] = (where) => {
+    setSelection(null);
+    setIsTraceOpen(false);
+    setConfigPanel(null);
+    setWorkspaceFilesPanelOpen(false);
+    setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
+    operations.open(where);
+  };
   const selectDataSession = (sessionId: string) => {
+    const selected = sessions.find(session => session.id === sessionId);
+    if (selected?.taskTemplate === "platform-ops-demo") {
+      openOperations({view: "overview", sessionId: selected.threadId});
+      return;
+    }
     setActiveSessionId(sessionId);
     if (!isThreadRestored(sessionId)) setThreadRestoring(sessionId, true);
     setConversationScrollIntent({ kind: "bottom" });
@@ -2132,6 +2187,7 @@ function DataTaskWorkspace({
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setDataLinkPanelOpen(false);
+    closeOperations();
     setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
   };
@@ -2147,6 +2203,7 @@ function DataTaskWorkspace({
       configure={() => {
         setWorkspaceFilesPanelOpen(false);
         setDataLinkPanelOpen(false);
+        closeOperations();
         setXhsWorkbenchOpen(false);
         setConfigPanel("llm");
       }}>
@@ -2175,7 +2232,7 @@ function DataTaskWorkspace({
         }}
       >
       <SessionPane
-        activeSessionId={activeSession?.id ?? null}
+        activeSessionId={operations.location ? operations.location.sessionId ?? null : activeSession?.id ?? null}
         activeConfigPanel={configPanel}
         activeDataLinkPanel={dataLinkPanelOpen}
         activeFilesPanel={workspaceFilesPanelOpen}
@@ -2189,12 +2246,11 @@ function DataTaskWorkspace({
         query={query}
         sessionCount={sessions.length}
         runningThreadIds={runningThreadIds}
-        workspaceFileCount={workspaceFileAssets.length}
         capabilitiesReady={capabilitiesReady}
         onCreateSession={createSession}
         onOpenConfigPanel={openConfigPanel}
         onOpenDataLinkPanel={openDataLinkPanel}
-        onOpenFilesPanel={openWorkspaceFilesPanel}
+        operationsNav={{ location: operations.location, open: openOperations }}
         onOpenXhsWorkbench={openXhsWorkbench}
         onQueryChange={setQuery}
         onToggleCollapse={toggleSidebar}
@@ -2203,7 +2259,7 @@ function DataTaskWorkspace({
         onDeleteSession={deleteSession}
         onTogglePinSession={togglePinSession}
         workspaceConfig={workspaceConfig}
-        quickStartGuide={
+        quickStartGuide={!operations.location &&
           <DataLabGuide>
             <QuickStartGuide
               workspaceConfig={workspaceConfig}
@@ -2225,7 +2281,21 @@ function DataTaskWorkspace({
         }
       />
 
-      {xhsWorkbenchOpen ? (
+      {operations.location ? (
+        <OperationsPanel
+          key={operations.visit}
+          initial={operations.location}
+          onLocation={operations.update}
+          onRemember={operations.remember}
+          history={historyReady ? sessions : undefined}
+          models={getEnabledLlmItems(workspaceConfig)}
+          modelId={activeLlmId}
+          onModel={setActiveLlmId}
+          loading={workspaceLoading}
+          configure={() => openConfigPanel("llm")}
+          onBack={() => { closeOperations(); if (!activeSession) createSession(); }}
+        />
+      ) : xhsWorkbenchOpen ? (
         <XhsWorkbenchPanel
           onBack={closeXhsWorkbench}
           focusedRectificationId={focusedRectification?.taskId}
@@ -2345,6 +2415,7 @@ function DataTaskWorkspace({
         runningThreadIds={runningThreadIds}
         chatInput={chatInput}
         onOpenLocalFiles={openLocalFilePicker}
+        onOpenWorkspaceFiles={openWorkspaceFilesPanel}
         fileSidebarOpen={showFilePreview}
         onToggleFileSidebar={() => setFileSidebarOpen(!showFilePreview)}
         localFileError={localFileError?.sessionId === activeThreadId ? localFileError?.message : undefined}
@@ -4782,14 +4853,13 @@ type SessionPaneProps = {
   query: string;
   sessionCount: number;
   runningThreadIds: ReadonlySet<string>;
-  workspaceFileCount: number;
   workspaceConfig: WorkspaceConfigStore;
   quickStartGuide?: ReactNode;
   capabilitiesReady: boolean;
   onCreateSession: (taskTemplate?: ChatSession["taskTemplate"]) => void;
   onOpenConfigPanel: (panel: WorkspaceConfigPanelKey) => void;
   onOpenDataLinkPanel: () => void;
-  onOpenFilesPanel: () => void;
+  operationsNav: OperationsNav;
   onOpenXhsWorkbench: () => void;
   onQueryChange: (value: string) => void;
   onToggleCollapse: () => void;
@@ -4814,14 +4884,13 @@ function SessionPane({
   query,
   sessionCount,
   runningThreadIds,
-  workspaceFileCount,
   workspaceConfig,
   quickStartGuide,
   capabilitiesReady,
   onCreateSession,
   onOpenConfigPanel,
   onOpenDataLinkPanel,
-  onOpenFilesPanel,
+  operationsNav,
   onOpenXhsWorkbench,
   onQueryChange,
   onToggleCollapse,
@@ -4861,14 +4930,13 @@ function SessionPane({
               query={query}
               sessionCount={sessionCount}
               runningThreadIds={runningThreadIds}
-              workspaceFileCount={workspaceFileCount}
               workspaceConfig={workspaceConfig}
               quickStartGuide={quickStartGuide}
               capabilitiesReady={capabilitiesReady}
               onCreateSession={onCreateSession}
               onOpenConfigPanel={onOpenConfigPanel}
               onOpenDataLinkPanel={onOpenDataLinkPanel}
-              onOpenFilesPanel={onOpenFilesPanel}
+              operationsNav={operationsNav}
               onOpenXhsWorkbench={onOpenXhsWorkbench}
               onQueryChange={onQueryChange}
               onToggleCollapse={onToggleCollapse}
@@ -4921,14 +4989,13 @@ function SessionPane({
         query={query}
         sessionCount={sessionCount}
         runningThreadIds={runningThreadIds}
-        workspaceFileCount={workspaceFileCount}
         workspaceConfig={workspaceConfig}
         quickStartGuide={quickStartGuide}
         capabilitiesReady={capabilitiesReady}
         onCreateSession={onCreateSession}
         onOpenConfigPanel={onOpenConfigPanel}
         onOpenDataLinkPanel={onOpenDataLinkPanel}
-        onOpenFilesPanel={onOpenFilesPanel}
+        operationsNav={operationsNav}
         onOpenXhsWorkbench={onOpenXhsWorkbench}
         onQueryChange={onQueryChange}
         onToggleCollapse={onToggleCollapse}
@@ -4962,14 +5029,13 @@ function SessionPaneContent({
   query,
   sessionCount,
   runningThreadIds,
-  workspaceFileCount,
   workspaceConfig,
   quickStartGuide,
   capabilitiesReady,
   onCreateSession,
   onOpenConfigPanel,
   onOpenDataLinkPanel,
-  onOpenFilesPanel,
+  operationsNav,
   onOpenXhsWorkbench,
   onQueryChange,
   onToggleCollapse,
@@ -5012,23 +5078,16 @@ function SessionPaneContent({
   const sidebarResourceNavGroups = getWorkspaceResourceNavGroups({
     t,
     workspaceConfig,
-    workspaceFileCount,
     activeConfigPanel,
     activeDataLinkPanel,
-    activeFilesPanel,
     activeXhsWorkbench,
     capabilitiesReady,
-    supportsFiles: hasCapability("files"),
     supportsKnowledge: isResourcePanelSupported("kb"),
     supportsMcp: isResourcePanelSupported("mcp"),
     supportsSkills: isResourcePanelSupported("skill"),
   });
 
   const handleResourceAction = (action: WorkspaceResourceNavAction) => {
-    if (action.type === "assets") {
-      onOpenFilesPanel();
-      return;
-    }
     if (action.type === "datalink") {
       onOpenDataLinkPanel();
       return;
@@ -5072,6 +5131,7 @@ function SessionPaneContent({
             </div>
           </div>
           <nav className="av-nav-list av-resources" data-guide-id="workspace-resources" aria-label={t("sidebar.workspaceResources")}>
+            <OperationsMenu {...operationsNav} />
             {sidebarResourceNavGroups.map((group) => (
               <ResourceNavCard key={group.id} group={group} onAction={handleResourceAction} />
             ))}
@@ -5099,6 +5159,7 @@ function SessionPaneContent({
             )}
           </div>
         </DataHistoryFolder>
+        <DataSidebarGeneralHistory query={query} pinsOnly={pinnedOnly}/>
       </div>
       {!preview ? (
         <DataTaskUserBar
@@ -7589,6 +7650,7 @@ function ChatPane({
   runningThreadIds,
   chatInput: ChatInput,
   onOpenLocalFiles,
+  onOpenWorkspaceFiles,
   fileSidebarOpen,
   onToggleFileSidebar,
   localFileError,
@@ -7614,6 +7676,7 @@ function ChatPane({
   runningThreadIds: ReadonlySet<string>;
   chatInput: ComponentType<ComponentProps<typeof DataTaskChatInput>>;
   onOpenLocalFiles: () => void;
+  onOpenWorkspaceFiles: () => void;
   fileSidebarOpen: boolean;
   onToggleFileSidebar: () => void;
   localFileError?: string;
@@ -7663,7 +7726,7 @@ function ChatPane({
     const next: string[] = [];
     const add = (threadId: string | undefined) => {
       const session = threadId ? sessionByThreadId.get(threadId) : undefined;
-      if (!threadId || !session || session.taskTemplate === "shop-review-demo" || next.includes(threadId)) {
+      if (!threadId || !session || session.taskTemplate || next.includes(threadId)) {
         return;
       }
       next.push(threadId);
@@ -7773,6 +7836,11 @@ function ChatPane({
             {!shopReviewDemoOpen && (
               <button type="button" onClick={() => { close(); onOpenLocalFiles(); }}>
                 <FolderOpen />{t("filePreview.openFile")}
+              </button>
+            )}
+            {!shopReviewDemoOpen && hasCapability("files") && (
+              <button type="button" onClick={() => { close(); onOpenWorkspaceFiles(); }}>
+                <FolderOpen />{t("resources.assets")}
               </button>
             )}
             {!hasSpecializedConversation && (

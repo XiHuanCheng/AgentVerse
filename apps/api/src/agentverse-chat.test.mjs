@@ -223,6 +223,22 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
     metadataStore.runs.updateStatus({ ...claim, status: "completed" });
     const deleted = await request("/" + thread, undefined, "DELETE");
     expect(deleted.deletedSessionIds.sort()).toEqual([thread, fork.session.id].sort());
+
+    // A cross-border thread must never accept a regular CopilotKit run, even when an
+    // invalid model would normally create an early failure message in session history.
+    for (const workspace of [workspaceId, "other-workspace"]) {
+      const id = "ops-" + workspace;
+      const scope = { user_id: userId, session_id: id };
+      const before = metadataStore.sessions.create({ id, user_id: userId });
+      metadataStore.configResources.upsert({
+        kind: "platform-ops-demo", name: "运营报告", id, workspace_id: workspace, user_id: userId
+      });
+      const events = await run(id, id, "发到错误会话", { activeLlmProfileId: "not-configured" });
+      expect(events.find(e => e.type === "RUN_ERROR")?.message).toContain("跨境平台运营");
+      expect(metadataStore.runs.find({ user_id: userId, run_id: id })).toBeUndefined();
+      expect(metadataStore.conversationMessages.listRecent({ ...scope, limit: 1 })).toEqual([]);
+      expect(metadataStore.sessions.get(scope)).toEqual(before);
+    }
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
