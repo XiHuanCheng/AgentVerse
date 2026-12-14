@@ -149,7 +149,7 @@ describe("tool display regression pipeline", () => {
 describe("middle column regression helpers", () => {
   it("groups parallel tools under one process step", () => {
     const liveRun = buildLiveRunWithParallelTools();
-    const groups = buildProcessToolGroups([...assistantMessagesWithParallelTools], liveRun);
+    const groups = buildProcessToolGroups(assistantMessagesWithParallelTools, liveRun);
     expect(groups).toHaveLength(1);
     expect(groups[0]?.toolCallIds).toEqual(["tc-list", "tc-schema"]);
     expect(groups[0]?.title).toContain("parallel");
@@ -158,10 +158,7 @@ describe("middle column regression helpers", () => {
   it("builds collapsed summaries and chip labels for active steps", () => {
     const liveRun = buildLiveRunWithToolSequence();
     const summaries = buildStepToolSummaries({
-      toolCalls: [
-        { id: "tc-list", type: "function", function: { name: "list_data_sources" } },
-        { id: "tc-schema", type: "function", function: { name: "inspect_schema" } },
-      ],
+      toolCalls: assistantMessagesWithParallelTools[0].toolCalls,
       liveRun,
       isActive: true,
     });
@@ -200,7 +197,7 @@ describe("right panel regression helpers", () => {
   it("shows four overview blocks for a completed multi-tool run", () => {
     const liveRun = buildLiveRunWithToolSequence();
     const runUsage = deriveRunUsage(liveRun);
-    const toolGroups = buildProcessToolGroups([...assistantMessagesWithTools], liveRun);
+    const toolGroups = buildProcessToolGroups(assistantMessagesWithTools, liveRun);
     const sections = overviewSectionPlan({
       hasToolDistribution: Object.keys(runUsage.toolCalls.byTool).length > 0,
     });

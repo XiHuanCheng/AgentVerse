@@ -474,7 +474,7 @@ test("createDeployLogWriter redacts secrets and updates deploy-latest.log", asyn
   assert.doesNotMatch(logText, /fixture-deploy-secret-at-least-32-chars/);
   assert.match(logText, /npm ci output/);
   assert.equal(latestText, logText);
-  assert.equal(writer.logPath, "storage/logs/deploy-20260722143000.log");
+  assert.equal(writer.logPath, path.join("storage", "logs", "deploy-20260722143000.log"));
 });
 
 test("createDeployLogWriter redacts secrets split across append chunks", async () => {

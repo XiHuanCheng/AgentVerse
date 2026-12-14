@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { Message } from "@ag-ui/core";
+import { assert, describe, expect, it } from "vitest";
 import type { SessionConversationDto } from "../../../lib/config-api/types";
 import {
   collaborationResponsesFromConversation,
@@ -24,6 +25,14 @@ import {
   reconcileLiveRunArtifacts,
   reduceLiveRunEvent,
 } from "../live-run-state";
+
+function assistantToolCalls(messages: Message[], idOrIndex: string | number) {
+  const message = typeof idOrIndex === "number"
+    ? messages[idOrIndex]
+    : messages.find((entry) => entry.id === idOrIndex);
+  assert(message?.role === "assistant", `Expected restored assistant message ${idOrIndex}`);
+  return message.toolCalls;
+}
 
 describe("conversationToAgentMessages", () => {
   it("returns empty array when there are no messages", () => {
@@ -360,7 +369,7 @@ describe("conversationToAgentMessages", () => {
       ],
     };
 
-    expect(conversationToAgentMessages(dto)[0]?.toolCalls?.[0]?.function.arguments).toBe(
+    expect(assistantToolCalls(conversationToAgentMessages(dto), 0)?.[0]?.function.arguments).toBe(
       JSON.stringify({ table_names: ["orders"] }),
     );
   });
@@ -412,8 +421,8 @@ describe("conversationToAgentMessages", () => {
     };
 
     const restored = conversationToAgentMessages(dto);
-    expect(restored[0]?.toolCalls?.[0]?.function.name).toBe("list_data_sources");
-    expect(restored[1]?.toolCalls?.[0]?.function.name).toBe("inspect_schema");
+    expect(assistantToolCalls(restored, 0)?.[0]?.function.name).toBe("list_data_sources");
+    expect(assistantToolCalls(restored, 1)?.[0]?.function.name).toBe("inspect_schema");
   });
 
   it("distributes unlinked tool calls across assistant turns in order", () => {
@@ -481,13 +490,13 @@ describe("conversationToAgentMessages", () => {
     };
 
     const restored = conversationToAgentMessages(dto);
-    expect(restored.find((message) => message.id === "msg-assistant-1")?.toolCalls?.[0]?.function.name).toBe(
+    expect(assistantToolCalls(restored, "msg-assistant-1")?.[0]?.function.name).toBe(
       "list_data_sources",
     );
-    expect(restored.find((message) => message.id === "msg-assistant-2")?.toolCalls?.[0]?.function.name).toBe(
+    expect(assistantToolCalls(restored, "msg-assistant-2")?.[0]?.function.name).toBe(
       "inspect_schema",
     );
-    expect(restored.find((message) => message.id === "msg-assistant-3")?.toolCalls).toBeUndefined();
+    expect(assistantToolCalls(restored, "msg-assistant-3")).toBeUndefined();
   });
 
   it("groups parallel tool calls that share an ephemeral parent message into one restored step", () => {
@@ -563,9 +572,9 @@ describe("conversationToAgentMessages", () => {
     };
 
     const restored = conversationToAgentMessages(dto);
-    const parallelStep = restored.find((message) =>
-      message.toolCalls?.some((call) => call.id === "tc-list-1"),
-    );
+    const parallelStep = restored
+      .filter((message) => message.role === "assistant")
+      .find((message) => message.toolCalls?.some((call) => call.id === "tc-list-1"));
     expect(parallelStep?.toolCalls).toHaveLength(3);
     expect(parallelStep?.toolCalls?.map((call) => call.function.name)).toEqual([
       "list_data_sources",
@@ -573,7 +582,7 @@ describe("conversationToAgentMessages", () => {
       "list_data_sources",
     ]);
     expect(
-      restored.find((message) => message.id === "msg-assistant-1")?.toolCalls?.[0]?.function.name,
+      assistantToolCalls(restored, "msg-assistant-1")?.[0]?.function.name,
     ).toBe("inspect_schema");
   });
 
@@ -652,10 +661,10 @@ describe("conversationToAgentMessages", () => {
     ]);
     expect(restored.some((message) => message.id.startsWith("restored-tool-parent:"))).toBe(false);
     expect(
-      restored.find((message) => message.id === "msg-write-parent")?.toolCalls?.[0]?.function.name,
+      assistantToolCalls(restored, "msg-write-parent")?.[0]?.function.name,
     ).toBe("write_file");
     expect(
-      restored.find((message) => message.id === "msg-publish-parent")?.toolCalls?.[0]?.function.name,
+      assistantToolCalls(restored, "msg-publish-parent")?.[0]?.function.name,
     ).toBe("publish_artifact");
   });
 
@@ -756,10 +765,10 @@ describe("conversationToAgentMessages", () => {
     ]);
 
     const publishStepIndex = restored.findIndex((message) =>
-      message.toolCalls?.some((call) => call.id === "tc-publish"),
+      message.role === "assistant" && message.toolCalls?.some((call) => call.id === "tc-publish"),
     );
     const writeStepIndex = restored.findIndex((message) =>
-      message.toolCalls?.some((call) => call.id === "tc-write"),
+      message.role === "assistant" && message.toolCalls?.some((call) => call.id === "tc-write"),
     );
     const finalIndex = restored.findIndex((message) => message.id === "msg-final");
     expect(writeStepIndex).toBeGreaterThan(-1);
@@ -775,7 +784,7 @@ describe("conversationToAgentMessages", () => {
           id: "m-user",
           runId: "run-1",
           role: "user",
-          source: "user",
+          source: "client",
           messageId: "msg-user-1",
           contentText: "选择数据源",
           position: 0,
@@ -825,10 +834,10 @@ describe("conversationToAgentMessages", () => {
     const restored = conversationToAgentMessages(dto);
     expect(restored.some((message) => message.id === "msg-assistant-ask")).toBe(true);
     expect(
-      restored.find((message) => message.id === "msg-assistant-ask")?.toolCalls?.[0]?.function.name,
+      assistantToolCalls(restored, "msg-assistant-ask")?.[0]?.function.name,
     ).toBe("ask_user");
     expect(
-      restored.find((message) => message.id === "msg-assistant-data")?.toolCalls?.[0]?.function.name,
+      assistantToolCalls(restored, "msg-assistant-data")?.[0]?.function.name,
     ).toBe("list_data_sources");
   });
 });
@@ -1000,7 +1009,7 @@ describe("collaborationResponsesFromConversation", () => {
 
     const restored = conversationToAgentMessages(dto);
     expect(
-      restored.find((message) => message.id === "msg-assistant-1")?.toolCalls?.[0]?.function.name,
+      assistantToolCalls(restored, "msg-assistant-1")?.[0]?.function.name,
     ).toBe("submit_plan");
 
     const run = hydrateLiveRunFromConversation(createInitialLiveRun(), dto);

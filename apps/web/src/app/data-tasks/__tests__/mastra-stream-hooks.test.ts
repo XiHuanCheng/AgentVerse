@@ -1,3 +1,4 @@
+import type { BaseEvent } from "@ag-ui/core";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -44,17 +45,12 @@ describe("tokenUsageEventFromChunk", () => {
 
 describe("createMastraStreamNormalizerHooks token emission", () => {
   it("emits token_usage only on step end chunks and dedupes finish-step pairs", () => {
-    const events: Array<{ name?: string; value?: Record<string, unknown> }> = [];
-    const emitter = {
-      emit: (event: { name?: string; value?: unknown }) => {
-        events.push({
-          name: event.name,
-          value: event.value as Record<string, unknown>,
-        });
+    const events: BaseEvent[] = [];
+    const hooks = createMastraStreamNormalizerHooks({
+      emit(event) {
+        events.push(event);
       },
-    };
-
-    const hooks = createMastraStreamNormalizerHooks(emitter);
+    });
     const usageChunk = {
       type: "step-finish",
       payload: {
@@ -66,7 +62,8 @@ describe("createMastraStreamNormalizerHooks token emission", () => {
     };
 
     hooks.onChunk?.({ type: "text-delta", payload: { text: "partial" } });
-    hooks.onChunk?.({ type: "finish-step", ...usageChunk });
+    hooks.onChunk?.({ ...usageChunk, type: "finish-step" });
+    expect(events).toHaveLength(1);
     hooks.onChunk?.(usageChunk);
 
     expect(events).toHaveLength(1);

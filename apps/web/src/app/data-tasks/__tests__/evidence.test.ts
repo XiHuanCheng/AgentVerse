@@ -63,7 +63,12 @@ describe("evidence catalog", () => {
       {
         id: "tool-1",
         kind: "query",
-        payload: { scannedRows: 2, sql: "select * from orders" },
+        payload: {
+          question: "List all orders",
+          sql: "select * from orders",
+          scannedRows: 2,
+          durationMs: 12,
+        },
         summary: "Executed and returned 2 rows.",
         title: "Run SQL query",
         ts: "12:00:00",

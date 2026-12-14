@@ -73,11 +73,19 @@ describe("per-run mention selection", () => {
     const kb = resources.find((r) => r.id === "kb-docs");
     expect(db?.backendSupported).toBe(true);
     expect(kb?.backendSupported).toBe(true);
-    expect(resources.some((r) => r.kind === "llm")).toBe(false);
+    expect(resources.map((r) => r.kind)).not.toContain("llm");
   });
 });
 
 describe("buildRunForwardedProps", () => {
+  function forwardedPropsForResume() {
+    const config = buildRunConfig(
+      { ...store, db: [item("db-default")], kb: [], mcp: [], skill: [] },
+      { activeLlmId: "llm-2", defaultDatasourceId: "db-default", session },
+    );
+    return buildRunForwardedProps("db-default", config);
+  }
+
   it("wraps datasourceId and run_config for CopilotKit forwardedProps", () => {
     const runConfig = buildRunConfig(store, {
       activeLlmId: "llm-1",
@@ -91,18 +99,7 @@ describe("buildRunForwardedProps", () => {
   });
 
   it("merges resume command without dropping run_config", () => {
-    const base = buildRunForwardedProps("db-default", {
-      activeLlmProfileId: "llm-2",
-      activeDatasourceId: "db-default",
-      enabledDatasourceIds: ["db-default"],
-      enabledKnowledgeIds: [],
-      enabledMcpServerIds: [],
-      enabledSkillIds: [],
-      mentioned: emptyPerRunSelection(),
-      fileIds: [],
-      pinnedPaths: [],
-      evidenceRefs: [],
-    });
+    const base = forwardedPropsForResume();
     expect(
       mergeRunForwardedPropsWithCommand(base, { resume: { action: "approved" } }),
     ).toEqual({
@@ -112,18 +109,7 @@ describe("buildRunForwardedProps", () => {
   });
 
   it("patches agent state with latest run_config", () => {
-    const forwarded = buildRunForwardedProps("db-default", {
-      activeLlmProfileId: "llm-2",
-      activeDatasourceId: "db-default",
-      enabledDatasourceIds: ["db-default"],
-      enabledKnowledgeIds: [],
-      enabledMcpServerIds: [],
-      enabledSkillIds: [],
-      mentioned: emptyPerRunSelection(),
-      fileIds: [],
-      pinnedPaths: [],
-      evidenceRefs: [],
-    });
+    const forwarded = forwardedPropsForResume();
     expect(
       buildAgentRunStatePatch(forwarded, {
         run_config: { activeLlmProfileId: "llm-1" },

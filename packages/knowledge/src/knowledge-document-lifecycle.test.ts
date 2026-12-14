@@ -2,12 +2,10 @@ import { createMetadataStore, createVerifiedTestIdentity } from "@datafoundry/me
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { EmbeddingService } from "./embedding-service.js";
 import { LocalKnowledgeService } from "./index.js";
-
-const roots: string[] = [];
 
 const embeddingConfig = {
   api_key: "test-key",
@@ -18,9 +16,12 @@ const embeddingConfig = {
 
 const createHarness = (embeddingService?: EmbeddingService) => {
   const root = mkdtempSync(join(tmpdir(), "knowledge-lifecycle-"));
-  roots.push(root);
   const metadataStore = createMetadataStore({
     database_path: join(root, "metadata.sqlite")
+  });
+  onTestFinished(() => {
+    metadataStore.close();
+    rmSync(root, { force: true, recursive: true });
   });
   const { userId, workspaceId } = createVerifiedTestIdentity(metadataStore);
   metadataStore.configResources.upsert({
@@ -44,12 +45,6 @@ const createHarness = (embeddingService?: EmbeddingService) => {
   });
   return { knowledge, metadataStore, root, userId };
 };
-
-afterEach(() => {
-  for (const root of roots.splice(0)) {
-    rmSync(root, { force: true, recursive: true });
-  }
-});
 
 describe("LocalKnowledgeService document lifecycle", () => {
   it("hard-deletes a document and cascades chunks, embeddings, and FTS rows", async () => {

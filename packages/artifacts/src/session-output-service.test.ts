@@ -3,17 +3,18 @@ import { createMetadataStore, createVerifiedTestIdentity } from "@datafoundry/me
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { SessionOutputService } from "./session-output-service.js";
 
-const roots: string[] = [];
-
 const createTestServices = () => {
   const root = mkdtempSync(join(tmpdir(), "session-output-service-"));
-  roots.push(root);
   const metadataStore = createMetadataStore({
     database_path: join(root, "metadata.sqlite")
+  });
+  onTestFinished(() => {
+    metadataStore.close();
+    rmSync(root, { force: true, recursive: true });
   });
   const { userId, workspaceId } = createVerifiedTestIdentity(metadataStore, {
     email: "user@example.com",
@@ -48,12 +49,6 @@ const createTestServices = () => {
     runId
   };
 };
-
-afterEach(() => {
-  for (const root of roots.splice(0)) {
-    rmSync(root, { force: true, recursive: true });
-  }
-});
 
 describe("SessionOutputService", () => {
   it("returns null for paths excluded from session outputs", async () => {

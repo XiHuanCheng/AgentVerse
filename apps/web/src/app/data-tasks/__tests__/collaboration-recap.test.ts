@@ -1,3 +1,4 @@
+import type { AssistantMessage } from "@ag-ui/core";
 import { describe, expect, it } from "vitest";
 import { createInitialLiveRun } from "../live-run-state";
 import {
@@ -36,14 +37,17 @@ describe("shouldShowCollaborationRecap", () => {
       displayText: "Plan approved",
       createdAt: 1,
     };
-    const message = {
+    const message: AssistantMessage = {
       id: "msg-1",
-      role: "assistant" as const,
-      toolCalls: [{ id: "tc-plan", function: { name: "submit_plan" } }],
+      role: "assistant",
+      toolCalls: [
+        { id: "tc-plan", type: "function", function: { name: "submit_plan", arguments: "{}" } },
+      ],
     };
-    const liveRun = {
+    const liveRun: LiveRun = {
+      ...createInitialLiveRun(),
       toolCalls: [{ id: "tc-plan", name: "submit_plan", status: "success" }],
-    } as LiveRun;
+    };
 
     expect(shouldShowCollaborationRecap(message, response, liveRun)).toBe(true);
   });

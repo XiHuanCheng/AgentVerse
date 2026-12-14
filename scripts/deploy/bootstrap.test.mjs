@@ -27,6 +27,12 @@ async function makeFakePath(binaries) {
     await writeFile(filePath, body, { mode: 0o755 });
     await chmod(filePath, 0o755);
   }
+  // A Windows drive letter would split the fixture directory in Bash's PATH.
+  if (process.platform === "win32") {
+    const converted = runBash(["-c", 'cygpath -u "$1"', "bash", dir]);
+    assert.equal(converted.status, 0, converted.stderr);
+    return converted.stdout.trim();
+  }
   return dir;
 }
 
@@ -71,21 +77,19 @@ test("Node 20 is rejected before CLI starts", async () => {
     sudo: "#!/bin/bash\nexit 1\n",
     id: "#!/bin/bash\necho 1000\n"
   });
+  // Start Bash with the host PATH, then isolate the commands under test.
   const script = `
 set -euo pipefail
-export PATH="${fakePath}:/bin"
+export PATH="$1:/bin"
 hash -r
 command -v node
 node --version
-source "${DEPLOY_SH}"
+source ./deploy.sh
 ensure_node_22 deploy --non-interactive
 echo SHOULD_NOT_REACH
 `;
-  const result = runBash(["-c", script], {
-    env: {
-      PATH: `${fakePath}:/bin`,
-      HOME: os.tmpdir()
-    },
+  const result = runBash(["-c", script, "bash", fakePath], {
+    env: { HOME: os.tmpdir() },
     input: ""
   });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
@@ -102,12 +106,9 @@ test("interactive Node installation prints repository and command, then asks onc
     id: "#!/bin/bash\necho 1000\n"
   });
   const result = runBash(
-    ["-c", `source "${DEPLOY_SH}"; install_node_22 deploy`],
+    ["-c", 'export PATH="$1:/bin:/usr/bin"; source ./deploy.sh; install_node_22 deploy', "bash", fakePath],
     {
-      env: {
-        PATH: `${fakePath}:/bin:/usr/bin`,
-        HOME: os.tmpdir()
-      },
+      env: { HOME: os.tmpdir() },
       input: "n\n"
     }
   );
@@ -126,12 +127,9 @@ test("--non-interactive never reads stdin and fails without root/passwordless su
     curl: "#!/usr/bin/env bash\necho unexpectedly-called >&2; exit 99\n"
   });
   const result = runBash(
-    ["-c", `source "${DEPLOY_SH}"; install_node_22 deploy --non-interactive; echo SHOULD_NOT_REACH`],
+    ["-c", 'export PATH="$1:/bin:/usr/bin"; source ./deploy.sh; install_node_22 deploy --non-interactive; echo SHOULD_NOT_REACH', "bash", fakePath],
     {
-      env: {
-        PATH: `${fakePath}:/bin:/usr/bin`,
-        HOME: os.tmpdir()
-      },
+      env: { HOME: os.tmpdir() },
       input: "y\ny\ny\n"
     }
   );

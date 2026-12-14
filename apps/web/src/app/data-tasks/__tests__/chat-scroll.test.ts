@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+/** @vitest-environment happy-dom */
+import { describe, expect, it, vi } from "vitest";
 import {
   findCopilotChatScrollContainer,
   restoreCopilotChatScrollTop,
@@ -13,33 +14,24 @@ import {
   setConversationScrollIntent,
 } from "../conversation-branch-scroll";
 
-function createScrollFixture() {
-  const content = {
-    dataset: { testid: "copilot-scroll-content" },
-    parentElement: null as HTMLElement | null,
-  } as unknown as HTMLElement;
+function createViewport(scrollHeight: number, clientHeight: number) {
+  const scroll = document.createElement("div");
+  scroll.style.overflowY = "auto";
+  Object.defineProperties(scroll, {
+    scrollHeight: { value: scrollHeight },
+    clientHeight: { value: clientHeight },
+  });
+  return scroll;
+}
 
-  const scrollCalls: ScrollToOptions[] = [];
-  const scroll = {
-    style: { overflowY: "auto", scrollBehavior: "" },
-    scrollTop: 0,
-    scrollHeight: 400,
-    scrollTo(options: ScrollToOptions) {
-      scrollCalls.push(options);
-      const { top } = options;
-      this.scrollTop = top ?? 0;
-    },
-    parentElement: null,
-  } as unknown as HTMLElement;
-
-  content.parentElement = scroll;
-  const root = {
-    querySelectorAll(selector: string) {
-      return selector === '[data-testid="copilot-scroll-content"]' ? [content] : [];
-    },
-  } as unknown as ParentNode;
-
-  return { root, scroll, scrollCalls };
+function createScrollFixture(scrollHeight = 400) {
+  const root = document.createElement("div");
+  const scroll = createViewport(scrollHeight, 300);
+  const content = document.createElement("div");
+  content.dataset.testid = "copilot-scroll-content";
+  scroll.append(content);
+  root.append(scroll);
+  return { root, scroll, content };
 }
 
 describe("chat scroll helpers", () => {
@@ -55,64 +47,33 @@ describe("chat scroll helpers", () => {
   });
 
   it("uses instant scroll even when the container has smooth scroll behavior", () => {
-    const { root, scroll, scrollCalls } = createScrollFixture();
+    const { root, scroll } = createScrollFixture();
+    const scrollTo = vi.spyOn(scroll, "scrollTo");
     scroll.style.scrollBehavior = "smooth";
 
     expect(scrollCopilotChatToBottom(root)).toBe(true);
     expect(scroll.scrollTop).toBe(scroll.scrollHeight);
-    expect(scrollCalls).toEqual([{ top: scroll.scrollHeight, behavior: "auto" }]);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenCalledWith({ top: scroll.scrollHeight, behavior: "auto" });
     expect(scroll.style.scrollBehavior).toBe("smooth");
   });
 
   it("skips hidden chat sessions when finding the active scroll container", () => {
-    const hiddenContent = {
-      dataset: { testid: "copilot-scroll-content" },
-      parentElement: null as HTMLElement | null,
-    } as unknown as HTMLElement;
-    const hiddenScroll = {
-      style: { overflowY: "auto", display: "none" },
-      parentElement: null,
-    } as unknown as HTMLElement;
-    hiddenContent.parentElement = hiddenScroll;
-
+    const { scroll: hiddenScroll } = createScrollFixture();
+    hiddenScroll.style.display = "none";
     const { scroll, root } = createScrollFixture();
-    const scopedRoot = {
-      querySelectorAll(selector: string) {
-        return selector === '[data-testid="copilot-scroll-content"]'
-          ? [hiddenContent, ...(root.querySelectorAll(selector) as unknown as HTMLElement[])]
-          : [];
-      },
-    } as unknown as ParentNode;
+    root.prepend(hiddenScroll);
 
-    expect(findCopilotChatScrollContainer(scopedRoot)).toBe(scroll);
+    expect(findCopilotChatScrollContainer(root)).toBe(scroll);
   });
 
   it("prefers the ancestor that actually scrolls over a non-scrolling overflow wrapper", () => {
-    const content = {
-      dataset: { testid: "copilot-scroll-content" },
-      parentElement: null as HTMLElement | null,
-    } as unknown as HTMLElement;
-    const innerOverflow = {
-      style: { overflowY: "auto" },
-      scrollHeight: 800,
-      clientHeight: 800,
-      parentElement: null as HTMLElement | null,
-    } as unknown as HTMLElement;
-    const scrollViewport = {
-      style: { overflowY: "auto" },
-      scrollHeight: 800,
-      clientHeight: 300,
-      parentElement: null,
-    } as unknown as HTMLElement;
-    content.parentElement = innerOverflow;
-    innerOverflow.parentElement = scrollViewport;
-    const root = {
-      querySelectorAll(selector: string) {
-        return selector === '[data-testid="copilot-scroll-content"]' ? [content] : [];
-      },
-    } as unknown as ParentNode;
+    const { root, scroll, content } = createScrollFixture(800);
+    const innerOverflow = createViewport(800, 800);
+    innerOverflow.append(content);
+    scroll.append(innerOverflow);
 
-    expect(findCopilotChatScrollContainer(root)).toBe(scrollViewport);
+    expect(findCopilotChatScrollContainer(root)).toBe(scroll);
   });
 
   it("retries scrolling until attempts are exhausted", () => {
@@ -140,12 +101,7 @@ describe("chat scroll helpers", () => {
   });
 
   it("restores a preserved scrollTop after branch switching", () => {
-    const { root, scroll } = createScrollFixture();
-    Object.assign(scroll, {
-      scrollTop: 0,
-      clientHeight: 300,
-      scrollHeight: 900,
-    });
+    const { root, scroll } = createScrollFixture(900);
 
     expect(restoreCopilotChatScrollTop(240, root)).toBe(true);
     expect(scroll.scrollTop).toBe(240);
@@ -153,23 +109,13 @@ describe("chat scroll helpers", () => {
 
   it("clamps preserved scrollTop to the new content height", () => {
     const { root, scroll } = createScrollFixture();
-    Object.assign(scroll, {
-      scrollTop: 0,
-      clientHeight: 300,
-      scrollHeight: 400,
-    });
 
     expect(restoreCopilotChatScrollTop(900, root)).toBe(true);
     expect(scroll.scrollTop).toBe(100);
   });
 
   it("retries restoring scrollTop until attempts are exhausted", () => {
-    const { root, scroll } = createScrollFixture();
-    Object.assign(scroll, {
-      scrollTop: 0,
-      clientHeight: 300,
-      scrollHeight: 900,
-    });
+    const { root, scroll } = createScrollFixture(900);
     const calls: number[] = [];
 
     const cancel = restoreCopilotChatScrollTopWithRetries({

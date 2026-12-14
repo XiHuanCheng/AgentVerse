@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
+import { createElement, type ComponentPropsWithoutRef, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("@copilotkit/react-core/v2", () => ({
@@ -9,7 +9,7 @@ vi.mock("@copilotkit/react-core/v2", () => ({
       components,
     }: {
       content: string;
-      components?: { a?: (props: { href?: string; children?: unknown }) => unknown };
+      components?: { a?: ComponentType<ComponentPropsWithoutRef<"a">> };
     }) => {
       const Link = components?.a;
       if (Link && content.includes("http")) {

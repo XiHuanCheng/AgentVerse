@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Attachment } from "@copilotkit/shared";
 import {
   buildMessageContent,
+  type ChatAttachment,
   createChatOnUpload,
   isAttachmentUnsupported,
   isImageMime,
@@ -14,11 +14,11 @@ function imageFile(): File {
 function csvFile(): File {
   return new File(["a,b\n1,2"], "data.csv", { type: "text/csv" });
 }
-function att(over: Partial<Attachment>): Attachment {
+function att(over: Partial<ChatAttachment>): ChatAttachment {
   return {
     id: "1",
     type: "image",
-    source: { type: "data", value: "x", mimeType: "image/png" } as Attachment["source"],
+    source: { type: "data", value: "x", mimeType: "image/png" },
     filename: "a.png",
     status: "ready",
     ...over,

@@ -125,7 +125,7 @@ describe("overview panel four-block plan", () => {
   it("shows all four overview blocks when run data is available", () => {
     const liveRun = buildLiveRunWithToolSequence();
     const runUsage = deriveRunUsage(liveRun);
-    const toolGroups = buildProcessToolGroups([...assistantMessagesWithTools], liveRun);
+    const toolGroups = buildProcessToolGroups(assistantMessagesWithTools, liveRun);
     const sections = overviewSectionPlan({
       hasToolDistribution: Object.keys(runUsage.toolCalls.byTool).length > 0,
     });

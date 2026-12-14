@@ -1,3 +1,4 @@
+import type { AssistantMessage, ToolCall } from "@ag-ui/core";
 import type { LiveRun } from "./live-run-state";
 import { createInitialLiveRun, reduceLiveRunEvent } from "./live-run-state";
 
@@ -277,32 +278,30 @@ export function buildLiveRunWithObservationWrappedSchema(): LiveRun {
   return run;
 }
 
+function toolCall(id: string, name: string): ToolCall {
+  return { id, type: "function", function: { name, arguments: "{}" } };
+}
+
 export const assistantMessagesWithParallelTools = [
   {
     id: "assistant-parallel",
     role: "assistant",
     content: "I'll inspect schema and list sources in parallel.",
-    toolCalls: [
-      { id: "tc-list", function: { name: "list_data_sources" } },
-      { id: "tc-schema", function: { name: "inspect_schema" } },
-    ],
+    toolCalls: [toolCall("tc-list", "list_data_sources"), toolCall("tc-schema", "inspect_schema")],
   },
-] as const;
+] satisfies AssistantMessage[];
 
 export const assistantMessagesWithTools = [
   {
     id: "assistant-1",
     role: "assistant",
     content: "I'll inspect the datasource first.",
-    toolCalls: [{ id: "tc-list", function: { name: "list_data_sources" } }],
+    toolCalls: [toolCall("tc-list", "list_data_sources")],
   },
   {
     id: "assistant-2",
     role: "assistant",
     content: "Schema looks good; running SQL next.",
-    toolCalls: [
-      { id: "tc-schema", function: { name: "inspect_schema" } },
-      { id: "tc-sql", function: { name: "run_sql_readonly" } },
-    ],
+    toolCalls: [toolCall("tc-schema", "inspect_schema"), toolCall("tc-sql", "run_sql_readonly")],
   },
-] as const;
+] satisfies AssistantMessage[];

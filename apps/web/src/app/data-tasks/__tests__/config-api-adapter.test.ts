@@ -22,7 +22,7 @@ afterEach(() => {
 describe("config api adapter", () => {
   it("does not add development auth headers to REST requests", async () => {
     process.env.NEXT_PUBLIC_CONFIG_API_URL = "";
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
       success: true,
       data: { "chat.fileUpload": true },
     }), { headers: { "Content-Type": "application/json" }, status: 200 }));
