@@ -1,4 +1,6 @@
 /** @vitest-environment happy-dom */
+import { statSync } from "node:fs";
+import { URL } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { catalog, localizedCopy } from "./data";
 import { makeDraft } from "./draft";
@@ -40,7 +42,7 @@ it("seeds Ruihe products, assets, tasks, listing strategies and alerts with vali
   expect(products).toHaveLength(12);
   expect(new Set(products.map(p => p.category))).toEqual(new Set(["furniture", "home", "rug", "mat"]));
   expect(tasks).toHaveLength(12);
-  expect(assets).toHaveLength(57);
+  expect(assets).toHaveLength(111);
   const assetIds = new Set(assets.map(a => a.id));
   expect(assetIds.size).toBe(assets.length);
   expect(assets.filter(a => a.kind === "clip").map(a => a.clipStart)).toEqual([42, 148, 286]);
@@ -50,6 +52,76 @@ it("seeds Ruihe products, assets, tasks, listing strategies and alerts with vali
   expect(alerts.every(a => strategies.some(s => s.id === a.strategyId))).toBe(true);
   expect([...state.favorites, ...strategies.flatMap(s => s.assetIds)].every(id => assetIds.has(id))).toBe(true);
   for (const task of tasks) expect(assetIds.has(task.result.id)).toBe(task.outcome === "done");
+});
+
+it("contains every product photo, detail, localized poster, video and copy with valid local downloads", () => {
+  const { assets } = present(seed(now, zh), zh);
+  const urls = new Set<string>();
+  for (const product of products) {
+    const items = assets.filter(a => a.productId === product.id);
+    const media = items.filter(a => a.kind === "product" || a.kind === "scene");
+    const expected = [
+      product.productUrl, product.imageUrl, `/marketing/${product.id}-detail.webp`,
+      ...["ja", "th", "vi", "en"].map(lang => `/marketing/${product.id}-poster-${lang}.webp`),
+    ];
+    expect(media.map(asset => asset.url).sort()).toEqual(expected.sort());
+    expect(media.every(asset => asset.poster === asset.url)).toBe(true);
+    for (const poster of media.filter(asset => asset.url.includes("-poster-"))) {
+      expect(poster.url).toContain(`-poster-${poster.language}.webp`);
+    }
+    expect(items.filter(a => a.kind === "video").map(a => a.url)).toEqual([product.videoUrl]);
+    const copy = items.filter(a => a.kind === "copy");
+    expect(copy).toHaveLength(1);
+    expect(copy[0].url).toBe("");
+    expect(copy[0].copy.trim()).not.toBe("");
+  }
+  for (const asset of assets) {
+    if (asset.kind !== "copy") urls.add(asset.url);
+    if (asset.poster) urls.add(asset.poster);
+  }
+  for (const url of urls) {
+    expect(url).toMatch(/^\/marketing\/[\w-]+\.(webp|mp4)$/);
+    const file = statSync(new URL("../../../../../public" + url, import.meta.url));
+    expect(file.isFile() && file.size > 0, url).toBe(true);
+  }
+});
+
+it("adds each newly approved output once even when it reuses a sample file", () => {
+  let state = seed(now, zh);
+  for (const [kind, variant] of [["image", "poster"], ["video", "feature"], ["copy", "points"]] as const) {
+    const before = present(state, zh).assets;
+    const id = "fresh-" + kind;
+    const input = draft("rug", { kind, variant, language: "vi" });
+    state = enqueue(state, input, id, now);
+    expect(present(state, zh).assets).toHaveLength(before.length);
+    state = approve(state, id, now + state.jobs[0].duration);
+    const after = present(state, zh).assets;
+    expect(after).toHaveLength(before.length + 1);
+    expect(after.filter(a => a.id === "asset-" + id)).toEqual([
+      expect.objectContaining({ productId: "rug", draft: expect.objectContaining({ kind, variant, language: "vi" }) }),
+    ]);
+    expect(approve(state, id, now + 10000)).toBe(state);
+  }
+});
+
+it("preserves old favorites, listing links and saved video references when seed outputs move into the catalog", () => {
+  const key = storageKey("legacy");
+  const oldId = "asset-RH-1265";
+  const newId = "poster-entry-en";
+  const original = seed(now, zh);
+  const state = enqueue(original, draft("entry", { kind: "video", referenceId: oldId }), "user-job", now);
+  state.favorites = [oldId, newId, "product-entry", "scene-entry"];
+  state.changes.entry = { assetIds: [oldId, "scene-entry"] };
+  localStorage.setItem(key, JSON.stringify(state));
+  const migrated = loadDemo(key, en);
+  expect(migrated.favorites).toEqual([newId, "product-entry", "scene-entry"]);
+  expect(migrated.changes.entry.assetIds).toEqual([newId, "scene-entry"]);
+  expect(migrated.draft?.referenceId).toBe(newId);
+  expect(migrated.jobs[0].draft.referenceId).toBe(newId);
+  const { assets, tasks } = present(migrated, en);
+  const entry = tasks.find(task => task.id === "RH-1265")!.result;
+  expect(entry.id).toBe(newId);
+  expect(assets.find(a => a.id === newId)).toMatchObject({ productId: "entry", url: entry.url, language: "en" });
 });
 
 it("keeps copy in the campaign language when switching UI locale", () => {

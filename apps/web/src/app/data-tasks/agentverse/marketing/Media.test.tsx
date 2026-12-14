@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Assets } from "./Assets";
 import { Tasks } from "./Tasks";
+import { approve, enqueue, present, seed } from "./service";
 import type { Asset, Draft, Status, Task, Workspace } from "./types";
 
 vi.mock("./media.module.css", () => ({ default: {} }));
@@ -59,25 +60,161 @@ function click(text: string) {
   act(() => button(text).click());
 }
 
-it("combines product search, asset type and favorites and supports resetting an empty search", () => {
-  act(() => root.render(<Assets w={w} close={close} />));
-  const input = host.querySelector("input")!;
+function gallery() {
+  const data = present(seed(0, w.t), w.t);
+  const favorites = data.assets.filter(a => a.productId === "rug" &&
+    (a.kind === "video" || (a.draft?.variant === "poster" && a.language === "th"))).map(a => a.id);
+  return { ...w, products: data.products, assets: data.assets, favorites };
+}
+
+function cards() {
+  return [...host.querySelectorAll("article")];
+}
+function search(text: string) {
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "地毯");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  return input;
+}
+function selectFilter(label: string, value: string) {
+  const field = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+  act(() => {
+    field.value = value;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(field.value).toBe(value);
+}
+function options(label: string) {
+  const row = host.querySelector(`[role="group"][aria-label="${label}"]`);
+  expect(row, label).not.toBeNull();
+  return [...row!.querySelectorAll("button")];
+}
+function filter(label: string, value: string) {
+  const choice = options(label).find(node => node.textContent === value);
+  expect(choice, label + " / " + value).toBeDefined();
+  act(() => choice!.click());
+  expect(options(label).filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.textContent)).toEqual([value]);
+}
+
+it("starts with videos, keeps the four libraries separate and exposes the filter rows", () => {
+  act(() => root.render(<Assets w={gallery()} close={close} />));
+  expect(button("视频素材").getAttribute("aria-pressed")).toBe("true");
+  expect(cards()).toHaveLength(12);
+  expect(options("视频类型").map(b => b.textContent)).toEqual(["全部", "种草内容", "转化口播", "爆款复刻", "投放素材"]);
+  expect(options("商品类型").map(b => b.textContent)).toEqual(["全部", "家具", "家居用品", "地毯", "地垫"]);
+  expect(options("爆款案例").map(b => b.textContent)).toEqual(["全部", "抖音爆款", "小红书爆款", "品牌案例", "热点复刻"]);
+  for (const row of ["家居风格", "适用场景"]) expect(options(row).length).toBeGreaterThan(1);
+  filter("视频类型", "种草内容");
+  expect(cards().length).toBeGreaterThan(0);
+  expect(cards().length).toBeLessThan(12);
+  click("图片素材");
+  expect(host.querySelector('[aria-label="视频类型"]')).toBeNull();
+  expect(cards()).toHaveLength(84);
+  for (const [name, count] of [["白底图", 12], ["场景图", 12], ["细节图", 12], ["营销海报", 48]] as const) {
+    filter("图片类型", name);
+    expect(cards()).toHaveLength(count);
+  }
+  click("营销文案");
+  expect(host.querySelector('[aria-label="图片类型"]')).toBeNull();
+  expect(cards()).toHaveLength(12);
+  click("直播切片");
+  expect(cards()).toHaveLength(3);
+  click("视频素材");
+  expect(cards()).toHaveLength(12);
+});
+
+it("combines product, scene and search, then clears an empty result within the current library", () => {
+  act(() => root.render(<Assets w={gallery()} close={close} />));
+  click("图片素材");
+  filter("图片类型", "营销海报");
+  filter("商品类型", "地毯");
+  expect(cards()).toHaveLength(8);
+  filter("适用场景", "客厅");
+  search("奶油风");
+  expect(cards()).toHaveLength(4);
+  expect(cards().every(card => card.textContent?.includes("奶油风"))).toBe(true);
   click("我的收藏");
-  expect(host.querySelectorAll("article")).toHaveLength(1);
-  click("柔软的绒面");
-  expect(w.viewAsset).toHaveBeenCalledWith("a2");
-  click("场景图片");
-  expect(host.querySelectorAll("article")).toHaveLength(0);
+  expect(cards()).toHaveLength(1);
+  const input = search("没有这样的商品");
+  expect(cards()).toHaveLength(0);
   click("清空筛选");
-  expect(host.querySelectorAll("article")).toHaveLength(3);
+  expect(button("图片素材").getAttribute("aria-pressed")).toBe("true");
+  expect(input.value).toBe("");
+  expect(button("我的收藏").getAttribute("aria-pressed")).toBe("false");
+  expect(cards()).toHaveLength(84);
+  filter("图片类型", "白底图");
+  click("重置");
+  expect(cards()).toHaveLength(84);
+});
+
+it("intersects home style, campaign, channel and language even when filter rows are collapsed", () => {
+  act(() => root.render(<Assets w={gallery()} close={close} />));
+  click("图片素材");
+  filter("图片类型", "营销海报");
+  filter("家居风格", "奶油暖调");
+  expect(cards()).toHaveLength(16);
+  filter("爆款案例", "小红书爆款");
+  expect(cards()).toHaveLength(8);
+  click("收起筛选");
+  expect(host.querySelector('[aria-label="家居风格"]')).toBeNull();
+  selectFilter("投放渠道", "Instagram");
+  expect(cards()).toHaveLength(4);
+  selectFilter("文案语言", "th");
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0].querySelector("img")?.getAttribute("src")).toBe("/marketing/rug-poster-th.webp");
+  click("展开筛选");
+  expect(options("爆款案例").find(item => item.getAttribute("aria-pressed") === "true")?.textContent).toBe("小红书爆款");
+  selectFilter("投放渠道", "TikTok");
+  expect(cards()).toHaveLength(0);
+  click("清空筛选");
+  expect(cards()).toHaveLength(84);
+  expect([...host.querySelectorAll("select")].map(item => item.value)).toEqual(["", ""]);
+});
+
+it("clears search and favorites on a library change and opens the selected poster as a matching draft", () => {
+  const workspace = gallery();
+  const poster = workspace.assets.find(a => a.productId === "rug" && a.draft?.variant === "poster" && a.language === "th")!;
+  act(() => root.render(<Assets w={workspace} close={close} />));
+  click("我的收藏");
+  search("奶油风");
+  expect(cards()).toHaveLength(1);
+  click("图片素材");
+  expect(cards()).toHaveLength(84);
+  expect(button("我的收藏").getAttribute("aria-pressed")).toBe("false");
+  click("我的收藏");
+  expect(cards()).toHaveLength(1);
+  act(() => cards()[0].querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
+  expect(w.viewAsset).toHaveBeenCalledWith(poster.id);
+  act(() => root.render(<Assets w={workspace} assetId={poster.id} close={close} />));
+  expect(host.querySelector("dialog a[download]")?.getAttribute("href")).toBe(poster.url);
+  click("做同款");
+  expect(w.create).toHaveBeenCalledWith(expect.objectContaining({
+    kind: "image", variant: "poster", language: "th", productId: "rug", referenceId: poster.id,
+    channel: poster.channel, prompt: poster.prompt,
+  }));
+});
+
+it("shows newly approved content only in its own section and keeps the selected type filter active", () => {
+  const fresh = enqueue(seed(0, w.t), { ...draft, variant: "detail", prompt: "高低绒纹近景" }, "new-detail", 0);
+  const renderState = (state: typeof fresh) => {
+    const { assets, products } = present(state, w.t);
+    act(() => root.render(<Assets w={{ ...w, assets, products }} close={close} />));
+  };
+  renderState(fresh);
+  click("图片素材");
+  filter("图片类型", "细节图");
+  expect(cards()).toHaveLength(12);
+  renderState(approve(fresh, "new-detail", fresh.jobs[0].duration));
+  expect(cards()).toHaveLength(13);
+  click("视频素材");
+  expect(cards()).toHaveLength(12);
 });
 
 it("opens the saved creative prompt in the studio and preserves the language and strategy", () => {
   act(() => root.render(<Assets w={w} assetId={image.id} close={close} />));
+  expect(button("图片素材").getAttribute("aria-pressed")).toBe("true");
   click("做同款");
   expect(w.create).toHaveBeenCalledWith(expect.objectContaining({
     productId: image.productId, referenceId: image.id, prompt: image.prompt,

@@ -30,8 +30,45 @@
 .empty { min-height: 240px; gap: 14px; font-size: 14px; color: #656d79; }
 .fallback { width: 100%; height: 100%; min-height: 100px; gap: 8px; font-size: 12px; color: #5d6470; }
 
+/* Library navigation and facets share the content width, including with the sidebar open. */
+.libraries, .libraries button, .facet, .facet strong, .facet div, .fold {
+  display: flex; align-items: center;
+}
+.libraries { gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.libraries button {
+  gap: 7px; white-space: nowrap; padding: 9px 14px; min-height: 38px; border-radius: 10px;
+  font-size: 14px; font-weight: 550; color: #56616d; background: #f5f6f8;
+}
+.libraries span { font-size: 12px; font-weight: 500; color: #727d8a; }
+.libraries button:hover { background: #eceef2; }
+.libraries button[aria-pressed=true] { background: #d84c11; color: white; }
+.libraries button[aria-pressed=true] span { color: #ffefe5; }
+.libraries .saved { margin-left: auto; background: white; border: 1px solid #e3e6eb; font-size: 13px; }
+.libraries .saved[aria-pressed=true] { border-color: #ffceae; color: #b43f0d; background: #fff3ea; }
+.facets {
+  padding: 3px 20px; border-radius: 14px; border: 1px solid #ebe5df;
+  background: radial-gradient(ellipse 430px 170px at 0 0, #fff6eb, transparent), #fff;
+}
+.facet { padding: 10px 0; gap: 10px; font-size: 13px; }
+.facet + .facet { border-top: 1px solid #eff0f2; }
+.facet strong { flex: 0 0 max(7em, 10%); gap: 9px; font-size: 14px; font-weight: 600; }
+.facet strong::before { content: ""; width: 4px; height: 14px; border-radius: 4px; background: #f57936; }
+.facet div { flex-wrap: wrap; gap: 6px 10px; }
+.facet button {
+  padding: 5px 16px; border: 1px solid transparent; border-radius: 20px; color: #414b56;
+  background: #f5f6f8; line-height: 1.45; font-weight: 500;
+}
+.facet button:hover { background: #ffefe5; color: #a33a11; }
+.facet button[aria-pressed=true] { color: #b7410e; background: #fff0e6; border-color: #ffbc92; font-weight: 600; }
+.fold { gap: 4px; color: #56616d; padding: 6px; white-space: nowrap; }
+.fold:hover { color: #b53d0c; }
+.fold[aria-expanded=false] svg { transform: rotate(180deg); }
+
 /* Keep whole cards in one column as the workspace resizes. */
 .gallery { columns: 212px 6; column-gap: 16px; }
+.gallery[data-masonry=false] {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(208px, 100%), 1fr));
+}
 .tile {
   display: inline-block; vertical-align: top; position: relative; width: 100%;
   margin-block-end: 21px; break-inside: avoid;
@@ -41,7 +78,14 @@
   display: block; position: relative; border-radius: 12px; overflow: hidden; background: #f5f3ef;
   aspect-ratio: 4 / 3; box-shadow: inset 0 0 0 1px #00000008;
 }
-.cover[data-kind=product] { aspect-ratio: 1; }
+.cover[data-variant=white], .cover[data-variant=scene] { aspect-ratio: 1; }
+.cover[data-variant=white] { border: 1px solid #eef0f2; }
+.play {
+  position: absolute; inset: 0; margin: auto; display: grid; place-items: center; padding-left: 2px;
+  width: 44px; height: 44px; border-radius: 50%; border: 1px solid #ffffffa6;
+  color: white; background: #231b1369; backdrop-filter: blur(5px);
+}
+.card:hover .play { background: #ce4b17e6; }
 .cover[data-kind=product] img { object-fit: contain; }
 .cover[data-kind=video], .cover[data-kind=clip] { aspect-ratio: 4 / 5; }
 .cover img, .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -143,6 +187,13 @@
 .error { line-height: 1.65; padding: 12px; border-radius: 9px; }
 
 @container marketing (max-width: 745px) {
+  .libraries { gap: 5px; }
+  .libraries button { font-size: 13px; gap: 5px; padding-inline: 9px; }
+  .facets { padding-inline: 12px; }
+  .facet strong { flex-basis: 6.5em; align-self: flex-start; min-height: 30px; font-size: 13px; }
+  .facet div { gap: 6px; }
+  .facet button { padding-inline: 11px; }
+  .gallery[data-masonry=false] { grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); }
   .toolbar { gap: 5px; }
   .toolbar button { padding-inline: 10px; }
   .search { flex-basis: 100%; max-width: none; }
@@ -153,6 +204,10 @@
   .gallery { columns: 170px 3; column-gap: 12px; }
 }
 @container marketing (max-width: 580px) {
+  .libraries .saved { margin-left: 0; }
+  .facet { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .facet strong { flex-basis: auto; min-height: auto; }
+  .facet button { font-size: 12px; }
   .columns { display: none; }
   .row:first-of-type { border-top: none; }
   .row { grid-template-columns: minmax(0, 1fr) auto; }

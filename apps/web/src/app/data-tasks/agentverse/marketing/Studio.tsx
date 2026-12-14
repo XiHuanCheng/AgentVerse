@@ -59,7 +59,7 @@ export function Studio({ w }: { w: Workspace }) {
   const product = w.products.find(item => item.id === d.productId) ?? w.products[0];
   const source = w.assets.find(asset => asset.id === d.referenceId && asset.productId === product.id);
   const pictures = w.assets.filter(asset => asset.productId === product.id && (asset.kind === "product" || asset.kind === "scene"));
-  const original = pictures.find(asset => asset.kind === "product" && asset.url === product.productUrl && !asset.draft);
+  const original = pictures.find(asset => asset.kind === "product" && asset.url === product.productUrl && asset.id === "product-" + product.id);
   const references = pictures.filter(asset => asset !== original);
   if (source && !pictures.includes(source)) references.unshift(source);
   const suggestion = makeDraft(product, { ...d, prompt: undefined, shots: undefined }, t);
@@ -200,7 +200,7 @@ export function Studio({ w }: { w: Workspace }) {
             <button type="button" key={asset.id} title={asset.title} aria-label={asset.title} aria-pressed={source === asset}
               onClick={() => w.setDraft({ ...d, referenceId: asset.id })}>
               <img src={asset.poster || asset.url || product.imageUrl} alt="" />
-              <span>{asset.title}</span>
+              <span>{asset.draft ? variantLabel(asset.draft, t) + (asset.draft.variant === "poster" ? " · " + languageLabel(asset.language, t) : "") : asset.title}</span>
               {source === asset && <Check size={14} />}
             </button>)}
         </div>
