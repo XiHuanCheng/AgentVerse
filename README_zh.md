@@ -1,6 +1,6 @@
 # AgentVerse · 跨境电商一站式工作台
 
-AgentVerse 将通用对话、内容营销和经营分析放在同一个工作区。DataLab 是其中的数据分析模块。完整的功能导览、演示视频、技术栈和启动命令见 [AgentVerse 项目首页](README.md)。
+在 AgentVerse 里，你可以用「新对话」起草海外询盘回复、翻译商品文案，也可以在 DataLab 里查询订单、分析退款、复盘店铺表现。完整的功能导览、演示视频、技术栈和启动命令见 [AgentVerse 项目首页](README.md)。
 
 ## 开始使用
 
