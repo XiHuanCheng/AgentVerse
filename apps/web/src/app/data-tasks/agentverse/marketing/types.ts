@@ -1,5 +1,7 @@
 import type { Translate } from "../previews/shared";
 export type { Translate };
+import type { Tier } from "./selection";
+export type Vote = "up" | "down";
 export type Kind = "image" | "video" | "copy";
 export type AssetKind = "product" | "scene" | "video" | "copy" | "clip";
 export type Language = "ja" | "vi" | "th" | "en";
@@ -11,9 +13,12 @@ export interface Product {
   productUrl: string; videoUrl: string; sellingPoint: string; stock: number;
 }
 // The original workbench's shot and storyboard fields are kept editable.
-export interface Shot { title: string; prompt: string; caption: string; seconds: number }
+export interface Shot { title: string; prompt: string; caption: string; seconds: number; reviewed?: boolean }
 export interface Draft {
   productId: string; kind: Kind; variant: string; channel: string; language: Language;
+  messages?: { request: string; reply: string; vote?: Vote }[];
+  spec?: string; boardId?: string; sellingPoint?: string; copyText?: string;
+  videoReferenceId?: string; referenceFormat?: string; shotCount?: 5 | 6; boardKey?: string;
   prompt: string; style: string; shots: Shot[]; referenceId?: string; strategyId?: string; alertId?: string; redoId?: string;
 }
 export type Status = "queued" | "running" | "review" | "done" | "failed";
@@ -22,11 +27,13 @@ export interface Task {
   status: Status; progress: number; title: string; result: Asset;
 }
 export interface Asset {
+  feedbackId?: string;
   id: string; productId: string; title: string; kind: AssetKind; channel: string; language: Language;
   url: string; poster: string; prompt: string; copy: string; clipStart?: number; draft?: Draft;
 }
 export type Stage = "pending" | "making" | "ready" | "listed" | "fix" | "rejected";
 export interface Strategy {
+  tier?: Tier; stock?: number; sku?: string; spec?: string;
   id: string; productId: string; market: string; channel: string; language: Language;
   reason: string; point: string; price: string; offer: string; stage: Stage; assetIds: string[];
 }
@@ -38,6 +45,7 @@ export interface Alert {
 export interface Workspace {
   t: Translate; products: Product[]; assets: Asset[]; tasks: Task[]; strategies: Strategy[]; alerts: Alert[];
   favorites: string[]; draft: Draft;
+  feedback?: Record<string, Vote>; rate?(id: string, vote: Vote): void;
   setDraft(next: Draft): void;
   create(input: Partial<Draft>): void;
   submit(draft: Draft): void;

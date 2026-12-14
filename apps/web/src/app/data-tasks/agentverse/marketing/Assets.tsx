@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { AlignLeft, ChevronUp, Clapperboard, Heart, Images, Play, RotateCcw, Scissors, WandSparkles } from "lucide-react";
+import { Feedback } from "./Feedback";
 import { styles, variantLabel, variants } from "./draft";
 import { channelAliases, channelLabel, channels, languageLabel } from "./data";
-import { AnimateImage, DownloadAsset, Drawer, Empty, Preview, PreviewImage, SearchBox } from "./MediaPreview";
+import { AnimateImage, DownloadAsset, Drawer, Empty, Preview, PreviewImage, SearchBox, UseCopy } from "./MediaPreview";
 import type { Asset, Category, Language, Scene, Translate, Workspace } from "./types";
 import css from "./media.module.css";
 
@@ -111,17 +112,23 @@ function AssetDetails({ asset, w, close }: { asset: Asset; w: Workspace; close()
     kind: image ? "image" : asset.kind === "copy" ? "copy" : "video",
     variant: asset.draft?.variant ?? (asset.kind === "product" ? "white" : undefined),
     referenceId: image ? asset.id : asset.draft?.referenceId, strategyId: asset.draft?.strategyId,
-    style: asset.draft?.style, prompt: asset.prompt || undefined, shots: asset.draft?.shots,
+    style: asset.draft?.style, prompt: asset.prompt || undefined,
+    copyText: asset.kind === "copy" ? asset.copy : asset.draft?.copyText, sellingPoint: asset.draft?.sellingPoint,
+    shotCount: asset.draft?.shotCount,
+    videoReferenceId: asset.id.startsWith("video-") ? asset.id : asset.draft?.videoReferenceId,
+    referenceFormat: asset.id.startsWith("video-") ? asset.draft?.variant : asset.draft?.referenceFormat,
   });
   return <Drawer title={asset.title} close={close} t={t} actions={<>
     <Favorite asset={asset} w={w} />
     <DownloadAsset asset={asset} t={t} />
+    <UseCopy asset={asset} w={w} />
     <AnimateImage asset={asset} w={w} />
     <button type="button" className={css.primary} onClick={create}>
       <WandSparkles size={15} aria-hidden />{t("做同款", "Create similar")}
     </button>
   </>}>
     <Preview asset={asset} t={t} autoPlay />
+    <Feedback w={w} id={asset.feedbackId ?? asset.id} label={t("对这条素材满意吗？", "How is this asset?")} />
     {asset.kind === "clip" && <ClipTimeline asset={asset} w={w} />}
     <dl className={css.facts}>
       <div><dt>{t("关联商品", "Product")}</dt><dd>{product?.name ?? asset.productId}</dd></div>

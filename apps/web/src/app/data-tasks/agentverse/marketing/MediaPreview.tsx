@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, Film, ImageOff, Search, X } from "lucide-react";
+import { Download, Film, Image as ImageIcon, ImageOff, Search, X } from "lucide-react";
 import type { Asset, Draft, Translate, Workspace } from "./types";
 import css from "./media.module.css";
 
@@ -100,10 +100,28 @@ export function DownloadAsset({ asset, t }: { asset: Asset; t: Translate }) {
   </a>;
 }
 
+export function UseCopy({ asset, w }: { asset: Asset; w: Workspace }) {
+  if (asset.kind !== "copy") return null;
+  const create = (kind: "image" | "video") => w.create({
+    kind, productId: asset.productId, channel: asset.channel, language: asset.language,
+    strategyId: asset.draft?.strategyId, spec: asset.draft?.spec, sellingPoint: asset.draft?.sellingPoint,
+    style: asset.draft?.style, copyText: asset.copy,
+  });
+  return <>
+    <button type="button" className={css.btn} onClick={() => create("image")}>
+      <ImageIcon size={14} aria-hidden />{w.t("用文案做图", "Create image")}
+    </button>
+    <button type="button" className={css.btn} onClick={() => create("video")}>
+      <Film size={14} aria-hidden />{w.t("用文案做视频", "Create video")}
+    </button>
+  </>;
+}
+
 export function AnimateImage({ asset, w }: { asset: Asset; w: Workspace }) {
   if (asset.kind !== "product" && asset.kind !== "scene") return null;
   return <button type="button" className={css.btn} onClick={() => w.create({
     productId: asset.productId, channel: asset.channel, language: asset.language,
-    kind: "video", variant: "animate", referenceId: asset.id, strategyId: asset.draft?.strategyId, style: asset.draft?.style,
+    kind: "video", variant: "animate", referenceId: asset.id, strategyId: asset.draft?.strategyId, spec: asset.draft?.spec, style: asset.draft?.style,
+    copyText: asset.draft?.copyText, sellingPoint: asset.draft?.sellingPoint,
   })}><Film size={14} aria-hidden />{w.t("图生视频", "Image to video")}</button>;
 }

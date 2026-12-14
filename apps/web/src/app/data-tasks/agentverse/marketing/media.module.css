@@ -157,6 +157,13 @@
 .track button:hover, .track button[aria-pressed=true] { background: #e85619; }
 .axis { display: flex; justify-content: space-between; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
 
+.feedback { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: #636e7a; font-size: 12px; }
+.feedback span { margin-right: auto; }
+.feedback button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #e6e8ed; font-size: 12px; border-radius: 8px; padding: 6px 10px; }
+.feedback button:hover { background: #f7f8fa; }
+.feedback button[aria-pressed=true] { color: #087054; background: #e9f7f1; border-color: #9cdcc6; }
+.feedback button:last-child[aria-pressed=true] { color: #b02f2c; background: #fff1ee; border-color: #f4bfb7; }
+
 .jobs { border: 1px solid #e6e8ed; border-radius: 12px; font-size: 13px; overflow: hidden; }
 .row, .columns {
   display: grid; grid-template-columns: minmax(0, 1fr) 15% 15% 110px 82px;

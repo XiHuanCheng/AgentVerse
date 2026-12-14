@@ -3,13 +3,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createClientId } from "../../data-task-state";
 import { CheckCircle2, RotateCcw, X } from "lucide-react";
+import { ListingFlow, type ListingStep } from "./ListingFlow";
 import { Assets } from "./Assets";
 import { Studio } from "./Studio";
 import { Tasks } from "./Tasks";
-import { Listings } from "./Listings";
 import { Alerts } from "./Alerts";
 import { Overview } from "./Overview";
-import { makeDraft } from "./draft";
+import { makeDraft, readyForVideo } from "./draft";
 import { channelLabel } from "./data";
 import * as demo from "./service";
 import type { Draft, Stage, Status, Tab, Translate, Workspace } from "./types";
@@ -17,7 +17,7 @@ import css from "./marketing.module.css";
 
 export type Route =
   | { tab: "tasks"; id?: string; filter?: Status | "active" }
-  | { tab: "listings"; id?: string; filter?: Stage }
+  | { tab: "listings"; id?: string; filter?: Stage; step?: ListingStep; batch?: string[] }
   | { tab: "alerts"; id?: string; filter?: "active" }
   | { tab: "overview" | "studio" | "assets"; id?: string };
 
@@ -27,6 +27,7 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
   const [state, update] = useState(() => demo.loadDemo(key, t));
   const [unavailable, setUnavailable] = useState(false);
   const [route, go] = useState<Route>({ tab: "overview" });
+  const step = route.tab === "listings" ? route.step ?? "pick" : undefined;
   const confirmReset = useRef<HTMLDialogElement>(null);
   const [notice, notify] = useState("");
   const [now, setNow] = useState(Date.now);
@@ -52,11 +53,14 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
     const timer = window.setTimeout(() => notify(""), 3200);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [route.tab]);
+  useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [route.tab, step]);
 
   function create(input: Partial<Draft>) {
     const product = products.find(p => p.id === input.productId) ?? products[0];
     const draft = makeDraft(product, input, t);
+    if (draft.kind === "video") {
+      draft.shots = draft.shots.map(shot => ({ ...shot, reviewed: false }));
+    }
     update(s => ({ ...s, draft }));
     go({ tab: "studio" });
   }
@@ -73,13 +77,20 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
       strategyId: strategy.id, alertId, prompt: alert.advice + " " + strategy.point });
   }
   function run(draft: Draft, taskId = createClientId("marketing")) {
+    if (draft.kind === "video" && !readyForVideo(draft)) {
+      create({ ...draft, redoId: taskId });
+      notify(t("请先生成并审核分镜", "Generate and review the shots first"));
+      return;
+    }
     const time = Date.now();
     setNow(time);
     update(s => demo.enqueue(s, draft, taskId, time));
     go({ tab: "tasks", id: taskId });
   }
   const w: Workspace = {
-    ...data, t, tasks, favorites: state.favorites, draft: state.draft ?? makeDraft(products[0], {}, t),
+    ...data, t, tasks, favorites: state.favorites, draft: state.draft ?? makeDraft(products[0], { kind: "copy" }, t),
+    feedback: state.feedback,
+    rate: (key, vote) => update(s => demo.rate(s, key, vote)),
     setDraft: draft => update(s => ({ ...s, draft })),
     create,
     submit: draft => run(draft, draft.redoId),
@@ -97,9 +108,15 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
       update(s => demo.accept(s, strategy));
       const { productId, language, channel, point, offer, market } = strategy;
       const name = products.find(p => p.id === productId)!.name;
-      create({ strategyId: strategy.id, productId, language, channel,
-        prompt: t(`为${market}市场的 ${channelLabel(channel, t)} 制作${name}素材，突出${point}。活动方案为${offer}，采用自然光家居场景。`,
-          `Create ${name} content for ${channelLabel(channel, t)} in ${market}. Highlight ${point}. Offer: ${offer}. Use natural light.`) });
+      const copy = strategy.assetIds.map(id => data.assets.find(asset => asset.id === id && asset.kind === "copy")).find(Boolean);
+      if (strategy.stage === "making" && state.draft?.strategyId === strategy.id && state.draft.kind === "video") {
+        go({ tab: "studio" });
+        return;
+      }
+      create({ strategyId: strategy.id, productId, language, channel, sellingPoint: point, spec: strategy.spec,
+        kind: copy ? "image" : "copy", copyText: copy?.copy,
+        prompt: t(`为${market}市场的 ${channelLabel(channel, t)} 制作${name}${copy ? "商品图" : "本地化文案"}，突出${point}。活动方案为${offer}，结合真实家居使用场景。`,
+          `Create ${copy ? "a product image" : "localized copy"} for ${name} on ${channelLabel(channel, t)} in ${market}. Highlight ${point}. Offer: ${offer}. Use natural light.`) });
     },
     reject: strategyId => update(s => demo.reject(s, strategyId)),
     publish(strategyId) {
@@ -140,7 +157,7 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
     <dialog ref={confirmReset} className={css.reset} aria-label={t("重置演示", "Reset demo")}>
       <form method="dialog">
         <h2>{t("重置演示数据？", "Reset demo data?")}</h2>
-        <p>{t("这会清除当前账号在本机的营销演示进度、任务和收藏，恢复初始示例。", "This replaces this account’s local marketing progress, tasks and favorites with the initial samples.")}</p>
+        <p>{t("这会清除当前账号在本机的选品、策略、草稿、任务、收藏和评价，恢复初始示例。", "This replaces this account’s local marketing progress, tasks and favorites with the initial samples.")}</p>
         <button type="submit">{t("取消", "Cancel")}</button>
         <button type="submit" onClick={() => {
           const time = Date.now();
@@ -158,7 +175,13 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
         {route.tab === "assets" && <Assets w={w} assetId={route.id} close={close} />}
         {route.tab === "studio" && <Studio w={w} />}
         {route.tab === "tasks" && <Tasks w={w} taskId={route.id} filter={route.filter} close={close} />}
-        {route.tab === "listings" && <Listings w={w} strategyId={route.id} filter={route.filter} close={close} />}
+        {route.tab === "listings" && <ListingFlow w={w} route={route} go={go} close={close}
+          add={picks => {
+            update(s => demo.addPicks(s, picks));
+            const n = Object.keys(picks).length;
+            notify(t("已生成 " + n + " 条上品策略，请审核", n + " strategies ready for review"));
+            go({ tab: "listings", step: "strategy", batch: Object.keys(picks) });
+          }} />}
         {route.tab === "alerts" && <Alerts w={w} alertId={route.id} filter={route.filter} close={close} />}
       </div>
     </div>

@@ -1,58 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, RotateCcw, Sparkles } from "lucide-react";
-import { channelLabel, channelOptions, languageLabel, localizedCopy } from "./data";
-import { makeDraft, styles, variantLabel, variants } from "./draft";
+import { CreativeChat } from "./CreativeChat";
+import { VideoReferences } from "./VideoReferences";
+import { VideoBoard } from "./VideoBoard";
+import { ArrowRight, Check, Clapperboard, FileText, Image as ImageIcon, RotateCcw, Sparkles } from "lucide-react";
+import { channelLabel, channelOptions, languageLabel } from "./data";
+import { draftCopy, makeDraft, styles, variantLabel, variants } from "./draft";
 import { imageOutput } from "./imageOutput";
-import { PreviewImage, SampleVideo } from "./MediaPreview";
+import { PreviewImage } from "./MediaPreview";
 import type { Draft, Kind, Language, Workspace } from "./types";
 import css from "./studio.module.css";
 
 const languages: Language[] = ["ja", "vi", "th", "en"];
-
-// Adapted from the workbench's three editable five-second shots.
-function Storyboard({ w, reset }: { w: Workspace; reset: () => void }) {
-  const { t, draft: d } = w;
-  const [openShot, setOpenShot] = useState<number | null>(null);
-  function editShot(index: number, key: "title" | "caption" | "prompt", value: string) {
-    const shots = d.shots.map((shot, i) => index === i ? { ...shot, [key]: value } : shot);
-    w.setDraft({ ...d, shots });
-  }
-
-  return <section className={css.stack}>
-    <div className={css.line}>
-      <strong>{t("视频分镜", "Storyboard")} <small>{t("3 个镜头 · 15 秒", "3 shots · 15 s")}</small></strong>
-      <button className={css.link} type="button" onClick={reset}>
-        <RotateCcw size={13} />{t("重置分镜", "Reset shots")}
-      </button>
-    </div>
-    <div className={css.shots}>
-      {d.shots.map((shot, index) => {
-        const open = openShot === index;
-        return <div key={index}>
-          <button type="button" className={css.shot} aria-expanded={open} onClick={() => setOpenShot(open ? null : index)}>
-            <span>{String(index * 5).padStart(2, "0")}–{String((index + 1) * 5).padStart(2, "0")}s</span>
-            <strong>{shot.title.trim() || t("未命名镜头", "Untitled")}</strong>
-            <span lang={d.language} title={shot.caption}>{shot.caption}</span>
-            <ChevronDown size={15} />
-          </button>
-          {open && <div className={css.editor}>
-            <label>{t("镜头名称", "Shot name")}
-              <input value={shot.title} maxLength={50} onChange={e => editShot(index, "title", e.target.value)} />
-            </label>
-            <label>{languageLabel(d.language, t)}{t("字幕", " caption")}
-              <input lang={d.language} value={shot.caption} maxLength={200} onChange={e => editShot(index, "caption", e.target.value)} />
-            </label>
-            <label>{t("画面提示词", "Shot prompt")}
-              <textarea value={shot.prompt} rows={3} maxLength={1500} onChange={e => editShot(index, "prompt", e.target.value)} />
-            </label>
-          </div>}
-        </div>;
-      })}
-    </div>
-  </section>;
-}
 
 export function Studio({ w }: { w: Workspace }) {
   const { t, draft: d } = w;
@@ -64,32 +23,26 @@ export function Studio({ w }: { w: Workspace }) {
   if (source && !pictures.includes(source)) references.unshift(source);
   const suggestion = makeDraft(product, { ...d, prompt: undefined, shots: undefined }, t);
   const options = [
+    { kind: "copy", name: t("文案生成", "Copy"), icon: FileText },
     { kind: "image", name: t("图片生成", "Image"), icon: ImageIcon },
     { kind: "video", name: t("视频生成", "Video"), icon: Clapperboard },
-    { kind: "copy", name: t("文案生成", "Copy"), icon: FileText },
   ] as const;
   const action = { image: t("生成图片", "Generate image"), video: t("生成视频", "Generate video"), copy: t("生成文案", "Generate copy") }[d.kind];
   const variant = variantLabel(d, t);
-  const invalidShot = d.shots.findIndex(shot => !shot.title.trim() || !shot.prompt.trim());
+  const plan = w.strategies?.find(s => s.id === d.strategyId);
+  const copy = draftCopy(d);
   const warning = !d.prompt.trim() ? t("请填写创作提示词", "Enter a prompt")
-    : invalidShot !== -1 ? t(`请补全第 ${invalidShot + 1} 个镜头的名称和提示词`, `Complete the name and prompt for shot ${invalidShot + 1}`) : "";
+    : d.kind === "copy" && !copy.trim() ? t("请填写本地化文案", "Enter localized copy") : "";
   const origin = d.redoId ? t("任务重做", "Revision") : d.alertId ? t("预警优化", "Alert follow-up")
     : d.strategyId ? t("上品策略", "Listing strategy") : "";
   const image = imageOutput(product, d.variant, d.language);
 
-  // Regenerate template fields without overwriting a manually edited prompt or shot.
   function configure(changes: Partial<Draft>) {
-    const next = makeDraft(product, { ...d, ...changes, prompt: undefined, shots: undefined }, t);
-    if (d.prompt !== suggestion.prompt && (d.kind === next.kind || d.strategyId || d.alertId)) next.prompt = d.prompt;
-    if (d.kind === "video" && next.kind === "video") {
-      next.shots = next.shots.map((shot, i) => {
-        const current = d.shots[i];
-        const before = suggestion.shots[i];
-        const keep = (key: "prompt" | "title" | "caption") =>
-          current[key] === before[key] ? shot[key] : current[key];
-        return { ...shot, title: keep("title"), caption: keep("caption"), prompt: keep("prompt") };
-      });
-    }
+    const formatChanged = changes.variant && changes.variant !== d.variant;
+    const resetText = (changes.language && changes.language !== d.language) || (d.kind === "copy" && formatChanged);
+    const copyText = resetText ? undefined : d.kind === "copy" && changes.kind ? copy.trim() || undefined : d.copyText;
+    const next = makeDraft(product, { ...d, ...changes, copyText, prompt: undefined }, t);
+    if (d.prompt !== suggestion.prompt && (d.kind === next.kind || d.alertId)) next.prompt = d.prompt;
     w.setDraft(next);
   }
   function switchKind(kind: Kind) {
@@ -106,18 +59,43 @@ export function Studio({ w }: { w: Workspace }) {
     configure({ kind: "video", variant: "animate", referenceId: reference?.id });
   }
 
-  return <div className={css.studio}>
+  const referencesPanel = (
+      <div className={css.stack}>
+        <div className={css.line}>
+          <strong>{t("商品参考图", "Product reference")}</strong>
+          {source && <button className={css.link} type="button" onClick={() => w.viewAsset(source.id)}>{t("查看原素材", "View source")}<ArrowRight size={14} /></button>}
+        </div>
+        <div className={css.refs}>
+          <button type="button" aria-pressed={!source || source === original} onClick={() => w.setDraft({ ...d, referenceId: original?.id })}>
+            <img src={product.productUrl} alt="" />
+            {t("商品原图", "Original")}
+          </button>
+          {references.map(asset =>
+            <button type="button" key={asset.id} title={asset.title} aria-label={asset.title} aria-pressed={source === asset}
+              onClick={() => w.setDraft({ ...d, referenceId: asset.id })}>
+              <img src={asset.poster || asset.url || product.imageUrl} alt="" />
+              <span>{asset.draft ? variantLabel(asset.draft, t) + (asset.draft.variant === "poster" ? " · " + languageLabel(asset.language, t) : "") : asset.title}</span>
+              {source === asset && <Check size={14} />}
+            </button>)}
+        </div>
+      </div>
+  );
+
+  return <div className={css.studio} data-video={d.kind === "video"}>
     <form className={css.panel} onSubmit={event => {
       event.preventDefault();
-      if (!warning) w.submit(d);
+      if (!warning && d.kind !== "video") w.submit(d.kind === "copy" ? { ...d, copyText: copy.trim() } : d);
     }}>
       <div className={css.mode} role="group" aria-label={t("创作类型", "Content type")}>
         {options.map(({ kind, name, icon: Icon }) =>
-          <button type="button" key={kind} aria-pressed={kind === d.kind} disabled={d.alertId === "compliance" && kind !== "copy"} onClick={() => switchKind(kind)}>
+          <button type="button" key={kind} aria-pressed={kind === d.kind} disabled={(!!d.redoId && kind !== d.kind) || (d.alertId === "compliance" && kind !== "copy")} onClick={() => switchKind(kind)}>
             <Icon size={16} />{name}
           </button>)}
       </div>
-      {origin && <p className={css.origin}>{origin} · {product.name}</p>}
+      {origin && <p className={css.origin}>{origin} · {product.name}{plan?.spec && ` · ${plan.spec} · ${plan.price}`}
+        {d.redoId && <button type="button" className={css.link} onClick={() => w.setDraft({ ...d, redoId: undefined })}>
+          {t("改为新任务", "Switch to new task")}</button>}</p>}
+      <CreativeChat key={product.id} w={w} />
       <div className={css.fields}>
         <label>{t("关联商品", "Product")}
           <select value={d.productId} disabled={Boolean(d.redoId)} onChange={e => changeProduct(e.target.value)}>
@@ -135,6 +113,14 @@ export function Studio({ w }: { w: Workspace }) {
           </select>
         </label>
       </div>
+      {d.kind === "video" && <>
+        <VideoReferences w={w} select={asset => w.setDraft({ ...d,
+          videoReferenceId: asset?.id, referenceFormat: asset?.draft?.variant })} />
+        <label>{t("商品卖点", "Product benefits")}
+          <input maxLength={240} value={d.sellingPoint ?? product.sellingPoint}
+            onChange={e => configure({ sellingPoint: e.target.value })} />
+        </label>
+      </>}
       <div className={css.stack}>
         <strong>{t("内容形式", "Format")}</strong>
         <div className={css.choices}>
@@ -162,52 +148,38 @@ export function Studio({ w }: { w: Workspace }) {
           placeholder={t("描述想要的内容和重点展示的卖点", "Describe your content and the benefits to highlight")}
           onChange={e => w.setDraft({ ...d, prompt: e.target.value })} />
       </div>
-      {d.kind === "video" && <Storyboard key={product.id} w={w} reset={() => w.setDraft({ ...d, shots: suggestion.shots })} />}
-      <div className={css.footer}>
+      {d.kind !== "copy" && <label>{t("营销文案", "Marketing copy")} · {languageLabel(d.language, t)}
+        <textarea rows={2} lang={d.language} maxLength={500} value={copy}
+          onChange={e => w.setDraft({ ...d, copyText: e.target.value })}/>
+      </label>}
+      {d.kind === "video" ? referencesPanel : <div className={css.footer}>
         {warning ? <span role="status">{warning}</span> : <small>{t("提交后前往生成任务查看进度", "Track progress in Tasks after submitting")}</small>}
         <button className={css.submit} disabled={Boolean(warning)} type="submit"><Sparkles size={16} />{action}</button>
-      </div>
+      </div>}
     </form>
-    <section className={css.panel}>
+    {d.kind === "video" ? <VideoBoard key={product.id} w={w} product={product} /> : <section className={css.panel}>
       <div className={css.line}>
         <h3>{t("创作预览", "Preview")}</h3>
         <small>{variant} · {t("示例", "Sample")}</small>
       </div>
       <div className={css.preview} data-variant={d.variant} data-kind={d.kind}>
-        {d.kind === "video" ?
-          <SampleVideo key={product.videoUrl + d.language} draft={d} url={product.videoUrl} poster={product.imageUrl}
-            label={t("商品示例视频", "Sample product video")} fallback={t("视频暂不可预览", "Video unavailable")} /> :
           <a href={image} target="_blank" rel="noreferrer" aria-label={t("打开示例原图", "Open full sample image")}>
             <PreviewImage key={image} url={image} label={product.name} t={t} />
-          </a>}
+          </a>
       </div>
-      {d.kind === "copy" && <p className={css.copy} lang={d.language}>{localizedCopy(product.id, d.language, d.variant)}</p>}
+      {d.kind === "copy" && <label>{t("本地化文案", "Localized copy")} · {languageLabel(d.language, t)}
+        <textarea lang={d.language} className={css.copy} rows={4} maxLength={500} value={copy}
+          onChange={e => w.setDraft({ ...d, copyText: e.target.value })} />
+        <small>{t("可直接修改文案，审核入库后可用于制作图片和视频。", "Edit the copy here, then approve it in Tasks to reuse it for images or videos.")}</small>
+      </label>}
       <div className={css.caption}>
         <strong>{product.name}</strong>
-        <span>{product.sellingPoint}</span>
+        <span>{d.sellingPoint || product.sellingPoint}</span>
       </div>
-      <div className={css.stack}>
-        <div className={css.line}>
-          <strong>{t("参考素材", "Reference")}</strong>
-          {source && <button className={css.link} type="button" onClick={() => w.viewAsset(source.id)}>{t("查看原素材", "View source")}<ArrowRight size={14} /></button>}
-        </div>
-        <div className={css.refs}>
-          <button type="button" aria-pressed={!source || source === original} onClick={() => w.setDraft({ ...d, referenceId: original?.id })}>
-            <img src={product.productUrl} alt="" />
-            {t("商品原图", "Original")}
-          </button>
-          {references.map(asset =>
-            <button type="button" key={asset.id} title={asset.title} aria-label={asset.title} aria-pressed={source === asset}
-              onClick={() => w.setDraft({ ...d, referenceId: asset.id })}>
-              <img src={asset.poster || asset.url || product.imageUrl} alt="" />
-              <span>{asset.draft ? variantLabel(asset.draft, t) + (asset.draft.variant === "poster" ? " · " + languageLabel(asset.language, t) : "") : asset.title}</span>
-              {source === asset && <Check size={14} />}
-            </button>)}
-        </div>
-      </div>
-      {d.kind === "image" && <button type="button" className={css.secondary} onClick={animate}>
+      {d.kind === "image" && referencesPanel}
+      {d.kind === "image" && !d.redoId && <button type="button" className={css.secondary} onClick={animate}>
         <Clapperboard size={15} />{t("用作视频参考", "Use as video reference")}<ArrowRight size={14} />
       </button>}
-    </section>
+    </section>}
   </div>;
 }

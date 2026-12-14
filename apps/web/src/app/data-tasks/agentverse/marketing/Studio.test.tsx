@@ -2,30 +2,33 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { catalog, localizedCopy } from "./data";
+import { localizedCopy } from "./data";
+import { present, seed } from "./service";
 import { makeDraft, variantLabel } from "./draft";
 import { imageOutput } from "./imageOutput";
 import { Studio } from "./Studio";
-import type { Asset, Draft, Translate, Workspace } from "./types";
+import type { Draft, Translate, Workspace } from "./types";
 
 vi.mock("./studio.module.css", () => ({ default: {} }));
 vi.mock("./media.module.css", () => ({ default: {} }));
+vi.mock("./creativeChat.module.css", () => ({ default: {} }));
+vi.mock("./videoReferences.module.css", () => ({ default: {} }));
 
 const zh: Translate = label => label;
 const en: Translate = (_, label) => label;
-const products = catalog(zh);
+const { products, assets } = present(seed(0, zh), zh);
 const rug = products.find(item => item.id === "rug")!;
-const scene: Asset = {
-  id: "scene", productId: rug.id, title: "客厅场景", kind: "scene", channel: "TikTok", language: "ja",
-  url: rug.imageUrl, poster: rug.imageUrl, prompt: "", copy: "",
-};
+const scene = assets.find(asset => asset.id === "scene-rug")!;
 
 let root: Root;
 let host: HTMLDivElement;
 const submit = vi.fn();
+const rate = vi.fn();
+let current: Draft;
 function render(draft: Draft) {
+  current = draft;
   const w: Workspace = {
-    t: zh, products, assets: [scene], draft, submit, setDraft: render, tasks: [], favorites: [], strategies: [], alerts: [],
+    t: zh, products, assets, draft, submit, rate, setDraft: render, tasks: [], favorites: [], strategies: [], alerts: [],
     create: vi.fn(), viewAsset: vi.fn(), favorite: vi.fn(), review: vi.fn(), retry: vi.fn(), redo: vi.fn(),
     accept: vi.fn(), reject: vi.fn(), publish: vi.fn(), fix: vi.fn(), resolve: vi.fn(),
   };
@@ -39,12 +42,32 @@ function button(text: string) {
 function click(text: string) {
   act(() => button(text).click());
 }
-function select(index: number, value: string) {
-  const node = host.querySelectorAll("select")[index];
+function field(label: string) {
+  const node = [...host.querySelectorAll("label")].find(el => el.textContent?.startsWith(label));
+  expect(node, label).toBeDefined();
+  return node!;
+}
+function edit(node: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  act(() => {
+    const proto = node instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(node, value);
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function select(label: string, value: string) {
+  const node = field(label).querySelector("select")!;
   act(() => {
     node.value = value;
     node.dispatchEvent(new Event("change", { bubbles: true }));
   });
+}
+
+function approveEveryShot(count: number) {
+  for (let i = 0; i < count; i++) {
+    expect(button("生成视频").disabled).toBe(true);
+    click("通过此镜头");
+  }
+  expect(button("生成视频").disabled).toBe(false);
 }
 
 beforeEach(() => {
@@ -66,9 +89,7 @@ it("keeps the variant id across locales and defaults to a compatible format on k
   const video = makeDraft(rug, { kind: "video", variant: "white" }, zh);
   expect(video.variant).toBe("showcase");
   expect(variantLabel(video, en)).toBe("Showcase");
-  expect(video.shots.map(shot => shot.seconds)).toEqual([5, 5, 5]);
-  expect(video.shots[0].prompt).toContain("地毯与沙发");
-  expect(video.shots[1].prompt).toContain("厚度");
+  expect(video.shots).toEqual([]);
   expect(makeDraft(rug, { ...video, kind: "copy" }, en)).toMatchObject({ variant: "description", shots: [] });
 });
 
@@ -82,44 +103,142 @@ it("previews the downloadable detail and localized poster instead of duplicating
   expect(preview()).toBe("/marketing/rug-detail.webp");
   click("营销海报");
   expect(preview()).toBe("/marketing/rug-poster-ja.webp");
-  select(2, "th");
+  select("目标语言", "th");
   expect(preview()).toBe("/marketing/rug-poster-th.webp");
   click("生成图片");
   const draft = submit.mock.calls[0][0] as Draft;
   expect(imageOutput(rug, draft.variant, draft.language)).toBe(preview());
 });
 
-it("takes an image to video, applies style and language and submits an editable three-shot draft", () => {
+it("takes an image into six product-only shots and requires a new review after editing a shot", () => {
   act(() => render(makeDraft(rug, {}, zh)));
   click("用作视频参考");
   expect(button("图生视频").getAttribute("aria-pressed")).toBe("true");
-  select(2, "vi");
-  const firstShot = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
-  act(() => firstShot.click());
-  const title = host.querySelector("input")!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, "窗边开场");
-    title.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  select("目标语言", "vi");
   click("自然原木");
+  expect(button("生成视频").disabled).toBe(true);
+  expect(button("6 个镜头").getAttribute("aria-pressed")).toBe("true");
+  click("生成分镜");
+  expect(current.videoReferenceId).toBeUndefined();
+  expect(current.shots).toHaveLength(6);
+  expect(current.shots[0].prompt).toContain("参考图为首帧");
+  expect(current.shots.every(shot => shot.prompt.includes("木纹"))).toBe(true);
+  expect(current.shots[1].caption).toBe(localizedCopy("rug", "vi", "points"));
+  approveEveryShot(6);
+  const first = host.querySelector<HTMLButtonElement>('[aria-label="分镜时间轴"] button')!;
+  act(() => first.click());
+  edit(field("镜头名称").querySelector("input")!, "窗边开场");
+  expect(current.shots.filter(shot => !shot.reviewed)).toHaveLength(1);
+  expect(button("生成视频").disabled).toBe(true);
+  click("通过此镜头");
   click("生成视频");
   expect(submit).toHaveBeenCalledTimes(1);
   const result = submit.mock.calls[0][0] as Draft;
   expect(result).toMatchObject({ referenceId: scene.id, kind: "video", variant: "animate", language: "vi" });
-  expect(result.shots[0].title).toBe("窗边开场");
-  expect(result.shots.every(shot => shot.prompt.includes("木纹"))).toBe(true);
-  expect(result.shots[1].caption).toBe(localizedCopy("rug", "vi", "points"));
+  expect(result.shots[0]).toMatchObject({ title: "窗边开场", reviewed: true });
+});
+
+it("uses a trending video's pacing for five shots while keeping the current product and its benefits", () => {
+  act(() => render(makeDraft(rug, { kind: "video" }, zh)));
+  click("5 个镜头");
+  const point = field("商品卖点").querySelector("input")!;
+  edit(point, " ");
+  expect(button("生成分镜").disabled).toBe(true);
+  edit(point, "沙发前的柔软脚感");
+  click("查找爆款视频");
+  const query = host.querySelector<HTMLInputElement>('dialog input[type="search"]')!;
+  edit(query, "无此商品");
+  expect(button("使用此参考").disabled).toBe(true);
+  click("清空筛选");
+  edit(query, "浴室吸水地垫");
+  expect(host.querySelector("dialog video")?.getAttribute("src")).toBe("/marketing/bath.mp4");
+  click("使用此参考");
+  expect(host.querySelector("dialog")).toBeNull();
+  expect(current).toMatchObject({ videoReferenceId: "video-bath", referenceFormat: "feature", productId: "rug" });
+  click("生成分镜");
+  expect(current.shots).toHaveLength(5);
+  expect(current.shots[0].title).toBe("痛点切入");
+  expect(current.shots.reduce((total, shot) => total + shot.seconds, 0)).toBe(15);
+  const prompts = current.shots.map(shot => shot.prompt).join();
+  expect(prompts).toContain("沙发前的柔软脚感");
+  expect(prompts).not.toContain("浴室吸水地垫");
+  approveEveryShot(5);
+  click("生成视频");
+  expect(submit).toHaveBeenCalledWith(current);
+  click("换一个");
+  click("仅用商品信息");
+  expect(current.videoReferenceId).toBeUndefined();
+  expect(current.referenceFormat).toBeUndefined();
+  expect(button("生成视频").disabled).toBe(true);
+});
+
+it("requires confirmation to replace a stale board, clears its approvals and assigns a new feedback target", () => {
+  act(() => render(makeDraft(rug, { kind: "video" }, zh)));
+  click("生成分镜");
+  const firstBoard = current.boardId;
+  expect(firstBoard).toBeTruthy();
+  click("满意");
+  expect(rate).toHaveBeenCalledWith(firstBoard, "up");
+  approveEveryShot(6);
+  edit(field("营销文案").querySelector("textarea")!, "やさしい足ざわり。");
+  expect(button("生成视频").disabled).toBe(true);
+  expect(host.textContent).toContain("请重新生成分镜");
+  click("重新生成分镜");
+  click("取消");
+  expect(current.boardId).toBe(firstBoard);
+  expect(current.shots.every(s => s.reviewed)).toBe(true);
+  click("重新生成分镜");
+  click("确认重新生成");
+  expect(current.boardId).not.toBe(firstBoard);
+  expect(current.shots.every(s => !s.reviewed)).toBe(true);
+  expect(current.shots[0].caption).toBe("やさしい足ざわり。");
+  click("不满意");
+  expect(rate).toHaveBeenCalledWith(current.boardId, "down");
+  approveEveryShot(6);
+});
+
+it("extends a saved three-shot draft without losing edits or silently approving it", () => {
+  const shots = [1, 2, 3].map(index => ({ title: "原镜头" + index, prompt: "原提示" + index, caption: "原字幕" + index, seconds: 5 }));
+  act(() => render(makeDraft(rug, { kind: "video", shots }, zh)));
+  expect(button("生成视频").disabled).toBe(true);
+  click("扩展分镜");
+  expect(current.shots).toHaveLength(6);
+  expect([0, 2, 5].map(index => current.shots[index].title)).toEqual(shots.map(s => s.title));
+  expect(current.shots.every(s => !s.reviewed)).toBe(true);
+});
+
+it("retains the chat-edited copy through image and video creation for the same product", () => {
+  act(() => render(makeDraft(rug, { kind: "copy" }, zh)));
+  edit(host.querySelector<HTMLInputElement>('[aria-label="输入修改要求"]')!, "文案改为「柔らかな朝。」");
+  click("发送");
+  expect(submit).not.toHaveBeenCalled();
+  expect(field("本地化文案").querySelector("textarea")?.value).toBe("柔らかな朝。");
+  click("图片生成");
+  expect(field("营销文案").querySelector("textarea")?.value).toBe("柔らかな朝。");
+  click("用作视频参考");
+  expect(current.messages).toHaveLength(1);
+  click("生成分镜");
+  expect(current.shots[0].caption).toBe("柔らかな朝。");
 });
 
 it("drops linked strategy, alert and reference when changing product, but locks the product during redo", () => {
   const draft = makeDraft(rug, { strategyId: "s1", alertId: "a1", referenceId: scene.id }, zh);
   act(() => render(draft));
-  select(0, "chair");
+  select("关联商品", "chair");
   click("生成图片");
   const result = submit.mock.calls[0][0] as Draft;
   expect(result.productId).toBe("chair");
   expect([result.strategyId, result.alertId, result.referenceId]).toEqual([undefined, undefined, undefined]);
   act(() => render({ ...draft, redoId: "redo1", prompt: "  " }));
-  expect(host.querySelector("select")?.disabled).toBe(true);
+  expect(field("关联商品").querySelector("select")?.disabled).toBe(true);
+  expect(button("视频生成").disabled).toBe(true);
+  expect(button("文案生成").disabled).toBe(true);
+  expect(host.textContent).not.toContain("用作视频参考");
   expect(button("生成图片").disabled).toBe(true);
+  edit(host.querySelector<HTMLTextAreaElement>("#marketing-brief")!, "重新调整光线");
+  click("细节图");
+  click("生成图片");
+  expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({
+    productId: rug.id, redoId: "redo1", referenceId: scene.id, prompt: "重新调整光线", variant: "detail",
+  }));
 });

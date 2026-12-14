@@ -60,7 +60,10 @@
 .stats strong { color:var(--ink); font-size:26px; display:block; line-height:1.17; font-weight:620; margin-top:3px; }
 .stats button>svg, .row>svg { color:#a3acb4; margin-left:auto; flex:none; }
 .heading, .feature footer { display:flex; justify-content:space-between; align-items:center; gap:8px; }
-.heading { margin-bottom:13px; }
+.heading { margin-bottom:13px; flex-wrap:wrap; }
+.headingActions, .headingActions .pick { display:flex; gap:15px; align-items:center; }
+.headingActions .pick { gap:6px; background:#fff1e7; border:1px solid #ffd9c2; padding:6px 13px; border-radius:9px; color:#b44110; font-weight:600; font-size:13px; }
+.headingActions .pick:hover { background:#ffe5d5; }
 .heading h2, .more, .feature footer button { display:flex; align-items:center; gap:7px; }
 .heading h2, .feature h3 { color:var(--ink); font-weight:650; font-size:16px; }
 .heading h2 svg { color:var(--accent); }
@@ -130,4 +133,21 @@
   .stats button span { display:none; }
   .bar nav { flex-wrap:wrap; column-gap:18px; }
   .bar nav button { padding-block:9px; }
+}
+
+
+.steps { display:grid; grid-template-columns:repeat(3,1fr); border:1px solid var(--line); border-radius:14px; margin-bottom:22px; padding:5px; }
+.steps button { display:flex; align-items:center; gap:10px; padding:11px 16px; text-align:left; color:#4c5763; border-radius:10px; }
+.steps button:hover { background:#f8f9fb; }
+.steps button > span { display:grid; place-items:center; border-radius:50%; background:#eff2f5; width:26px; height:26px; font-weight:600; flex:none; }
+.steps button[aria-current] { background:#fff4ec; color:#bd420e; }
+.steps button[aria-current] > span { color:white; background:var(--accent); }
+.steps small { display:block; font-size:12px; color:var(--muted); }
+.steps svg { margin-left:auto; color:#9da7b2; }
+@container marketing (max-width: 770px) {
+  .steps button { gap:6px; padding:9px 6px; justify-content:center; font-size:13px; }
+  .steps small, .steps svg { display:none; }
+}
+@container marketing (max-width: 480px) {
+  .steps button { flex-direction:column; font-size:12px; text-align:center; }
 }

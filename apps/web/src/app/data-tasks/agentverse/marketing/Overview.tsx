@@ -1,4 +1,4 @@
-import { ArrowRight, BadgeCheck, ChevronRight, CircleAlert, Layers, Loader, PackageOpen, Sparkles, TriangleAlert } from "lucide-react";
+import { ArrowRight, BadgeCheck, ChevronRight, CircleAlert, Layers, Loader, PackageOpen, PackageSearch, Sparkles, TriangleAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { channelLabel } from "./data";
 import type { Workspace } from "./types";
@@ -13,7 +13,7 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
   const open = alerts.filter(a => a.status !== "resolved");
   const product = (id: string) => products.find(p => p.id === id)!;
   const stats: [string, number, LucideIcon, Route][] = [
-    [t("待审核上品", "Pending listings"), waiting.length, PackageOpen, { tab: "listings", filter: "pending" }],
+    [t("待审核上品", "Pending listings"), waiting.length, PackageOpen, { tab: "listings", step: "strategy", filter: "pending" }],
     [t("生成中任务", "In production"), active.length, Loader, { tab: "tasks", filter: "active" }],
     [t("待审核素材", "For review"), review.length, BadgeCheck, { tab: "tasks", filter: "review" }],
     [t("异常预警", "Active alerts"), open.length, TriangleAlert, { tab: "alerts", filter: "active" }],
@@ -21,7 +21,7 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
   const labels = { queued: t("排队中", "Queued"), running: t("生成中", "Generating"), review: t("待审核", "Review"),
     done: t("已完成", "Done"), failed: t("生成失败", "Failed") };
   function more(tab: "tasks" | "alerts" | "listings") {
-    return <button className={css.more} type="button" onClick={() => go({tab})}>
+    return <button className={css.more} type="button" onClick={() => go(tab === "listings" ? { tab, step: "strategy" } : { tab })}>
       {t("查看全部", "View all")}<ChevronRight size={14}/></button>;
   }
   return <div className={css.overview}>
@@ -33,19 +33,26 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
       </button>)}
     </div>
     <section>
-      <header className={css.heading}><h2><Sparkles size={18}/>{t("今日上品策略", "Today’s recommendations")}</h2>{more("listings")}</header>
+      <header className={css.heading}><h2><Sparkles size={18}/>{t("今日上品策略", "Today’s recommendations")}</h2>
+        <div className={css.headingActions}>
+          <button className={css.pick} type="button" onClick={() => go({ tab: "listings" })}>
+            <PackageSearch size={15}/>{t("AI 选品", "AI product selection")}
+          </button>
+          {more("listings")}
+        </div>
+      </header>
       <div className={css.featured}>
         {waiting.slice(0, 3).map(s => {
           const p = product(s.productId);
           return <article key={s.id} className={css.feature}>
-            <button type="button" className={css.photo} onClick={() => go({tab:"listings",id:s.id})}
+            <button type="button" className={css.photo} onClick={() => go({ tab: "listings", step: "strategy", id: s.id })}
               aria-label={t("查看策略", "Strategy for ") + p.name}>
               <img alt={p.name} src={p.imageUrl}/><span>{s.market} · {channelLabel(s.channel, t)}</span>
             </button>
             <div>
-              <h3>{p.name}</h3>
+              <h3>{s.tier && s.tier + " · "}{p.name}{s.spec && " · " + s.spec}</h3>
               <p>{s.reason}</p>
-              <footer><span>{s.price} · {t("库存 ", "Stock ")}{p.stock}</span>
+              <footer><span>{s.price} · {t("库存 ", "Stock ")}{s.stock ?? p.stock}</span>
                 <button type="button" onClick={() => w.accept(s)}>{t("采纳并制作", "Accept & create")}<ArrowRight size={14}/></button>
               </footer>
             </div>

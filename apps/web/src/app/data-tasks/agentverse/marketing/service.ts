@@ -1,7 +1,8 @@
 import { catalog, localizedCopy, productChannels, recommendations, trafficAlert, warnings } from "./data";
-import { makeDraft, variantLabel } from "./draft";
+import { currentBoard, generateBoard, makeDraft, readyForVideo, variantLabel } from "./draft";
+import { candidates, planFor, type Tier } from "./selection";
 import { imageOutput } from "./imageOutput";
-import type { Alert, Asset, Draft, Language, Product, Strategy, Task, Translate } from "./types";
+import type { Alert, Asset, Draft, Language, Product, Strategy, Task, Translate, Vote } from "./types";
 
 type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & { outcome?: "done" | "failed" };
 type ListingEdit = Partial<Pick<Strategy, "stage" | "assetIds" | "channel" | "point" | "offer" | "price" | "language">> & { alertId?: string };
@@ -11,6 +12,8 @@ export interface Demo {
   changes: Record<string, ListingEdit>;
   alerts: Record<string, Alert["status"]>;
   draft?: Draft;
+  picks?: Record<string, Tier>;
+  feedback?: Record<string, Vote>;
 }
 const languages: Language[] = ["ja", "th", "vi", "en"];
 // Each sample has a home style and a video format.
@@ -29,17 +32,39 @@ const seedOutputs = new Map([
   ["RH-1265", "poster-entry-en"], ["RH-1261", "copy-runner"], ["RH-1260", "detail-chair"],
   ["RH-1259", "video-jute"], ["RH-1258", "poster-vase-vi"], ["RH-1257", "video-throw"],
 ]);
-function canonicalId(id: string) {
-  return id.startsWith("asset-") ? seedOutputs.get(id.slice(6)) ?? id : id;
+// Earlier demos used the same job IDs for different photos and three-shot videos.
+// Only collapse an output into the catalog if the actual media and captions still match.
+function seedAliases(jobs: Job[], samples: Asset[]) {
+  const aliases = new Map<string, string>();
+  for (const { id, outcome, retries, draft } of jobs) {
+    const target = seedOutputs.get(id);
+    if (!target || outcome !== "done" || retries !== 0) continue;
+    const sample = samples.find(item => item.id === target)?.draft;
+    if (!sample || sample.productId !== draft.productId || sample.kind !== draft.kind
+      || sample.variant !== draft.variant || sample.language !== draft.language
+      || sample.channel !== draft.channel || sample.copyText !== draft.copyText
+      || sample.shots.length !== draft.shots.length || sample.shots.some((shot, index) =>
+        shot.seconds !== draft.shots[index].seconds || shot.caption !== draft.shots[index].caption)) continue;
+    aliases.set("asset-" + id, target);
+  }
+  return aliases;
 }
 
 function assetFor(product: Product, d: Draft, id: string, t: Translate): Asset {
   const kind = d.kind === "image" ? d.variant === "white" || d.variant === "detail" ? "product" : "scene" : d.kind;
   const poster = d.kind === "image" ? imageOutput(product, d.variant, d.language) : product.imageUrl;
-  const title = product.name + " · " + variantLabel(d, t);
+  const title = [product.name, d.spec, variantLabel(d, t)].filter(Boolean).join(" · ");
   return { id, title, kind, poster, productId: d.productId, language: d.language, channel: d.channel,
     url: d.kind === "video" ? product.videoUrl : d.kind === "copy" ? "" : poster,
-    copy: localizedCopy(product.id, d.language, d.variant), prompt: d.prompt, draft: d };
+    copy: d.copyText?.trim() || localizedCopy(product.id, d.language, d.variant), prompt: d.prompt, draft: d };
+}
+
+// Only pre-existing sample outputs have already been reviewed.
+function sampleDraft(product: Product, input: Partial<Draft>, t: Translate) {
+  const draft = makeDraft(product, input, t);
+  if (draft.kind !== "video") return draft;
+  const board = generateBoard(product, draft, t);
+  return { ...board, shots: board.shots.map(shot => ({ ...shot, reviewed: true })) };
 }
 
 function gallery(products: Product[], t: Translate): Asset[] {
@@ -49,10 +74,10 @@ function gallery(products: Product[], t: Translate): Asset[] {
     const channel = productChannels[p.id];
     const language = languages[i % languages.length];
     const add = (id: string, input: Partial<Draft>) => {
-      const draft = makeDraft(p, { style, channel, language, ...input }, t);
+      const draft = sampleDraft(p, { style, channel, language, ...input }, t);
       assets.push(assetFor(p, draft, id, t));
     };
-    add("video-" + p.id, { kind: "video", variant: video, referenceId: "scene-" + p.id });
+    add("video-" + p.id, { kind: "video", variant: video, referenceFormat: video, referenceId: "scene-" + p.id });
     add("copy-" + p.id, { kind: "copy", variant: ["points", "description", "title"][i % 3] });
     // Alternate photos with translations so the same poster never fills an entire row.
     const photos = [["scene", "scene"], ["detail", "detail"], ["product", "white"]];
@@ -75,15 +100,17 @@ function gallery(products: Product[], t: Translate): Asset[] {
 
 export function seed(now: number, t: Translate): Demo {
   const products = catalog(t);
+  const samples = new Map(gallery(products, t).map(asset => [asset.id, asset.draft]));
   const jobs: Job[] = products.map((p, i) => {
+    const id = "RH-" + (1268 - i);
     const kind = (["image", "video", "copy", "image", "video"] as const)[i % 5];
-    const variant = i === 3 ? "poster" : i === 8 ? "detail" : i === 10 ? "poster" : undefined;
-    const draft = makeDraft(p, { kind, variant, style: templates[p.id][0], channel: productChannels[p.id], language: languages[i % languages.length] }, t);
+    const approved = samples.get(seedOutputs.get(id) ?? "");
+    const draft = approved ?? sampleDraft(p, { kind, style: templates[p.id][0], channel: productChannels[p.id], language: languages[i % languages.length] }, t);
     return {
-      id: "RH-" + (1268 - i), draft, retries: 0,
+      id, draft, retries: 0,
       created: now - [22000, 26000, 210000, 370000, 440000, 620000, 720000, 820000, 920000, 970000, 1180000, 1380000][i],
       duration: i < 2 ? [78000, 48000][i] : 6000,
-      outcome: i === 4 ? "failed" : i === 3 || i > 6 ? "done" : undefined,
+      outcome: i === 4 ? "failed" : approved ? "done" : undefined,
     };
   });
   return { jobs, favorites: ["scene-rug", "scene-oak", "video-bath"], changes: {}, alerts: {} };
@@ -97,26 +124,46 @@ export function loadDemo(key: string, t: Translate): Demo {
     const value = localStorage.getItem(key);
     if (value) {
       const state: Demo = JSON.parse(value);
-      const ids = new Set(catalog(t).map(p => p.id));
+      const products = catalog(t);
+      const ids = new Set(products.map(p => p.id));
       const validDraft = (d: Draft) => ids.has(d.productId) && ["video","image","copy"].includes(d.kind)
         && languages.includes(d.language) && Array.isArray(d.shots) && typeof d.prompt === "string";
       if (state.changes && state.alerts && Array.isArray(state.favorites) && Array.isArray(state.jobs)
         && state.jobs.every(j => validDraft(j.draft)) && (!state.draft || validDraft(state.draft))) {
-        // Retain favorites, sources and listing associations saved by the original gallery.
-        state.favorites = [...new Set(state.favorites.map(canonicalId))];
-        for (const listing of Object.values(state.changes)) {
-          if (listing.assetIds) listing.assetIds = listing.assetIds.map(canonicalId);
-        }
-        for (const draft of [state.draft, ...state.jobs.map(j => j.draft)]) {
-          if (draft?.referenceId) draft.referenceId = canonicalId(draft.referenceId);
-        }
         // Update only untouched demo jobs. Authored drafts and retries keep their original platform.
         for (const job of state.jobs) {
           const productId = job.draft.productId;
           if (job.retries === 0 && /^RH-12(5[7-9]|6[0-8])$/.test(job.id)
             && job.draft.channel !== productChannels[productId]) {
-            const product = catalog(t).find(p => p.id === productId)!;
+            const product = products.find(p => p.id === productId)!;
             job.draft = makeDraft(product, { ...job.draft, channel: productChannels[productId], prompt: undefined }, t);
+          }
+        }
+        // Retain favorites, sources, votes and listing links saved by the original gallery.
+        const aliases = seedAliases(state.jobs, gallery(products, t));
+        const canonicalId = (id: string) => aliases.get(id) ?? id;
+        state.favorites = [...new Set(state.favorites.map(canonicalId))];
+        for (const listing of Object.values(state.changes)) {
+          if (listing.assetIds) listing.assetIds = listing.assetIds.map(canonicalId);
+        }
+        for (const draft of [state.draft, ...state.jobs.map(j => j.draft)]) {
+          const replacement = draft?.referenceId && aliases.get(draft.referenceId);
+          if (!draft || !replacement) continue;
+          // Only the identifier moved. Keep the user's shot edits and approval state.
+          const current = currentBoard(draft);
+          draft.referenceId = replacement;
+          if (current) {
+            const product = products.find(p => p.id === draft.productId)!;
+            draft.boardKey = generateBoard(product, draft, t).boardKey;
+          }
+        }
+        const votes = state.feedback;
+        if (votes) {
+          for (const [from, to] of aliases) {
+            if (votes[from + "@0"]) {
+              votes[to + "@0"] ??= votes[from + "@0"];
+              delete votes[from + "@0"];
+            }
           }
         }
         return state;
@@ -135,26 +182,50 @@ export function progress(job: Job, now: number): Pick<Task, "progress" | "status
 
 export function present(state: Demo, t: Translate) {
   const products = catalog(t);
+  const samples = gallery(products, t);
+  const aliases = seedAliases(state.jobs, samples);
   const tasks = state.jobs.map(job => {
     const product = products.find(p => p.id === job.draft.productId)!;
-    const result = assetFor(product, job.draft, canonicalId("asset-" + job.id), t);
+    const id = "asset-" + job.id;
+    const result = assetFor(product, job.draft, aliases.get(id) ?? id, t);
+    result.feedbackId = result.id + "@" + job.retries;
     return { ...job, title: result.title, result };
   });
-  const samples = gallery(products, t);
-  const assets = tasks.filter(job => job.outcome === "done" && !seedOutputs.has(job.id)).map(job => job.result);
+  const assets = tasks.filter(job => job.outcome === "done" && !aliases.has("asset-" + job.id)).map(job => job.result);
   assets.push(...samples);
-  const strategies = recommendations(products, t).map(s => ({ ...s, ...state.changes[s.id] }));
+  const picks = state.picks ?? {};
+  const pool = new Map(candidates(products, t).map(item => [item.id, item]));
+  const selected = Object.entries(picks).flatMap(([id, tier]) => {
+    const item = pool.get(id);
+    return item && ["A", "B", "C"].includes(tier) ? [planFor(item, tier, t)] : [];
+  });
+  const strategies = [...selected, ...recommendations(products, t)].map(s => ({ ...s, ...state.changes[s.id] }));
   const alerts = warnings(t);
   // The hero product has its own deterministic seven-day simulation after publication.
   if (state.alerts["ctr-rug"]) alerts.unshift(trafficAlert("rug", t));
+  const shared = new Set(seedOutputs.values());
+  for (const sample of samples) if (shared.has(sample.id)) sample.feedbackId = sample.id + "@0";
   return { products, assets, strategies, tasks, alerts: alerts.map(a => ({ ...a, status: state.alerts[a.id] ?? a.status })) };
 }
 
+export function addPicks(state: Demo, picks: Record<string, Tier>): Demo {
+  return { ...state, picks: { ...picks, ...state.picks } };
+}
+
+export function rate(state: Demo, id: string, vote: Vote): Demo {
+  const feedback = { ...state.feedback };
+  if (feedback[id] === vote) delete feedback[id];
+  else feedback[id] = vote;
+  return { ...state, feedback };
+}
+
 export function enqueue(state: Demo, draft: Draft, id: string, now: number): Demo {
+  if (draft.kind === "video" && !readyForVideo(draft)) return state;
   const old = state.jobs.find(j => j.id === id);
   if (old) {
     const status = progress(old, now).status;
-    if (old.retries >= 3 || !["review", "failed"].includes(status) || old.draft.productId !== draft.productId) return state;
+    if (old.retries >= 3 || !["review", "failed"].includes(status)
+      || old.draft.productId !== draft.productId || old.draft.kind !== draft.kind) return state;
   }
   const job = { id, draft: { ...draft, redoId: undefined }, created: now, retries: old ? old.retries + 1 : 0,
     duration: { video: 9000, image: 5500, copy: 3000 }[draft.kind] };
@@ -183,7 +254,8 @@ export function approve(state: Demo, id: string, now: number): Demo {
     && job.draft.alertId && state.alerts[job.draft.alertId] === "fixing";
   if (listing.alertId === "compliance" && job.draft.kind !== "copy") return next;
   if (!fixing && listing.stage !== "making" && listing.stage !== "ready") return next;
-  return change(next, link, { stage: "ready", assetIds: ["asset-" + id, ...(listing.assetIds ?? [])] });
+  const stage = listing.stage === "making" && job.draft.kind === "copy" ? "making" : "ready";
+  return change(next, link, { stage, assetIds: ["asset-" + id, ...(listing.assetIds ?? [])] });
 }
 export function publish(state: Demo, id: string): Demo {
   const listing = state.changes[id];

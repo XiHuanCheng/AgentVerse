@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, ChevronRight, Image, Sparkles } from "lucide-react";
+import { tierLabel } from "./selection";
 import { channelAliases, channelLabel, channelOptions, languageLabel } from "./data";
 import { Drawer, Empty, SearchBox } from "./MediaPreview";
 import type { Language, Product, Stage, Strategy, Translate, Workspace } from "./types";
 import css from "./business.module.css";
+
+const allStages: Stage[] = ["pending", "making", "ready", "listed", "fix", "rejected"];
 
 function stageLabel(stage: Stage, t: Translate) {
   return {
@@ -64,10 +67,11 @@ function StrategyDetails({ product, strategy, w, close }: {
       <div className={css.identity}>
         <img src={product.imageUrl} alt="" />
         <div><h3>{product.name}</h3>
-          <p>{strategy.market} · {t(`库存 ${product.stock} 件`, `${product.stock} in stock`)}</p>
+          <p>{strategy.market} · {t(`库存 ${strategy.stock ?? product.stock} 件`, `${strategy.stock ?? product.stock} in stock`)}</p>
         </div>
         <StageBadge stage={strategy.stage} t={t} />
       </div>
+      {strategy.tier && <p>{strategy.tier} · {tierLabel(strategy.tier, t)}　{strategy.sku} · {strategy.spec}</p>}
       <section className={css.advice}>
         <h4><Sparkles size={15} aria-hidden />{t("AI 推荐理由", "AI rationale")}</h4>
         <p>{strategy.reason}</p>
@@ -110,34 +114,38 @@ function StrategyDetails({ product, strategy, w, close }: {
         </button>)}
       </section>}
       {strategy.stage === "making" && <p>{t(
-        "请在生成任务中审核成品，审核通过后即可模拟上架。",
-        "Approve a result in Tasks to make this product ready for listing.")}</p>}
+        "文案审核通过后可继续制作。审核入库一张图片或一条视频后，即可模拟上架。",
+        "Use approved copy to create an image or video. Approve the visual to enable listing.")}</p>}
     </div>
   </Drawer>;
 }
 
-export function Listings({ w, filter, strategyId, close }: {
-  w: Workspace; filter?: Stage; strategyId?: string; close(): void;
+export function Listings({ w, filter, strategyId, close, stages = allStages, batch }: {
+  w: Workspace; filter?: Stage; strategyId?: string; close(): void; stages?: Stage[]; batch?: string[];
 }) {
   const { t } = w;
-  const [stage, setStage] = useState(filter);
+  const [stage, setStage] = useState<Stage | "batch" | undefined>(batch ? "batch" : filter);
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<string>();
-  useEffect(() => { setStage(filter); }, [filter]);
+  useEffect(() => { setStage(batch ? "batch" : filter); }, [filter, batch]);
   const selected = w.strategies.find(item => item.id === (strategyId ?? selection));
   const selectedProduct = w.products.find(p => p.id === selected?.productId);
-  const stages = [undefined, "pending", "making", "ready", "listed", "fix", "rejected"] as const;
   const search = query.trim().toLowerCase();
   const items = w.strategies.flatMap(s => {
+    if (!stages.includes(s.stage)) return [];
     const p = w.products.find(product => product.id === s.productId);
-    if (!p || ![p.name, ...channelAliases(s.channel), s.market].some(value => value.toLowerCase().includes(search))) return [];
+    if (!p || ![p.name, ...channelAliases(s.channel), s.market, s.sku ?? "", s.spec ?? ""].some(value => value.toLowerCase().includes(search))) return [];
     return [{ strategy: s, product: p }];
   });
-  const visible = items.filter(({ strategy }) => !stage || strategy.stage === stage);
+  const recent = items.filter(({ strategy }) => batch?.includes(strategy.id));
+  const visible = stage === "batch" ? recent : items.filter(({ strategy }) => !stage || strategy.stage === stage);
   return <section className={css.page} aria-label={t("商品上架", "Product listings")}>
     <div className={css.toolbar}>
       <div className={css.filters} role="group" aria-label={t("上架状态", "Listing status")}>
-        {stages.map(value => <button type="button" key={value ?? "all"} aria-pressed={stage === value}
+        {batch && <button type="button" aria-pressed={stage === "batch"} onClick={() => setStage("batch")}>
+          {t("本次选品", "Current picks")}<span>{recent.length}</span>
+        </button>}
+        {[undefined, ...stages].map(value => <button type="button" key={value ?? "all"} aria-pressed={stage === value}
           onClick={() => setStage(value)}>
           {value ? stageLabel(value, t) : t("全部", "All")}
           <span>{items.filter(item => !value || item.strategy.stage === value).length}</span>
@@ -158,7 +166,8 @@ export function Listings({ w, filter, strategyId, close }: {
         <button type="button" className={css.identity} onClick={() => setSelection(s.id)}>
           <img src={p.imageUrl} alt="" loading="lazy" />
           <span><strong>{p.name}</strong>
-            <small>{t(`库存 ${p.stock} 件`, `${p.stock} in stock`)}</small>
+            {s.tier && <small>{s.tier} · {tierLabel(s.tier, t)} · {s.spec}</small>}
+            <small>{t(`库存 ${s.stock ?? p.stock} 件`, `${s.stock ?? p.stock} in stock`)}</small>
           </span>
         </button>
         <div>{s.market}<small>{channelLabel(s.channel, t)}</small></div>

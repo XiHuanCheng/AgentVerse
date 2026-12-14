@@ -1,5 +1,9 @@
 import { channelLabel, channels, languageLabel, localizedCopy, productChannels } from "./data";
-import type { Draft, Kind, Language, Product, Shot, Translate } from "./types";
+import { buildShots } from "./storyboard";
+import { styles } from "./styles";
+import type { Draft, Kind, Product, Shot, Translate } from "./types";
+
+export { styles } from "./styles";
 
 export const variants: Record<Kind, string[]> = {
   image: ["white", "scene", "detail", "poster"],
@@ -26,41 +30,35 @@ export function variantLabel(d: Pick<Draft, "kind" | "variant">, t: Translate): 
   return labels[variants[d.kind].includes(d.variant) ? d.variant : defaults[d.kind]];
 }
 
-// The workbench used a selected visual reference to shape all three shots.
-export function styles(t: Translate) {
-  return [
-    { key: "warm", name: t("奶油暖调", "Soft cream"), direction: t("柔和暖光，低饱和米色调", "Soft warm light and muted cream tones") },
-    { key: "natural", name: t("自然原木", "Natural wood"), direction: t("窗边自然光，突出木纹与织物质感", "Natural window light on wood and fabric textures") },
-    { key: "minimal", name: t("现代极简", "Minimal"), direction: t("冷白漫射光，简洁构图，留出呼吸感", "Cool white diffused light, uncluttered framing and open space") },
-  ];
+// Use the actual inputs, independent of the UI locale, to detect a stale storyboard.
+function inputs(d: Draft) {
+  return JSON.stringify([d.productId, d.variant, d.language, d.channel, d.style, d.prompt, d.sellingPoint,
+    d.copyText, d.referenceId, d.videoReferenceId, d.referenceFormat, d.shotCount ?? 6]);
 }
 
-function storyboard(product: Product, language: Language, variant: string, direction: string, t: Translate): Shot[] {
-  const { id, name, category, scene, sellingPoint } = product;
-  const room = {
-    living: t("客厅", "living room"), bedroom: t("卧室", "bedroom"), entry: t("玄关", "entryway"),
-    bath: t("浴室", "bathroom"), kitchen: t("厨房", "kitchen"),
-  }[scene];
-  const opening = category === "rug" && scene === "living"
-    ? t("阳光照进客厅，广角展示地毯与沙发的整体搭配。", "Sunlight fills the living room. Frame the rug and sofa together.")
-    : t(`从${room}全景切入，展示${name}在空间中的位置和比例。`, `Open wide on the ${room} to establish the scale and placement of ${name}.`);
-  const closeUp = id === "rug"
-    ? t("缓慢推进，掠过绒面纹理与侧边厚度，脚踩后轻轻回弹。", "Push in on the pile and edge thickness, then show it spring back underfoot.")
-    : t(`镜头缓慢推进，拍清材质细节，突出${sellingPoint}。`, `Push in on the material to highlight ${sellingPoint}.`);
-  const start = variant === "animate"
-    ? t("以参考图为首帧，保持商品外形和颜色，镜头平滑拉开。", "Begin on the reference image. Pull back smoothly, preserving color and shape.")
-    : variant === "feature" ? t(`用近景展示${name}的核心卖点，${sellingPoint}。`, `Open on the defining feature of ${name}, ${sellingPoint}.`)
-    : variant === "lifestyle" ? t(`跟随日常动线进入${room}，自然带出${name}。`, `Follow a daily routine into the ${room} and reveal ${name}.`)
-    : opening;
-  const end = t(`拉回${room}全景，展示完整家居氛围，画面停留两秒，配上营销字幕。`, `Return to the full ${room} setting. Hold for two seconds with a closing caption.`);
-  const lines = [
-    [t("开场亮相", "Opening"), start, localizedCopy(id, language, "title")],
-    [t("材质特写", "Material detail"), closeUp, localizedCopy(id, language, "points")],
-    [t("空间全景", "Closing scene"), end, localizedCopy(id, language, "closing")],
-  ];
-  return lines.map(([title, prompt, caption]) => ({
-    title, caption, seconds: 5, prompt: `${direction}${t("。", ". ")}${prompt}`,
-  }));
+export function generateBoard(product: Product, d: Draft, t: Translate): Draft {
+  if (d.kind !== "video" || product.id !== d.productId) return d;
+  return { ...d, boardKey: inputs(d), shots: buildShots(product, d, t).map(shot => ({ ...shot, reviewed: false })) };
+}
+
+export function currentBoard(d: Draft) {
+  return d.kind === "video" && d.boardKey === inputs(d) && d.shots.length === (d.shotCount ?? 6)
+    && [5, 6].includes(d.shots.length);
+}
+
+export function validShot(shot: Shot) {
+  return !!(shot.title.trim() && shot.prompt.trim() && shot.caption.trim())
+    && Number.isInteger(shot.seconds) && shot.seconds > 0;
+}
+
+export function readyForVideo(d: Draft) {
+  return currentBoard(d) && Boolean(d.prompt.trim())
+    && d.shots.every(shot => shot.reviewed === true && validShot(shot))
+    && d.shots.reduce((sum, shot) => sum + shot.seconds, 0) === 15;
+}
+
+export function draftCopy(d: Draft) {
+  return d.copyText ?? [localizedCopy(d.productId, d.language, d.variant), d.spec].filter(Boolean).join(" · ");
 }
 
 export function makeDraft(product: Product, input: Partial<Draft>, t: Translate): Draft {
@@ -74,7 +72,7 @@ export function makeDraft(product: Product, input: Partial<Draft>, t: Translate)
   const label = variantLabel({ kind, variant }, t);
   const target = languageLabel(language, t);
   const name = product.name;
-  const point = product.sellingPoint;
+  const point = input.sellingPoint?.trim() || product.sellingPoint;
   const brief = kind === "copy"
     ? t(`为 ${platform} 撰写${target}${label}，介绍${name}。围绕“${point}”说明使用体验，语气自然，避免夸大。`,
         `Write a ${target} ${label.toLowerCase()} for ${name} on ${platform}. Describe the experience of ${point} in a natural, factual tone.`)
@@ -85,8 +83,7 @@ export function makeDraft(product: Product, input: Partial<Draft>, t: Translate)
   return {
     ...input, productId: product.id, kind, channel, language, variant, style: style.key,
     prompt: input.prompt ?? brief,
-    shots: kind !== "video" ? [] : input.shots?.length === 3
-      ? input.shots
-      : storyboard(product, language, variant, style.direction, t),
+    shots: kind === "video" ? input.shots ?? [] : [],
+    boardKey: kind === "video" ? input.boardKey : undefined,
   };
 }

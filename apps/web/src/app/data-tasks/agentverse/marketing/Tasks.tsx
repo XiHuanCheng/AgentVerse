@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronRight, RotateCcw } from "lucide-react";
 import { channelAliases, channelLabel, languageLabel } from "./data";
+import { Feedback } from "./Feedback";
 import { variantLabel } from "./draft";
-import { AnimateImage, DownloadAsset, Drawer, Empty, Preview, PreviewImage, SearchBox } from "./MediaPreview";
+import { AnimateImage, DownloadAsset, Drawer, Empty, Preview, PreviewImage, SearchBox, UseCopy } from "./MediaPreview";
 import type { Kind, Status, Task, Translate, Workspace } from "./types";
 import css from "./media.module.css";
 
@@ -61,6 +62,7 @@ function TaskDetails({ task, w, close }: { task: Task; w: Workspace; close(): vo
       <Check size={15} aria-hidden />{t("审核入库", "Approve and save")}
     </button>}
     {status === "done" && <>
+      <UseCopy asset={result} w={w} />
       <AnimateImage asset={result} w={w} />
       <button type="button" className={css.primary} onClick={() => w.viewAsset(result.id)}>
         {t("查看素材", "View asset")}<ChevronRight size={15} aria-hidden />
@@ -70,6 +72,7 @@ function TaskDetails({ task, w, close }: { task: Task; w: Workspace; close(): vo
   return <Drawer title={task.title} t={t} close={close} actions={actions}>
     <div className={css.summary}><Progress task={task} t={t} /><span>{date(task, t)}</span></div>
     {finished && <Preview asset={result} t={t} />}
+    {finished && <Feedback w={w} id={result.feedbackId ?? result.id} label={t("对本次生成满意吗？", "How is this result?")} />}
     {status === "failed" && <p className={css.error}>
       {t("本次生成失败，未产出素材。", "Generation failed. No asset was produced.")}
       {retries < 3 && t("可直接重试，或重做并调整提示词。", " Retry or edit your prompt and redo.")}
@@ -81,6 +84,14 @@ function TaskDetails({ task, w, close }: { task: Task; w: Workspace; close(): vo
       <div><dt>{t("投放平台", "Platform")}</dt><dd>{channelLabel(draft.channel, t)}</dd></div>
       <div><dt>{t("文案语言", "Language")}</dt><dd>{languageLabel(draft.language, t)}</dd></div>
     </dl>
+    {draft.copyText && draft.kind !== "copy" && <section>
+      <h3>{t("营销文案", "Marketing copy")}</h3><p lang={draft.language}>{draft.copyText}</p>
+    </section>}
+    {draft.kind === "video" && <section>
+      <h3>{t("视频分镜", "Storyboard")} · {draft.shots.length} {t("镜", "shots")}</h3>
+      <p>{w.assets.find(a => a.id === draft.videoReferenceId)?.title ?? t("按商品信息编排", "Based on product details")}
+        {draft.shots.length > 0 && draft.shots.every(s => s.reviewed) && t(" · 分镜已审核", " · Shots approved")}</p>
+    </section>}
     <section><h3>{t("提示词", "Prompt")}</h3><p>{draft.prompt}</p></section>
     {draft.kind === "video" && draft.shots.map((shot, i) => <section key={i}>
       <h3>{i + 1} · {shot.title} · {shot.seconds}s</h3>
