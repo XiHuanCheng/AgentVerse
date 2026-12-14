@@ -1,6 +1,6 @@
 # AgentVerse Windows 工作台
 
-[项目主页](https://github.com/XiHuanCheng/AgentVerse) · [问题反馈](https://github.com/XiHuanCheng/AgentVerse/issues)
+[项目主页](https://github.com/XiHuanCheng/AgentVerse) · [问题反馈](https://github.com/XiHuanCheng/AgentVerse/issues) · [旧版 DataLab v0.2.7 发布记录](../../docs/zh/releases/desktop-0.2.7.md)
 
 Tauri 2 提供可拖动、缩放的无边框桌面窗口，Next.js 页面和 TypeScript API 在本机运行。启动后进入 AgentVerse 首页，原有数据任务在 DataLab 中继续使用，旧链接 `/data-tasks` 仍可直达。桌面工作区沿用原有账号、会话和模型配置。
 
