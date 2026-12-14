@@ -2,14 +2,14 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createClientId } from "../../data-task-state";
-import { CheckCircle2, RotateCcw, X } from "lucide-react";
+import { CheckCircle2, X } from "lucide-react";
 import { ListingFlow, type ListingStep } from "./ListingFlow";
 import { Assets } from "./Assets";
 import { Studio } from "./Studio";
 import { Tasks } from "./Tasks";
 import { Alerts } from "./Alerts";
 import { Overview } from "./Overview";
-import { makeDraft, readyForVideo } from "./draft";
+import { currentBoard, makeDraft, readyForVideo } from "./draft";
 import { channelLabel } from "./data";
 import * as demo from "./service";
 import type { Draft, Stage, Status, Tab, Translate, Workspace } from "./types";
@@ -27,6 +27,7 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
   const [state, update] = useState(() => demo.loadDemo(key, t));
   const [unavailable, setUnavailable] = useState(false);
   const [route, go] = useState<Route>({ tab: "overview" });
+  const submitting = useRef(false);
   const step = route.tab === "listings" ? route.step ?? "pick" : undefined;
   const confirmReset = useRef<HTMLDialogElement>(null);
   const [notice, notify] = useState("");
@@ -54,11 +55,13 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
     return () => window.clearTimeout(timer);
   }, [notice]);
   useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [route.tab, step]);
+  useEffect(() => { submitting.current = false; }, [route]);
 
   function create(input: Partial<Draft>) {
     const product = products.find(p => p.id === input.productId) ?? products[0];
     const draft = makeDraft(product, input, t);
     if (draft.kind === "video") {
+      draft.boardId = currentBoard(draft) ? createClientId("board") : undefined;
       draft.shots = draft.shots.map(shot => ({ ...shot, reviewed: false }));
     }
     update(s => ({ ...s, draft }));
@@ -76,15 +79,18 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
     create({ productId: strategy.productId, channel: strategy.channel, language: strategy.language, kind,
       strategyId: strategy.id, alertId, prompt: alert.advice + " " + strategy.point });
   }
-  function run(draft: Draft, taskId = createClientId("marketing")) {
+  function run(draft: Draft, redoId?: string, regeneratedFrom?: string) {
+    if (submitting.current) return;
     if (draft.kind === "video" && !readyForVideo(draft)) {
-      create({ ...draft, redoId: taskId });
+      create({ ...draft, redoId });
       notify(t("请先生成并审核分镜", "Generate and review the shots first"));
       return;
     }
+    submitting.current = true;
+    const taskId = redoId ?? createClientId("marketing");
     const time = Date.now();
     setNow(time);
-    update(s => demo.enqueue(s, draft, taskId, time));
+    update(s => demo.enqueue(s, draft, taskId, time, regeneratedFrom));
     go({ tab: "tasks", id: taskId });
   }
   const w: Workspace = {
@@ -102,7 +108,26 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
       update(s => demo.approve(s, taskId, time));
       notify(t("审核通过，已保存到素材库", "Approved and saved to the library"));
     },
-    redo: taskId => create({ ...tasks.find(job => job.id === taskId)!.draft, redoId: taskId }),
+    redo(taskId) {
+      const job = tasks.find(task => task.id === taskId);
+      if (!job || job.retries >= 3) return;
+      if (job.status === "failed") return create({ ...job.draft, redoId: taskId });
+      const plan = demo.regeneration(state, taskId, true, Date.now());
+      if (plan?.mode === "edit") create(plan.draft);
+    },
+    regenerate(taskId, edit) {
+      const plan = demo.regeneration(state, taskId, edit, Date.now());
+      if (!plan) return;
+      if (plan.mode === "active") {
+        go({ tab: "tasks", id: plan.id });
+        notify(t("已打开正在生成的任务", "Opened the generation in progress"));
+      } else if (plan.mode === "edit") {
+        if (plan.draft.redoId) w.redo(taskId);
+        else create(plan.draft);
+      } else {
+        run(plan.draft, plan.draft.redoId, plan.draft.redoId ? undefined : taskId);
+      }
+    },
     retry: taskId => run(tasks.find(job => job.id === taskId)!.draft, taskId),
     accept(strategy) {
       update(s => demo.accept(s, strategy));
@@ -148,30 +173,31 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
           {label}{count !== undefined && <span data-alert={value === "alerts"}>{count}</span>}
         </button>)}
       </nav>
-      <div className={css.demo}>
-        {t("瑞和科技 · 示例数据", "Ruihe · Sample data")}
-        <button type="button" title={t("重置演示", "Reset demo")} aria-label={t("重置演示", "Reset demo")}
-          onClick={() => confirmReset.current?.showModal()}><RotateCcw size={13}/></button>
-      </div>
     </header>
-    <dialog ref={confirmReset} className={css.reset} aria-label={t("重置演示", "Reset demo")}>
-      <form method="dialog">
-        <h2>{t("重置演示数据？", "Reset demo data?")}</h2>
-        <p>{t("这会清除当前账号在本机的选品、策略、草稿、任务、收藏和评价，恢复初始示例。", "This replaces this account’s local marketing progress, tasks and favorites with the initial samples.")}</p>
-        <button type="submit">{t("取消", "Cancel")}</button>
-        <button type="submit" onClick={() => {
-          const time = Date.now();
-          setNow(time);
-          update(demo.seed(time, t));
-          notify("");
-          go({ tab: "overview" });
-        }}>{t("重置演示", "Reset demo")}</button>
-      </form>
-    </dialog>
     {unavailable && <div role="alert">{t("本地存储不可用，刷新后可能丢失进度。", "Local storage unavailable. Changes may be lost.")}</div>}
     <div className={css.viewport} ref={viewport} role="tabpanel" tabIndex={0} id={id} aria-labelledby={id + route.tab}>
       <div className={css.content}>
-        {route.tab === "overview" && <Overview w={w} go={go} />}
+        {route.tab === "overview" && <>
+          <Overview w={w} go={go} />
+          <button className={css.resetLink} type="button" aria-haspopup="dialog"
+            onClick={() => confirmReset.current?.showModal()}>{t("重置工作台", "Reset workspace")}</button>
+          <dialog ref={confirmReset} className={css.reset} aria-label={t("重置工作台", "Reset workspace")}>
+            <form method="dialog">
+              <h2>{t("重置内容营销工作台？", "Reset the marketing workspace?")}</h2>
+              <p>{t("这会清除当前账号在本机的选品、策略、草稿、任务、收藏和评价，恢复初始数据。此操作无法撤销。",
+                "This clears this account’s local selections, strategies, drafts, tasks, favorites and feedback, restoring the initial data. This cannot be undone.")}</p>
+              <button type="submit">{t("取消", "Cancel")}</button>
+              <button type="submit" onClick={() => {
+                const time = Date.now();
+                setNow(time);
+                update(demo.seed(time, t));
+                notify("");
+                go({ tab: "overview" });
+                if (viewport.current) viewport.current.scrollTop = 0;
+              }}>{t("确认重置", "Confirm reset")}</button>
+            </form>
+          </dialog>
+        </>}
         {route.tab === "assets" && <Assets w={w} assetId={route.id} close={close} />}
         {route.tab === "studio" && <Studio w={w} />}
         {route.tab === "tasks" && <Tasks w={w} taskId={route.id} filter={route.filter} close={close} />}

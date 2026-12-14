@@ -51,6 +51,7 @@ export interface Workspace {
   submit(draft: Draft): void;
   viewAsset(id: string): void; favorite(id: string): void;
   review(id: string): void; retry(id: string): void; redo(id: string): void;
+  regenerate?(taskId: string, edit: boolean): void;
   accept(strategy: Strategy): void; reject(id: string): void; publish(id: string): void;
   fix(id: string): void; resolve(id: string): void;
 }

@@ -4,7 +4,10 @@ import { candidates, planFor, type Tier } from "./selection";
 import { imageOutput } from "./imageOutput";
 import type { Alert, Asset, Draft, Language, Product, Strategy, Task, Translate, Vote } from "./types";
 
-type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & { outcome?: "done" | "failed" };
+type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & {
+  outcome?: "done" | "failed";
+  regeneratedFrom?: string;
+};
 type ListingEdit = Partial<Pick<Strategy, "stage" | "assetIds" | "channel" | "point" | "offer" | "price" | "language">> & { alertId?: string };
 export interface Demo {
   jobs: Job[];
@@ -219,15 +222,44 @@ export function rate(state: Demo, id: string, vote: Vote): Demo {
   return { ...state, feedback };
 }
 
-export function enqueue(state: Demo, draft: Draft, id: string, now: number): Demo {
+type Regeneration = { mode: "edit" | "submit"; draft: Draft } | { mode: "active"; id: string };
+
+export function regeneration(state: Demo, id: string, edit: boolean, now: number): Regeneration | undefined {
+  const source = state.jobs.find(job => job.id === id);
+  if (!source) return;
+  const status = progress(source, now).status;
+  if (status !== "done" && (status !== "review" || source.retries >= 3)) return;
+  const input = source.draft;
+  const needsEdit = edit || (input.kind === "video" && !readyForVideo(input));
+  if (!needsEdit && status === "done") {
+    const active = state.jobs.find(job => job.regeneratedFrom === id
+      && ["queued", "running"].includes(progress(job, now).status));
+    if (active) return { mode: "active", id: active.id };
+  }
+  // Keep the original inputs, not the votes or the completed task's identity.
+  const draft: Draft = {
+    ...input, redoId: status === "review" ? id : undefined, boardId: undefined,
+    messages: input.messages?.map(({ request, reply }) => ({ request, reply })),
+    shots: input.shots.map(shot => needsEdit ? { ...shot, reviewed: false } : { ...shot }),
+  };
+  return { mode: needsEdit ? "edit" : "submit", draft };
+}
+
+export function enqueue(state: Demo, draft: Draft, id: string, now: number, regeneratedFrom?: string): Demo {
   if (draft.kind === "video" && !readyForVideo(draft)) return state;
   const old = state.jobs.find(j => j.id === id);
+  if (draft.redoId && (!old || draft.redoId !== id)) return state;
+  if (regeneratedFrom) {
+    const plan = regeneration(state, regeneratedFrom, false, now);
+    if (old || plan?.mode !== "submit" || plan.draft.redoId) return state;
+    draft = plan.draft;
+  }
   if (old) {
     const status = progress(old, now).status;
     if (old.retries >= 3 || !["review", "failed"].includes(status)
       || old.draft.productId !== draft.productId || old.draft.kind !== draft.kind) return state;
   }
-  const job = { id, draft: { ...draft, redoId: undefined }, created: now, retries: old ? old.retries + 1 : 0,
+  const job = { id, draft: { ...draft, redoId: undefined }, created: now, retries: old ? old.retries + 1 : 0, regeneratedFrom,
     duration: { video: 9000, image: 5500, copy: 3000 }[draft.kind] };
   return { ...state, jobs: [job, ...state.jobs.filter(j => j !== old)], draft: job.draft };
 }

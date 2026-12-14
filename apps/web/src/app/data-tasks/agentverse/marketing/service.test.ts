@@ -6,7 +6,7 @@ import { catalog, localizedCopy } from "./data";
 import { generateBoard, makeDraft, readyForVideo } from "./draft";
 import {
   accept, approve, enqueue, followUp, loadDemo, present, progress, publish,
-  rate, reject, seed, storageKey, type Demo,
+  rate, regeneration, reject, seed, storageKey, type Demo,
 } from "./service";
 import type { Draft, Translate } from "./types";
 
@@ -366,6 +366,89 @@ it("recovers from a corrupt demo, unknown product or unavailable local storage",
   expect(present(loadDemo(key, zh), zh).tasks).toHaveLength(12);
   vi.stubGlobal("localStorage", { getItem: () => { throw new Error("Storage unavailable"); } });
   expect(loadDemo(key, zh).jobs).toHaveLength(12);
+});
+
+it("regenerates a pending result in place and shares its three-attempt limit with edits", () => {
+  let state = enqueue(seed(now, zh), draft("rug", { kind: "copy", copyText: "ふんわり" }), "pending", now);
+  const count = state.jobs.length;
+  const failed = state.jobs.find(job => job.outcome === "failed")!;
+  expect(regeneration(state, failed.id, false, now)).toBeUndefined();
+  expect(regeneration(state, "missing", false, now)).toBeUndefined();
+  let time = now;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    expect(regeneration(state, "pending", false, time)).toBeUndefined();
+    time += state.jobs[0].duration;
+    const edit = attempt === 2;
+    const plan = regeneration(state, "pending", edit, time);
+    if (!plan || plan.mode === "active") throw new Error("Expected a pending revision");
+    expect(plan.mode).toBe(edit ? "edit" : "submit");
+    expect(plan.draft.redoId).toBe("pending");
+    const next = edit ? { ...plan.draft, copyText: "やわらか" } : plan.draft;
+    expect(enqueue(state, next, "unrelated", time)).toBe(state);
+    state = enqueue(state, next, "pending", time);
+    expect(state.jobs).toHaveLength(count);
+    expect(state.jobs[0]).toMatchObject({ id: "pending", retries: attempt });
+    expect(state.jobs[0].draft.copyText).toBe(attempt === 1 ? "ふんわり" : "やわらか");
+    expect(enqueue(state, next, "pending", time)).toBe(state);
+  }
+  time += state.jobs[0].duration;
+  expect(regeneration(state, "pending", true, time)).toBeUndefined();
+  expect(regeneration(state, "pending", false, time)).toBeUndefined();
+  expect(regeneration(approve(state, "pending", time), "pending", false, time)?.mode).toBe("submit");
+});
+
+it("keeps a listed task, its feedback and its asset intact when duplicating its settings", () => {
+  let state = seed(now, zh);
+  state = produce(accept(state, strategy(state, "rug")), "rug", "original", { variant: "poster", spec: "120 × 180 cm" });
+  state = rate(publish(state, "rug"), "asset-original@0", "up");
+  const listing = strategy(state, "rug");
+  const original = state.jobs[0];
+  const time = now + original.duration;
+  const plan = regeneration(state, original.id, false, time);
+  if (plan?.mode !== "submit") throw new Error("Expected a new job");
+  expect(plan.draft.redoId).toBeUndefined();
+  expect(plan.draft).toEqual(original.draft);
+  expect(enqueue(state, plan.draft, original.id, time, original.id)).toBe(state);
+  state = enqueue(state, plan.draft, "duplicate", time, original.id);
+  expect(state.jobs[1]).toBe(original);
+  expect(state.jobs[0]).toMatchObject({ id: "duplicate", retries: 0, draft: { strategyId: "rug" } });
+  expect(regeneration(state, original.id, false, time + 1000)).toEqual({ mode: "active", id: "duplicate" });
+  expect(enqueue(state, plan.draft, "third", time, original.id)).toBe(state);
+  expect(present(state, zh).assets.some(asset => asset.id === "asset-duplicate")).toBe(false);
+  state = approve(state, "duplicate", time + state.jobs[0].duration);
+  expect(strategy(state, "rug")).toEqual(listing);
+  const assets = present(state, zh).assets;
+  expect(assets.find(a => a.id === "asset-original")?.feedbackId).toBe("asset-original@0");
+  expect(assets.find(a => a.id === "asset-duplicate")?.feedbackId).toBe("asset-duplicate@0");
+  expect(state.feedback).toEqual({ "asset-original@0": "up" });
+});
+
+it.each([5, 6] as const)("reuses %i approved shots only for unchanged video settings", shotCount => {
+  const initial = draft("rug", { kind: "video", shotCount, boardId: "old", referenceId: "scene-rug",
+    messages: [{ request: "暖调", reply: "完成", vote: "up" }] });
+  const pending = enqueue(seed(now, zh), initial, "movie", now);
+  const time = now + pending.jobs[0].duration;
+  const done = approve(rate(pending, "old", "up"), "movie", time);
+  for (const state of [pending, done]) {
+    const direct = regeneration(state, "movie", false, time);
+    const edit = regeneration(state, "movie", true, time);
+    if (direct?.mode !== "submit" || edit?.mode !== "edit") throw new Error("Expected both regeneration options");
+    expect(direct.draft.redoId).toBe(state === pending ? "movie" : undefined);
+    expect(direct.draft.boardId).toBeUndefined();
+    expect(readyForVideo(direct.draft)).toBe(true);
+    expect(edit.draft.referenceId).toBe("scene-rug");
+    expect(edit.draft.boardId).toBeUndefined();
+    expect(edit.draft.messages?.[0]?.vote).toBeUndefined();
+    expect(edit.draft.shots.every(shot => !shot.reviewed)).toBe(true);
+    expect(readyForVideo(reviewShots(edit.draft))).toBe(true);
+    expect(enqueue(state, edit.draft, edit.draft.redoId ?? "new", time)).toBe(state);
+    expect(readyForVideo(state.jobs[0].draft)).toBe(true);
+    expect(state.jobs[0].draft.messages?.[0]?.vote).toBe("up");
+    for (const invalid of [{ ...initial, shots: initial.shots.slice(0, 3) }, { ...initial, prompt: "已变更" }]) {
+      const stale = { ...state, jobs: [{ ...state.jobs[0], draft: invalid }] };
+      expect(regeneration(stale, "movie", false, time)).toMatchObject({ mode: "edit", draft: { boardId: undefined } });
+    }
+  }
 });
 
 it("shares three attempts across retry and redo, rejects duplicate submissions and locks approved tasks", () => {

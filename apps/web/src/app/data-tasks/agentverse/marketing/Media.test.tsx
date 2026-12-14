@@ -21,15 +21,22 @@ const clip: Asset = {
   ...image, id: "a2", title: "柔软的绒面", kind: "clip", url: "/rug.mp4", clipStart: 42, draft: undefined,
 };
 const states: Status[] = ["queued", "running", "review", "done", "failed"];
-const tasks: Task[] = states.map((status, i) => ({
-  id: status, title: status + " task", status, draft, result: image, retries: 0,
-  duration: 10000, created: 1000 + i, progress: status === "running" ? 43 : 0,
-}));
+const tasks: Task[] = states.map((status, i) => {
+  const kind = (["image", "video", "copy", "image", "video"] as const)[i];
+  const form = { ...draft, kind, variant: { image: "scene", video: "showcase", copy: "description" }[kind] };
+  return {
+    id: status, title: status + " task", status, draft: form, retries: 0,
+    result: { ...image, draft: form, kind: kind === "image" ? "scene" : kind,
+      feedbackId: status + "@0", url: { image: image.url, video: clip.url, copy: "" }[kind] },
+    duration: 10000, created: 1000 + i, progress: status === "running" ? 43 : 0,
+  };
+});
+const regenerate = vi.fn();
 const w = {
   t: (zh: string) => zh, products: [{ name: "地毯", id: "rug", category: "rug", scene: "living" }],
   tasks, assets: [image, clip, { ...image, id: "a3", kind: "copy", url: "", title: "商品描述" }],
   favorites: [clip.id], favorite: vi.fn(), viewAsset: vi.fn(), review: vi.fn(), create: vi.fn(),
-  redo: vi.fn(), retry: vi.fn(),
+  redo: vi.fn(), retry: vi.fn(), rate: vi.fn(), regenerate,
 } as unknown as Workspace;
 const close = vi.fn();
 const platforms = [
@@ -55,13 +62,25 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function button(text: string) {
-  const node = [...host.querySelectorAll("button")].find(item => item.textContent?.includes(text));
+function button(text: string, scope: ParentNode = host) {
+  const buttons = [...scope.querySelectorAll("button")];
+  const node = buttons.find(item => item.textContent?.trim() === text) ??
+    buttons.find(item => item.textContent?.includes(text));
   expect(node, text).toBeDefined();
   return node!;
 }
-function click(text: string) {
-  act(() => button(text).click());
+function click(text: string, scope: ParentNode = host) {
+  act(() => button(text, scope).click());
+}
+function taskRow(status: Status) {
+  const row = cards().find(item => item.textContent?.includes(status + " task"));
+  expect(row, status).toBeDefined();
+  return row!;
+}
+function dialog() {
+  const details = host.querySelector("dialog[open]");
+  expect(details).not.toBeNull();
+  return details!;
 }
 
 function gallery() {
@@ -296,6 +315,52 @@ it("offers a UTF-8 text download and creates video from a result without redoing
   }));
 });
 
+it("gives every task a separate output-type column with an icon and a readable label", () => {
+  act(() => root.render(<Tasks w={w} close={close} />));
+  expect([...host.querySelectorAll("span")].some(span => span.textContent === "生成类型")).toBe(true);
+  const labels = { image: "图片", video: "视频", copy: "文案" };
+  for (const task of tasks) {
+    const row = taskRow(task.status);
+    const kind = task.draft.kind;
+    const cell = row.querySelector(`article > span[data-output-kind="${kind}"]`);
+    expect(cell?.textContent).toContain(labels[kind]);
+    expect(cell?.querySelector("svg")).toBeTruthy();
+  }
+  expect(taskRow("queued").textContent).toContain("排队中");
+});
+
+it("names the output in the progress status before any results are available", () => {
+  const active = tasks.slice(0, 3).map(task => ({ ...task, status: "running" as const, progress: 43 }));
+  act(() => root.render(<Tasks w={{ ...w, tasks: active }} close={close} />));
+  for (const [kind, label] of [["video", "视频"], ["image", "图片"], ["copy", "文案"]]) {
+    const row = host.querySelector(`article[data-kind="${kind}"]`);
+    expect(row?.textContent).toContain(label + "生成中");
+  }
+});
+
+it("filters tasks by counted type buttons together with status and search", () => {
+  act(() => root.render(<Tasks w={w} close={close} />));
+  expect(host.querySelector('select[aria-label="生成类型"]')).toBeNull();
+  const types = options("生成类型");
+  expect(types.map(b => b.textContent)).toEqual(["全部类型5", "视频2", "图片2", "文案1"]);
+  for (const [i, kind] of ["video", "image", "copy"].entries()) {
+    act(() => types[i + 1].click());
+    expect(types[i + 1].getAttribute("aria-pressed")).toBe("true");
+    expect(cards().map(card => card.dataset.kind)).toEqual(tasks.filter(job => job.draft.kind === kind).map(() => kind));
+  }
+  act(() => types[0].click());
+  expect(cards()).toHaveLength(5);
+  act(() => types[1].click());
+  click("失败");
+  expect(cards()).toEqual([taskRow("failed")]);
+  search("running task");
+  expect(cards()).toHaveLength(0);
+  expect(options("生成类型").map(b => b.textContent)).toEqual(["全部类型1", "视频1", "图片0", "文案0"]);
+  click("清空筛选");
+  expect(cards()).toHaveLength(5);
+  expect(types[0].getAttribute("aria-pressed")).toBe("true");
+});
+
 it("filters the queue and running tasks, then approves a result by task ID", () => {
   act(() => root.render(<Tasks w={w} filter="active" close={close} />));
   expect(host.querySelectorAll("article")).toHaveLength(2);
@@ -307,14 +372,68 @@ it("filters the queue and running tasks, then approves a result by task ID", () 
   expect(w.review).toHaveBeenCalledWith("review");
 });
 
-it("blocks both retry paths at the shared limit", () => {
-  act(() => root.render(<Tasks w={w} taskId="failed" close={close} />));
-  click("重试");
-  click("重做");
+it.each(["review", "done"] as const)("rates a %s result and can regenerate it from the row or its details", status => {
+  const feedbackId = status + "@0";
+  const workspace: Workspace = { ...w, feedback: { [feedbackId]: "down" } };
+  act(() => root.render(<Tasks w={workspace} close={close} />));
+  const row = taskRow(status);
+  expect(button("满意", row).getAttribute("aria-pressed")).toBe("false");
+  expect(button("不满意", row).getAttribute("aria-pressed")).toBe("true");
+  click("满意", row);
+  expect(w.rate).toHaveBeenCalledWith(feedbackId, "up");
+  click("重新生成", row);
+  expect(regenerate).not.toHaveBeenCalled();
+  expect(dialog().textContent).toContain(status === "review" ? "剩余 3 次" : "原任务、评价和已入库素材均保留");
+  click("按原参数生成", dialog());
+  expect(regenerate).toHaveBeenCalledExactlyOnceWith(status, false);
+  click(status === "review" ? "去审核" : "查看成果", row);
+  expect(button("不满意", dialog()).getAttribute("aria-pressed")).toBe("true");
+  click("不满意", dialog());
+  expect(w.rate).toHaveBeenLastCalledWith(feedbackId, "down");
+  click("重新生成", dialog());
+  click("调整后生成");
+  expect(regenerate).toHaveBeenCalledTimes(2);
+  expect(regenerate).toHaveBeenLastCalledWith(status, true);
+});
+
+it("requires editing a video with unreviewed shots and supports cancelling regeneration", () => {
+  const video = { ...tasks[1], status: "review" as const };
+  act(() => root.render(<Tasks w={{ ...w, tasks: [video] }} close={close} />));
+  click("重新生成");
+  expect(dialog().textContent).not.toContain("按原参数生成");
+  expect(dialog().textContent).toContain("审核分镜");
+  act(() => { dialog().dispatchEvent(new Event("cancel")); });
+  expect(host.querySelector("dialog[open]")).toBeNull();
+  expect(regenerate).not.toHaveBeenCalled();
+  click("重新生成");
+  click("调整后生成", dialog());
+  expect(regenerate).toHaveBeenCalledExactlyOnceWith(video.id, true);
+});
+
+it("offers retry on failed rows and keeps votes and regeneration off unfinished results", () => {
+  act(() => root.render(<Tasks w={w} close={close} />));
+  for (const status of ["queued", "running", "failed"] as const) {
+    expect(taskRow(status).textContent).not.toMatch(/满意|重新生成/);
+  }
+  click("重试", taskRow("failed"));
   expect(w.retry).toHaveBeenCalledWith("failed");
+  click("任务详情", taskRow("failed"));
+  click("重试", dialog());
+  click("重做", dialog());
+  expect(w.retry).toHaveBeenCalledTimes(2);
   expect(w.redo).toHaveBeenCalledWith("failed");
+});
+
+it("blocks another retry or regeneration at the shared limit but permits approval and fresh copies", () => {
   const capped = tasks.map(task => ({ ...task, retries: 3 }));
-  act(() => root.render(<Tasks w={{ ...w, tasks: capped }} taskId="failed" close={close} />));
-  expect(button("重试").disabled).toBe(true);
-  expect(button("重做").disabled).toBe(true);
+  const workspace = { ...w, tasks: capped };
+  act(() => root.render(<Tasks w={workspace} taskId="failed" close={close} />));
+  expect(button("重试", taskRow("failed")).disabled).toBe(true);
+  expect(button("重试", dialog()).disabled).toBe(true);
+  expect(button("重做", dialog()).disabled).toBe(true);
+  act(() => root.render(<Tasks w={workspace} taskId="review" close={close} />));
+  expect(button("已达上限", taskRow("review")).disabled).toBe(true);
+  expect(button("已达上限", dialog()).disabled).toBe(true);
+  expect(button("审核入库", dialog()).disabled).toBe(false);
+  expect(button("重新生成", taskRow("done")).disabled).toBe(false);
 });

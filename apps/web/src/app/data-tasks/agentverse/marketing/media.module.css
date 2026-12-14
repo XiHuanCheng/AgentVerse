@@ -164,20 +164,67 @@
 .feedback button[aria-pressed=true] { color: #087054; background: #e9f7f1; border-color: #9cdcc6; }
 .feedback button:last-child[aria-pressed=true] { color: #b02f2c; background: #fff1ee; border-color: #f4bfb7; }
 
+.taskTools, .kindTabs, .kindTabs button, .taskActions, .taskMeta, .kind, .regenerate {
+  display: flex; align-items: center; gap: 6px;
+}
+.taskTools { justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.taskTools .search { height: 38px; font-size: 13px; }
+.kindTabs { flex-wrap: wrap; gap: 8px; }
+.kindTabs button { min-height: 38px; border-radius: 9px; padding: 8px 14px; color: #4c5763; background: #f5f6f8; font-weight: 600; }
+.kindTabs button:hover { background: #edf0f4; }
+.kindTabs button span { font-size: 12px; font-weight: 500; }
+.kindTabs button[aria-pressed=true] { background: #da4b0f; color: white; }
+.toolbar { margin: 14px 0 18px; gap: 6px; }
+.toolbar button { background: transparent; min-height: 31px; padding: 4px 11px; }
+.toolbar .link { margin-left: auto; line-height: 1.2; }
 .jobs { border: 1px solid #e6e8ed; border-radius: 12px; font-size: 13px; overflow: hidden; }
 .row, .columns {
-  display: grid; grid-template-columns: minmax(0, 1fr) 15% 15% 110px 82px;
-  align-items: center; gap: 12px; padding: 14px 18px;
+  display: grid; grid-template-columns: 82px minmax(0, 1fr) minmax(78px, 9%) minmax(112px, 11%) 100px 150px 166px;
+  align-items: center; gap: 12px; padding: 14px 16px;
 }
 .columns { color: #666e79; background: #f8f9fb; font-size: 12px; padding-block: 11px; }
 .row { border-top: 1px solid #eceef1; }
 .row:hover { background: #fdfbf9; }
 .name { display: flex; gap: 12px; min-width: 0; text-align: left; align-items: center; border-radius: 8px; }
 .name > span:last-child { min-width: 0; }
-.thumb { width: 55px; height: 55px; border-radius: 8px; overflow: hidden; background: #f8f8f8; }
+.thumb { flex: none; position: relative; width: 56px; height: 56px; border-radius: 9px; overflow: hidden; background: #f8f8f8; display: grid; place-items: center; }
 .thumb .fallback { min-height: 0; font-size: 0; }
 .name strong { font-size: 14px; }
-.name small, .channel small { margin-top: 4px; }
+.name:hover strong { color: #b33b0a; }
+.play { position: absolute; display: grid; place-items: center; inset: 0; background: #180d0326; color: #fff; }
+.play svg { width: 27px; height: 27px; padding: 6px 5px 6px 7px; background: #15191e99; border-radius: 50%; }
+.name:hover .play svg { background: #d34a10; }
+.taskMeta, .channel small { margin-top: 5px; }
+.taskMeta { gap: 8px; }
+.kind {
+  justify-content: center; width: 78px; padding: 7px 0; font-size: 14px;
+  line-height: 20px; font-weight: 650; border-radius: 8px; white-space: nowrap;
+}
+.columns > span:first-child { width: 78px; text-align: center; }
+.row[data-kind=image] .kind { color: #145da9; background: #e3f0ff; }
+.row[data-kind=video] .kind { color: #6334ad; background: #eee7ff; }
+.row[data-kind=copy] :is(.kind, .thumb) { color: #126e5b; background: #e9f7f2; }
+.row .feedback { flex-wrap: nowrap; gap: 5px; }
+.row .feedback button { padding: 6px 8px; white-space: nowrap; gap: 4px; }
+.unrated { color: #737e8a; font-size: 12px; }
+.taskActions { gap: 12px; justify-content: space-between; }
+.regenerate { justify-content: center; white-space: nowrap; font-size: 13px; border-radius: 8px;
+  border: 1px solid #dfe3e9; background: #fff; color: #414b56; padding: 6px 10px; line-height: 18px; }
+.regenerate:hover:not(:disabled), .row[data-disliked=true] .regenerate:not(:disabled) {
+  background: #fff4eb; border-color: #ffcaad; color: #b63e0a;
+}
+.regenerate:disabled { opacity: .6; }
+.choice { inset: 0; width: min(420px, 94vw); margin: auto; padding: 0; background: white;
+  border: none; color: #252932; border-radius: 16px; box-shadow: 0 18px 60px #20293626; text-align: left; white-space: normal; }
+.choice::backdrop { background: #19202b4d; }
+.choice > div { padding: 20px 22px; }
+.choice header, .choice footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.choice header { margin-bottom: 12px; }
+.choice h3 { font-size: 17px; font-weight: 650; line-height: 1.35; }
+.choice strong { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.choice p { font-size: 13px; line-height: 1.65; color: #4a5665; margin: 8px 0; }
+.choice small { font-size: 12px; color: #707987; }
+.choice footer { flex-wrap: wrap; justify-content: flex-end; margin-top: 20px; }
 .row time, .summary > span { color: #636b77; font-size: 12px; font-variant-numeric: tabular-nums; }
 .progress > div { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #606872; margin-top: 5px; }
 .progress progress { width: 54px; height: 6px; accent-color: #e85619; border-radius: 5px; }
@@ -193,7 +240,51 @@
 .summary { justify-content: space-between; }
 .error { line-height: 1.65; padding: 12px; border-radius: 9px; }
 
-@container marketing (max-width: 745px) {
+@container (max-width: 1100px) {
+  .row, .columns { grid-template-columns: 76px minmax(0, 1fr) 70px 110px 60px 141px 155px; gap: 9px; padding-inline: 12px; }
+  .row time { max-width: 54px; }
+  .name { gap: 9px; }
+  .thumb { width: 48px; height: 48px; }
+  .kind, .columns > span:first-child { width: 74px; }
+  .row .feedback button { padding-inline: 7px; }
+  .row .regenerate { padding-inline: 8px; }
+  .taskActions { gap: 8px; }
+  .name strong { white-space: normal; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+}
+@container (max-width: 980px) {
+  .row, .columns { grid-template-columns: 74px minmax(0, 1fr) 68px 110px 138px 152px; gap: 8px; }
+  .columns span:nth-child(5), .row time { display: none; }
+  .row .feedback button { padding-inline: 6px; }
+  .row .regenerate { font-size: 12px; }
+  .kindTabs button { padding-inline: 11px; }
+}
+@container (max-width: 870px) {
+  .columns { display: none; }
+  .row:first-of-type { border-top: none; }
+  .row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas:
+    "kind name channel status" "feedback feedback actions actions"; gap: 12px; }
+  .kind { grid-area: kind; }
+  .name { grid-area: name; }
+  .row .progress { grid-area: status; justify-self: end; }
+  .channel { grid-area: channel; min-width: 86px; }
+  .row .feedback, .unrated { grid-area: feedback; }
+  .taskActions { grid-area: actions; justify-self: end; gap: 14px; }
+  .taskTools .search { max-width: none; }
+}
+@container (max-width: 600px) {
+  .row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas:
+    "kind status" "name name" "channel channel" "feedback actions"; gap: 8px; padding: 12px; }
+  .channel { font-size: 12px; color: #686f7b; }
+  .channel small { display: inline; margin-left: 10px; }
+  .taskActions { gap: 8px; }
+  .kindTabs { gap: 4px; }
+  .kindTabs button { font-size: 13px; padding-inline: 8px; gap: 4px; }
+}
+@container (max-width: 410px) {
+  .row { grid-template-areas: "kind status" "name name" "channel channel" "feedback feedback" "actions actions"; }
+  .taskActions { justify-self: start; }
+}
+@container (max-width: 745px) {
   .libraries { gap: 5px; }
   .libraries button { font-size: 13px; gap: 5px; padding-inline: 9px; }
   .facets { padding-inline: 12px; }
@@ -204,21 +295,13 @@
   .toolbar { gap: 5px; }
   .toolbar button { padding-inline: 10px; }
   .search { flex-basis: 100%; max-width: none; }
-  .row, .columns { grid-template-columns: minmax(0, 1fr) 115px 100px 78px; gap: 8px; padding-inline: 12px; }
-  .columns span:nth-child(4), .row time { display: none; }
   .name { gap: 8px; }
   .thumb { width: 42px; height: 42px; }
   .gallery { columns: 170px 3; column-gap: 12px; }
 }
-@container marketing (max-width: 580px) {
+@container (max-width: 580px) {
   .libraries .saved { margin-left: 0; }
   .facet { flex-direction: column; align-items: flex-start; gap: 4px; }
   .facet strong { flex-basis: auto; min-height: auto; }
   .facet button { font-size: 12px; }
-  .columns { display: none; }
-  .row:first-of-type { border-top: none; }
-  .row { grid-template-columns: minmax(0, 1fr) auto; }
-  .channel { grid-row: 2; font-size: 12px; color: #686f7b; }
-  .channel small { display: inline; margin-left: 10px; }
-  .row .link, .row .progress { justify-self: end; }
 }

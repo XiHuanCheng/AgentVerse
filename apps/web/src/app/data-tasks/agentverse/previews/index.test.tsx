@@ -44,7 +44,11 @@ function buttons(selector: string) {
 }
 
 function click(label: string) {
-  const target = buttons("button").find(b => b.textContent?.includes(label));
+  // A task drawer and its confirmation can both be open above matching row actions.
+  const dialogs = [...host.querySelectorAll("dialog[open]")].reverse();
+  const candidates = [...dialogs, host].map(scope => [...scope.querySelectorAll("button")]);
+  const target = candidates.map(items => items.find(b => b.textContent?.trim() === label)
+    ?? items.find(b => b.textContent?.includes(label))).find(Boolean);
   expect(target, label).toBeDefined();
   act(() => target!.click());
 }
@@ -98,6 +102,18 @@ it("selects the right locale, translation and shipment for a buyer", () => {
   expect(host.textContent).toContain("等待本地配送");
 });
 
+it("keeps reset behind a confirmation on the overview only", () => {
+  render("marketing");
+  expect(host.textContent).not.toContain("瑞和科技 · 示例数据");
+  expect(host.querySelector("header button[aria-haspopup=dialog]")).toBeNull();
+  click("重置工作台");
+  expect(host.querySelector("dialog[open]")?.textContent).toContain("确认重置");
+  click("取消");
+  expect(host.querySelector("dialog[open]")).toBeNull();
+  click("生成任务");
+  expect(host.textContent).not.toContain("重置工作台");
+});
+
 it("runs the rug campaign from strategy through approval, listing and remediation", () => {
   vi.useFakeTimers();
   render("marketing");
@@ -138,7 +154,7 @@ it("runs the rug campaign from strategy through approval, listing and remediatio
   expect(host.querySelector<HTMLTextAreaElement>("#marketing-brief")?.value).toContain("更换客厅场景主图");
   render("marketing", "en");
   expect(host.textContent).toContain("Alert follow-up");
-  expect(host.textContent).toContain("Ruihe · Sample data");
+  expect(host.textContent).not.toContain("Ruihe · Sample data");
 });
 
 it("takes a manually tiered SKU through strategy, copy edits and persistent result feedback", () => {
@@ -180,6 +196,56 @@ it("takes a manually tiered SKU through strategy, copy edits and persistent resu
   click("商品上架");
   click("制作上架");
   expect(host.textContent).toContain("B · 测试 · 160 × 230 cm");
+});
+
+it("regenerates approved copy with the same settings and preserves the saved version and its rating", () => {
+  vi.useFakeTimers();
+  render("marketing");
+  click("创作中心");
+  const copy = "柔软绒面，给冬日客厅多一点暖意";
+  input("text", "文案改为 " + copy);
+  click("发送");
+  click("生成文案");
+  act(() => { vi.advanceTimersByTime(3200); });
+  click("审核入库");
+  expect(host.querySelector("dialog[open] blockquote")?.textContent).toBe(copy);
+  const firstTask = host.querySelector("dialog[open] small")?.textContent;
+  expect(firstTask).toContain("任务编号");
+  act(() => host.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!.click());
+
+  const rows = () => [...host.querySelectorAll('article[data-kind="copy"]')];
+  const before = rows().length;
+  const row = rows()[0];
+  const dislike = [...row.querySelectorAll("button")].find(b => b.textContent === "不满意")!;
+  for (const selected of ["true", "false", "true"]) {
+    act(() => dislike.click());
+    expect(dislike.getAttribute("aria-pressed")).toBe(selected);
+  }
+  act(() => [...row.querySelectorAll("button")].find(b => b.textContent === "重新生成")!.click());
+  click("按原参数生成");
+  expect(rows()).toHaveLength(before + 1);
+  expect(host.querySelector("dialog[open]")?.textContent).toContain("排队中");
+  act(() => { vi.advanceTimersByTime(3200); });
+  expect(host.querySelector("dialog[open] blockquote")?.textContent).toBe(copy);
+  expect(host.querySelector("dialog[open] small")?.textContent).not.toBe(firstTask);
+  expect(buttons('dialog[open] button[aria-pressed="true"]')).toHaveLength(0);
+  click("满意");
+  click("审核入库");
+
+  render("plane");
+  render("marketing");
+  click("素材库");
+  click("营销文案");
+  input("search", copy);
+  const versions = buttons('article button[aria-haspopup="dialog"]');
+  expect(versions).toHaveLength(2);
+  for (const [index, version] of versions.entries()) {
+    act(() => version.click());
+    expect(host.querySelector("dialog[open] blockquote")?.textContent).toBe(copy);
+    expect(buttons('dialog[open] button[aria-pressed="true"]').map(b => b.textContent))
+      .toEqual([index === 0 ? "满意" : "不满意"]);
+    act(() => host.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!.click());
+  }
 });
 
 it("updates the quote without performing any writes", () => {
