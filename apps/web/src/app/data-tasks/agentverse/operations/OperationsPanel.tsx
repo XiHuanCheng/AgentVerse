@@ -69,7 +69,9 @@ function Conversation({state, text}: {state: OpsState | null; text?: string}) {
 
 export default function OperationsPanel({initial, history, onRemember, onLocation, onBack, models, modelId, onModel, loading, configure}: Props) {
   const [view, setView] = useState(initial.view);
-  const [filter, setFilter] = useState<OpsFilter>(() => initial.view === "overview" ? {days:7} : {days:7,platform:initial.view});
+  const [filter, setFilter] = useState<OpsFilter>(() => initial.view === "overview" ? {days:7} : {
+    days:7, platform:initial.view, shopId:initial.shopId, productId:initial.productId
+  });
   const [task, setTask] = useState<OpsPlatform>();
   const [data, setData] = useState<OpsDashboard>();
   const [records, setRecords] = useState<OpsRecord[]>([]);

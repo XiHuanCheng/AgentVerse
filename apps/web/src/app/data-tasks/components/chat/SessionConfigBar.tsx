@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   PER_RUN_MENTION_APPEARANCE,
+  mcpCategory,
   isConfigItemUsable,
   isSessionResourceKindLocked,
   sessionResourceCounts,
@@ -396,9 +397,18 @@ function AgentToolsPillPanel({
           {t("sessionConfig.agentToolsScopeHelp")}
         </p>
       </div>
+      <div className="max-h-[min(50vh,410px)] overflow-y-auto">
       <AgentToolsSection
         kind="mcp"
-        items={workspaceConfig.mcp}
+        title={t("configPanel.dataMcp")}
+        items={workspaceConfig.mcp.filter(item => mcpCategory(item) === "data")}
+        session={session}
+        onToggleResource={onToggleResource}
+      />
+      <AgentToolsSection
+        kind="mcp"
+        title={t("configPanel.generalMcp")}
+        items={workspaceConfig.mcp.filter(item => mcpCategory(item) === "general")}
         session={session}
         onToggleResource={onToggleResource}
       />
@@ -408,27 +418,30 @@ function AgentToolsPillPanel({
         session={session}
         onToggleResource={onToggleResource}
       />
+      </div>
     </div>
   );
 }
 
 function AgentToolsSection({
+  title,
   kind,
   items,
   session,
   onToggleResource,
 }: {
+  title?: string;
   kind: PerRunMentionKind;
   items: WorkspaceConfigItem[];
   session: ChatSession | null;
   onToggleResource: (kind: PerRunMentionKind, id: string) => void;
 }) {
   const t = useT();
-  const label = translateSessionResourceLabel(kind, t);
+  const label = title ?? translateSessionResourceLabel(kind, t);
 
   return (
     <section className="border-b border-border last:border-b-0">
-      <div className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-light">
+      <div className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold tracking-[0.02em] text-muted-light">
         <ResourceKindIcon kind={kind} className="h-3.5 w-3.5" />
         {label}
       </div>
@@ -437,7 +450,7 @@ function AgentToolsSection({
           {t("sessionConfig.noConfigurationShort")}
         </p>
       ) : (
-        <ul className="max-h-40 overflow-y-auto py-1">
+        <ul className="py-1">
           {items.map((item) => {
             const enabled = !new Set(session?.config?.disabled[kind] ?? []).has(
               item.id,

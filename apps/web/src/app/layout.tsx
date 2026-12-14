@@ -3,6 +3,7 @@ import "./globals.css";
 import "./data-tasks/agentverse/workbench.css";
 import "./data-tasks/agentverse/resources.css";
 import "@copilotkit/react-core/v2/styles.css";
+import "./data-tasks/agentverse/chat-theme.css";
 
 export const metadata: Metadata = {
   title: {

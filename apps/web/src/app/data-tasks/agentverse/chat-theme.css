@@ -1,0 +1,188 @@
+/* Shared by general chat, DataLab and the operations assistant. Keep these
+   values local to messages so file previews retain their own document styles. */
+.av-shell :is(.av-home, [data-chat-column], [data-ops-view] aside) {
+  --chat-text: #37332f;
+  --chat-strong: #282421;
+  --chat-rule: #ede7e1;
+  --chat-soft: #fff5ed;
+  --chat-muted: #746c66;
+}
+
+.av-shell :is(.av-home, [data-chat-column]) .av-heading {
+  color: var(--ink);
+  border-bottom: 1px solid var(--chat-rule);
+}
+.av-shell :is(.av-home, [data-chat-column]) .av-heading b,
+.av-shell .av-welcome h1 {
+  color: var(--chat-strong);
+}
+.av-shell :is(.av-welcome p, .av-outline, .av-prompts button, .av-image) {
+  color: var(--ink);
+  border-color: var(--chat-rule);
+}
+.av-shell :is(.av-heading, .av-compose) .av-popup {
+  border-color: var(--chat-rule);
+  color: var(--chat-text);
+  box-shadow: 0 5px 20px #57250a0f, 0 1px 4px #57250a06;
+}
+.av-shell :is(.av-heading, .av-compose) .av-popup :is(p, h4),
+.av-shell :is(.av-outline p, .av-image small, .av-meta, .av-message-time) {
+  color: var(--chat-muted, var(--quiet));
+}
+
+.av-shell .av-meta strong { color: var(--chat-strong); }
+.av-shell .av-meta span[role="img"] {
+  width: 27px;
+  height: 27px;
+  color: var(--selected-ink);
+  background: var(--selected);
+  border-color: #f6dac8;
+  font-size: 11px;
+}
+.av-shell .av-bubble {
+  color: var(--chat-text);
+  background: var(--chat-soft);
+  line-height: 1.72;
+  border-radius: 16px 4px 16px 16px;
+}
+.av-shell .av-bubble.cursor-text:hover { background: var(--selected); }
+.av-shell .av-transcript > article:last-child,
+.av-shell .av-transcript > div:last-child > article:last-child { margin-bottom: 0; }
+.av-shell .av-transcript footer { margin-top: 8px; }
+.av-shell .av-transcript footer time { margin-inline-start: 4px; }
+.av-shell .av-message-action {
+  display: inline-grid;
+  place-items: center;
+  color: var(--chat-muted, var(--quiet));
+}
+.av-shell .av-message-action:is(:hover:not(:disabled), [aria-pressed="true"], [data-copied="true"]),
+.av-shell :is(.av-heading, .av-compose) .av-icon:is(:hover, [aria-expanded="true"]),
+.av-shell [data-guide-id="chat-input"] button[aria-haspopup="listbox"]:is(:hover,[aria-expanded="true"]) {
+  color: var(--selected-ink);
+  background: var(--selected);
+}
+
+/* Override CopilotKit typography at its prose root, including list markers.
+   Do not alter inline syntax highlighting supplied by the code renderer. */
+.av-shell .av-chat-markdown .cpk\:prose {
+  --tw-prose-body: var(--chat-text);
+  --tw-prose-headings: var(--chat-strong);
+  --tw-prose-bold: var(--chat-strong);
+  --tw-prose-counters: var(--selected-ink);
+  --tw-prose-bullets: var(--av-accent);
+  --tw-prose-links: var(--selected-ink);
+  --tw-prose-hr: var(--chat-rule);
+  --tw-prose-code: var(--selected-ink);
+  --tw-prose-pre-code: var(--ink);
+  --tw-prose-pre-bg: var(--chrome);
+  color: var(--chat-text);
+  font-size: inherit;
+  line-height: 1.78;
+  overflow-wrap: anywhere;
+}
+.av-shell .av-chat-markdown :is(h1, h2, h3, h4) {
+  color: var(--chat-strong);
+  margin-block: 1em .45em;
+  font-weight: 600;
+  line-height: 1.55;
+}
+.av-shell .av-chat-markdown h1 { font-size: 1.22em; }
+.av-shell .av-chat-markdown h2 { font-size: 1.12em; }
+.av-shell .av-chat-markdown :is(h3, h4) { font-size: 1.04em; }
+.av-shell .av-chat-markdown :is(p, ul, ol) { margin-block: .65em; }
+.av-shell .av-chat-markdown :is(ul, ol) {
+  padding-inline-start: 1.55em;
+  list-style-position: outside;
+}
+.av-shell .av-chat-markdown li { margin-block: .35em; padding-inline-start: .12em; }
+.av-shell .av-chat-markdown li > :is(ul, ol, p) { margin-block: .25em; }
+.av-shell .av-chat-markdown :is(ul, ol) > li::marker { font-weight: 600; }
+.av-shell .av-chat-markdown a {
+  color: var(--selected-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #eab297;
+}
+.av-shell .av-chat-markdown a:hover { text-decoration-color: currentColor; }
+.av-shell .av-chat-markdown blockquote {
+  margin-block: .75em;
+  padding: .5em .9em;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--ink);
+  background: var(--chrome);
+  border-left: 3px solid #eea97d;
+  border-radius: 0 8px 8px 0;
+}
+.av-shell .av-chat-markdown :is(.cpk\:prose, blockquote) > :first-child { margin-top: 0; }
+.av-shell .av-chat-markdown :is(.cpk\:prose, blockquote) > :last-child { margin-bottom: 0; }
+.av-shell .av-chat-markdown :is(code, blockquote p)::before,
+.av-shell .av-chat-markdown :is(code, blockquote p)::after { content: none; }
+.av-shell .av-chat-markdown :not(pre) > code {
+  background: var(--chat-soft);
+  color: var(--selected-ink);
+  font-weight: 500;
+  border-radius: 5px;
+  padding: .1em .35em;
+}
+.av-shell .av-chat-markdown pre {
+  margin-block: .65em;
+  border-color: var(--chat-rule);
+  border-radius: 10px;
+}
+.av-shell .av-chat-markdown [data-streamdown="code-block"] {
+  border-color: var(--chat-rule);
+}
+.av-shell .av-chat-markdown [data-streamdown="code-block-header"] {
+  color: var(--chat-muted);
+  background: var(--chrome);
+  padding-block: 8px;
+}
+.av-shell .av-chat-markdown [data-streamdown="code-block"] pre {
+  margin: 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+.av-shell .av-chat-markdown button { color: var(--chat-muted); }
+.av-shell .av-chat-markdown button:hover { color: var(--selected-ink); }
+.av-shell .av-chat-markdown table {
+  font-size: .925em;
+  line-height: 1.6;
+  margin-block: .6em;
+  font-variant-numeric: tabular-nums;
+}
+.av-shell .av-chat-markdown :is(td, th) {
+  border-color: var(--chat-rule);
+  padding: .6em .8em;
+  color: var(--chat-text);
+}
+.av-shell .av-chat-markdown thead { background: var(--chrome); }
+.av-shell .av-chat-markdown th { font-weight: 600; color: var(--chat-strong); }
+
+.av-shell :is(.av-compose, [data-guide-id="chat-input"]) {
+  color: var(--ink);
+  border-color: #e4dbd4;
+  box-shadow: 0 3px 16px #562e120d, 0 1px 4px #562e1206;
+  transition: border-color .15s, box-shadow .15s;
+}
+.av-shell :is(.av-compose, [data-guide-id="chat-input"]):focus-within {
+  border-color: #e68b5b;
+  box-shadow: 0 0 0 3px #df501711, 0 3px 15px #5827090a;
+}
+.av-shell :is(.av-compose, [data-guide-id="chat-input"]) textarea {
+  color: var(--chat-text);
+  caret-color: var(--av-accent);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.av-shell :is(.av-compose, [data-guide-id="chat-input"]) textarea::placeholder {
+  color: #8a8079;
+  opacity: 1;
+}
+.av-shell :is(.av-send, [data-guide-id="chat-input"] [data-testid="copilot-send-button"]):disabled {
+  background: #f5f2ef;
+  color: #978d85;
+}
+.av-shell :is(.av-send, [data-guide-id="chat-input"] [data-testid="copilot-send-button"]):hover:not(:disabled) {
+  background: #c8430d;
+}

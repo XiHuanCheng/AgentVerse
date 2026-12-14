@@ -174,6 +174,7 @@ export type KnowledgeDocumentDto = {
 export type McpServerDto = {
   id: string;
   name: string;
+  mcpCategory?: "data" | "general";
   description?: string;
   transport?: string;
   serverUrl?: string;

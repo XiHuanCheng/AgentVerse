@@ -97,7 +97,6 @@ describe("session pane ui conventions", () => {
       t,
       workspaceConfig,
       activeConfigPanel: null,
-      activeDataLinkPanel: false,
       activeXhsWorkbench: true,
       capabilitiesReady: true,
       supportsKnowledge: true,
@@ -108,7 +107,6 @@ describe("session pane ui conventions", () => {
     expect(groups.map((group) => group.title)).toEqual([
       "Xiaohongshu Workbench",
       "Data Sources",
-      "Data Link",
       "Knowledge",
       "Agent Tools",
       "Models",
@@ -123,12 +121,8 @@ describe("session pane ui conventions", () => {
       action: { type: "config", panel: "db" },
       active: false,
     });
-    expect(groups.find((group) => group.id === "data-link")).toMatchObject({
-      title: "Data Link",
-      summary: "1",
-      action: { type: "datalink" },
-      active: false,
-    });
+    expect(groups.find((group) => group.id === "knowledge")).toMatchObject({ summary: "2" });
+    expect(groups.map(g=>g.id)).not.toContain("data-link");
     expect(groups.find((group) => group.id === "models")).toMatchObject({
       title: "Models",
       summary: "1",
@@ -155,7 +149,6 @@ describe("session pane ui conventions", () => {
         ],
       },
       activeConfigPanel: null,
-      activeDataLinkPanel: false,
       activeXhsWorkbench: false,
       capabilitiesReady: true,
       supportsKnowledge: true,
@@ -174,7 +167,6 @@ describe("session pane ui conventions", () => {
       t,
       workspaceConfig: { ...workspaceConfig, db: [] },
       activeConfigPanel: "kb",
-      activeDataLinkPanel: false,
       activeXhsWorkbench: false,
       capabilitiesReady: true,
       supportsKnowledge: false,

@@ -10,7 +10,7 @@ const views: OpsView[] = ["overview", "amazon", "tiktok", "temu", "shopify"];
 export const platformName = {
   overview: "经营总览", amazon: "亚马逊 Amazon", tiktok: "TikTok Shop", temu: "Temu", shopify: "Shopify 独立站",
 } as const;
-export type OpsLocation = { view: OpsView; sessionId?: string };
+export type OpsLocation = { view: OpsView; sessionId?: string; shopId?:string; productId?:string };
 export type OperationsNav = { location: OpsLocation | null; open: (where: OpsLocation) => void };
 
 export function OperationsMenu({ location, open }: OperationsNav) {
@@ -43,7 +43,9 @@ function readLocation(key: string): OpsLocation | null {
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
     if (!views.includes(saved?.view)) return null;
-    return {view: saved.view, ...(typeof saved.sessionId === "string" && saved.sessionId ? {sessionId: saved.sessionId} : {})};
+    return {view: saved.view,
+      ...(typeof saved.shopId === "string" && typeof saved.productId === "string" ? {shopId:saved.shopId,productId:saved.productId} : {}),
+      ...(typeof saved.sessionId === "string" && saved.sessionId ? {sessionId: saved.sessionId} : {})};
   } catch { return null; }
 }
 

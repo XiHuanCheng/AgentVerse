@@ -1315,9 +1315,25 @@ export const MCP_TRANSPORT_OPTIONS = [
   { value: "stdio", label: "stdio (local command)" },
 ] as const;
 
+/** Older connections only recorded a name, a cached manifest and optionally the Data Link API URL. */
+export function mcpCategory(
+  item: Pick<WorkspaceConfigItem, "id" | "name" | "settings">,
+): "data" | "general" {
+  const settings = item.settings;
+  const category = settings?.mcpCategory;
+  if (category === "data" || category === "general") return category;
+  if (settings?.apiUrl?.trim()) return "data";
+  if ([item.id, item.name].some(value => /data[\s_-]*(?:link|graph|mcp)/iu.test(value))) return "data";
+  const tools = settings?.toolNames?.split(",") ?? [];
+  return tools.some(tool => /(?:^|__)(?:datalink_|datagraph_|data_mcp_|add_table$)/iu.test(tool.trim()))
+    ? "data"
+    : "general";
+}
+
 export function normalizeMcpSettings(
   settings?: Record<string, string>,
 ): {
+  mcpCategory: "data" | "general";
   transport: string;
   serverUrl: string;
   apiUrl: string;
@@ -1331,6 +1347,7 @@ export function normalizeMcpSettings(
   env: string;
 } {
   return {
+    mcpCategory: mcpCategory({ id: "", name: "", settings }),
     transport: settings?.transport ?? "sse",
     serverUrl: settings?.serverUrl ?? settings?.url ?? settings?.endpoint ?? "",
     apiUrl: settings?.apiUrl ?? "",
@@ -1740,6 +1757,16 @@ export const WORKSPACE_CONFIG_FIELDS: Record<
   ],
   mcp: [
     {
+      key: "mcpCategory",
+      label: "MCP category",
+      inputType: "select",
+      options: [
+        { value: "data", label: "Data MCP" },
+        { value: "general", label: "General MCP" },
+      ],
+      fullWidth: true,
+    },
+    {
       key: "transport",
       label: "Transport",
       inputType: "select",
@@ -1764,8 +1791,8 @@ export const WORKSPACE_CONFIG_FIELDS: Record<
       key: "apiUrl",
       label: "Data API endpoint",
       placeholder: "https://example.com",
-      helpText: "Used by the DataLink workspace graph. Leave empty for MCP-only services.",
-      visibleWhen: (settings) => !isMcpStdioTransport(settings),
+      helpText: "Optional Data Link graph endpoint. Use a trusted address because graph requests share the MCP authentication settings.",
+      visibleWhen: (settings) => settings.mcpCategory === "data" && !isMcpStdioTransport(settings),
       fullWidth: true,
     },
     {
@@ -2025,6 +2052,7 @@ export function defaultSettingsForKind(
       return normalizeKbSettings({ indexName: name || "custom-kb" });
     case "mcp":
       return {
+        mcpCategory: mcpCategory({ id: "", name }),
         transport: "sse",
         serverUrl: name ? `https://${name}` : "",
         apiUrl: "",

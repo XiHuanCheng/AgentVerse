@@ -47,6 +47,7 @@ import {
   loadActiveLlmId,
   loadChatSessions,
   mergeServerChatSessions,
+  mcpCategory,
   normalizeLlmSettings,
   normalizeMcpSettings,
   persistActiveLlmId,
@@ -140,6 +141,7 @@ const WorkspaceFileAssetsPanel = nextDynamic(
   () => import("./components/task-console/WorkspaceFileAssetsPanel").then((m) => m.WorkspaceFileAssetsPanel),
   { ssr: false, loading: () => null },
 );
+const DemoKnowledge = nextDynamic(() => import("./agentverse/knowledge/DemoKnowledge"), { ssr: false });
 const DataLinkPanel = nextDynamic(
   () => import("./components/DataLinkPanel").then((m) => m.DataLinkPanel),
   { ssr: false, loading: () => null },
@@ -1103,7 +1105,6 @@ function DataTaskWorkspace({
     null,
   );
   const [workspaceFilesPanelOpen, setWorkspaceFilesPanelOpen] = useState(false);
-  const [dataLinkPanelOpen, setDataLinkPanelOpen] = useState(false);
   const [xhsWorkbenchOpen, setXhsWorkbenchOpen] = useState(false);
   const [focusedRectification, setFocusedRectification] = useState<{ taskId: string; simulation: boolean }>();
   const [workspaceFileAssets, setWorkspaceFileAssets] = useState<FileAssetRefDto[]>([]);
@@ -1195,7 +1196,7 @@ function DataTaskWorkspace({
     setSelectedEvidenceRefs([]);
   }, []);
 
-  const filePreviewBlocked = Boolean(configPanel) || dataLinkPanelOpen || xhsWorkbenchOpen || Boolean(operations.location);
+  const filePreviewBlocked = Boolean(configPanel) || xhsWorkbenchOpen || Boolean(operations.location);
   const showFilePreview = !filePreviewBlocked && filePreview.isOpen;
   const {
     containerRef: gridRef,
@@ -1255,7 +1256,6 @@ function DataTaskWorkspace({
 
   const openConfigPanel = useCallback((panel: WorkspaceConfigPanelKey) => {
     setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
     closeOperations();
     setXhsWorkbenchOpen(false);
     setConfigPanel((current) => (current === panel ? null : panel));
@@ -1263,7 +1263,6 @@ function DataTaskWorkspace({
 
   const openWorkspaceFilesPanel = useCallback(() => {
     setConfigPanel(null);
-    setDataLinkPanelOpen(false);
     closeOperations();
     setXhsWorkbenchOpen(false);
     setWorkspaceFilesPanelOpen((open) => !open);
@@ -1273,22 +1272,9 @@ function DataTaskWorkspace({
     setWorkspaceFilesPanelOpen(false);
   }, []);
 
-  const openDataLinkPanel = useCallback(() => {
-    setConfigPanel(null);
-    setWorkspaceFilesPanelOpen(false);
-    closeOperations();
-    setXhsWorkbenchOpen(false);
-    setDataLinkPanelOpen((open) => !open);
-  }, []);
-
-  const closeDataLinkPanel = useCallback(() => {
-    setDataLinkPanelOpen(false);
-  }, []);
-
   const openXhsWorkbench = useCallback(() => {
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
     setFocusedRectification(undefined);
     closeOperations();
     setXhsWorkbenchOpen((open) => !open);
@@ -1297,7 +1283,6 @@ function DataTaskWorkspace({
   const openXhsRectification = (taskId: string, simulation = false) => {
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
     setFileSidebarOpen(false);
     setFocusedRectification({ taskId, simulation });
     closeOperations();
@@ -1629,7 +1614,6 @@ function DataTaskWorkspace({
     setSelection(null);
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
     closeOperations();
     setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
@@ -1679,7 +1663,6 @@ function DataTaskWorkspace({
     setIsTraceOpen(false);
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
     closeOperations();
     setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
@@ -2169,7 +2152,6 @@ function DataTaskWorkspace({
     setIsTraceOpen(false);
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
     setXhsWorkbenchOpen(false);
     operations.open(where);
   };
@@ -2186,7 +2168,6 @@ function DataTaskWorkspace({
     setIsTraceOpen(false);
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
-    setDataLinkPanelOpen(false);
     closeOperations();
     setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
@@ -2202,7 +2183,6 @@ function DataTaskWorkspace({
       }}
       configure={() => {
         setWorkspaceFilesPanelOpen(false);
-        setDataLinkPanelOpen(false);
         closeOperations();
         setXhsWorkbenchOpen(false);
         setConfigPanel("llm");
@@ -2234,7 +2214,6 @@ function DataTaskWorkspace({
       <SessionPane
         activeSessionId={operations.location ? operations.location.sessionId ?? null : activeSession?.id ?? null}
         activeConfigPanel={configPanel}
-        activeDataLinkPanel={dataLinkPanelOpen}
         activeFilesPanel={workspaceFilesPanelOpen}
         activeXhsWorkbench={xhsWorkbenchOpen}
         collapsed={sidebarCollapsed}
@@ -2249,7 +2228,6 @@ function DataTaskWorkspace({
         capabilitiesReady={capabilitiesReady}
         onCreateSession={createSession}
         onOpenConfigPanel={openConfigPanel}
-        onOpenDataLinkPanel={openDataLinkPanel}
         operationsNav={{ location: operations.location, open: openOperations }}
         onOpenXhsWorkbench={openXhsWorkbench}
         onQueryChange={setQuery}
@@ -2302,15 +2280,6 @@ function DataTaskWorkspace({
           initialDemo={focusedRectification?.simulation}
           onBackToReview={returnToShopReview}
         />
-      ) : dataLinkPanelOpen ? (
-        <DataLinkPanel
-          onBack={closeDataLinkPanel}
-          onOpenMcpSettings={() => {
-            setDataLinkPanelOpen(false);
-            setWorkspaceFilesPanelOpen(false);
-            setConfigPanel("mcp");
-          }}
-        />
       ) : workspaceFilesPanelOpen ? (
         <WorkspaceFilesLibraryPanel
           sessionId={activeThreadId}
@@ -2340,7 +2309,12 @@ function DataTaskWorkspace({
             loading={workspaceLoading || !capabilitiesReady}
             onAdd={(payload, skillFile) => addConfigItem(configPanel, payload, skillFile)}
             onBack={() => setConfigPanel(null)}
-            onSwitchPanel={(panel) => setConfigPanel(panel)}
+            onSwitchPanel={setConfigPanel}
+            onOpenOperations={openOperations}
+            onQuote={(text) => {
+              createSession();
+              setDraftPromptRequest({ id: Date.now(), text });
+            }}
             onSaveItem={(item) => saveConfigItem(configPanel, item)}
             onDeleteItem={(itemId) => deleteItem(configPanel, itemId)}
             onTestItem={(itemId) => testItem(configPanel, itemId)}
@@ -4841,7 +4815,6 @@ function SessionListItem({
 type SessionPaneProps = {
   activeSessionId: string | null;
   activeConfigPanel: WorkspaceConfigPanelKey | null;
-  activeDataLinkPanel: boolean;
   activeFilesPanel: boolean;
   activeXhsWorkbench: boolean;
   collapsed: boolean;
@@ -4858,7 +4831,6 @@ type SessionPaneProps = {
   capabilitiesReady: boolean;
   onCreateSession: (taskTemplate?: ChatSession["taskTemplate"]) => void;
   onOpenConfigPanel: (panel: WorkspaceConfigPanelKey) => void;
-  onOpenDataLinkPanel: () => void;
   operationsNav: OperationsNav;
   onOpenXhsWorkbench: () => void;
   onQueryChange: (value: string) => void;
@@ -4872,7 +4844,6 @@ type SessionPaneProps = {
 function SessionPane({
   activeSessionId,
   activeConfigPanel,
-  activeDataLinkPanel,
   activeFilesPanel,
   activeXhsWorkbench,
   collapsed,
@@ -4889,7 +4860,6 @@ function SessionPane({
   capabilitiesReady,
   onCreateSession,
   onOpenConfigPanel,
-  onOpenDataLinkPanel,
   operationsNav,
   onOpenXhsWorkbench,
   onQueryChange,
@@ -4923,7 +4893,6 @@ function SessionPane({
             <SessionPaneContent
               activeSessionId={activeSessionId}
               activeConfigPanel={activeConfigPanel}
-              activeDataLinkPanel={activeDataLinkPanel}
               activeFilesPanel={activeFilesPanel}
               activeXhsWorkbench={activeXhsWorkbench}
               filteredSessions={filteredSessions}
@@ -4935,7 +4904,6 @@ function SessionPane({
               capabilitiesReady={capabilitiesReady}
               onCreateSession={onCreateSession}
               onOpenConfigPanel={onOpenConfigPanel}
-              onOpenDataLinkPanel={onOpenDataLinkPanel}
               operationsNav={operationsNav}
               onOpenXhsWorkbench={onOpenXhsWorkbench}
               onQueryChange={onQueryChange}
@@ -4982,7 +4950,6 @@ function SessionPane({
       <SessionPaneContent
         activeSessionId={activeSessionId}
         activeConfigPanel={activeConfigPanel}
-        activeDataLinkPanel={activeDataLinkPanel}
         activeFilesPanel={activeFilesPanel}
         activeXhsWorkbench={activeXhsWorkbench}
         filteredSessions={filteredSessions}
@@ -4994,7 +4961,6 @@ function SessionPane({
         capabilitiesReady={capabilitiesReady}
         onCreateSession={onCreateSession}
         onOpenConfigPanel={onOpenConfigPanel}
-        onOpenDataLinkPanel={onOpenDataLinkPanel}
         operationsNav={operationsNav}
         onOpenXhsWorkbench={onOpenXhsWorkbench}
         onQueryChange={onQueryChange}
@@ -5022,7 +4988,6 @@ type SessionPaneContentProps = Omit<
 function SessionPaneContent({
   activeSessionId,
   activeConfigPanel,
-  activeDataLinkPanel,
   activeFilesPanel,
   activeXhsWorkbench,
   filteredSessions,
@@ -5034,7 +4999,6 @@ function SessionPaneContent({
   capabilitiesReady,
   onCreateSession,
   onOpenConfigPanel,
-  onOpenDataLinkPanel,
   operationsNav,
   onOpenXhsWorkbench,
   onQueryChange,
@@ -5079,7 +5043,6 @@ function SessionPaneContent({
     t,
     workspaceConfig,
     activeConfigPanel,
-    activeDataLinkPanel,
     activeXhsWorkbench,
     capabilitiesReady,
     supportsKnowledge: isResourcePanelSupported("kb"),
@@ -5088,10 +5051,6 @@ function SessionPaneContent({
   });
 
   const handleResourceAction = (action: WorkspaceResourceNavAction) => {
-    if (action.type === "datalink") {
-      onOpenDataLinkPanel();
-      return;
-    }
     if (action.type === "xhs-workbench") {
       onOpenXhsWorkbench();
       return;
@@ -5148,7 +5107,7 @@ function SessionPaneContent({
                 <SessionListItem
                   key={session.id}
                   session={session}
-                  active={session.id === activeSessionId && !activeConfigPanel && !activeDataLinkPanel && !activeFilesPanel && !activeXhsWorkbench}
+                  active={session.id === activeSessionId && !activeConfigPanel && !activeFilesPanel && !activeXhsWorkbench}
                   running={runningThreadIds.has(session.threadId)}
                   onSelect={() => onSelectSession(session.id)}
                   onRename={(title) => onRenameSession(session.id, title)}
@@ -5221,6 +5180,8 @@ function WorkspaceConfigPanel({
   onAdd,
   onBack,
   onSwitchPanel,
+  onOpenOperations,
+  onQuote,
   onSaveItem,
   onDeleteItem,
   onTestItem,
@@ -5248,7 +5209,9 @@ function WorkspaceConfigPanel({
     skillFile?: File,
   ) => Promise<string>;
   onBack: () => void;
-  onSwitchPanel?: (panel: WorkspaceConfigPanelKey) => void;
+  onSwitchPanel: (panel: WorkspaceConfigPanelKey) => void;
+  onOpenOperations: OperationsNav["open"];
+  onQuote: (text: string) => void;
   onSaveItem: (item: WorkspaceConfigItem) => Promise<WorkspaceConfigItem>;
   onDeleteItem: (itemId: string) => Promise<void>;
   onTestItem: (itemId: string) => Promise<Record<string, unknown>>;
@@ -5271,6 +5234,9 @@ function WorkspaceConfigPanel({
   const [testResult, setTestResult] = useState<ConfigTestPresentation | null>(null);
   const [dbGalleryOpen, setDbGalleryOpen] = useState(false);
   const [explorerItemId, setExplorerItemId] = useState<string | null>(null);
+  const [mcpTab, setMcpTab] = useState<"data" | "general">("data");
+  const [showGraph, setShowGraph] = useState(false);
+  const [library, setLibrary] = useState<"feishu" | "volcengine" | null>(null);
   const [kbDocumentsItemId, setKbDocumentsItemId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -5280,6 +5246,8 @@ function WorkspaceConfigPanel({
     setPendingSkillFile(null);
     setPanelError(null);
     setTestResult(null);
+    setShowGraph(false);
+    setLibrary(null);
     setDbGalleryOpen(false);
     setExplorerItemId(null);
     setKbDocumentsItemId(null);
@@ -5364,7 +5332,7 @@ function WorkspaceConfigPanel({
       name: "",
       description: "",
       enabled: true,
-      settings: defaultSettingsForKind(panel),
+      settings: { ...defaultSettingsForKind(panel), ...(panel === "mcp" ? { mcpCategory: mcpTab } : {}) },
     });
     setDetailItemId(NEW_CONFIG_ITEM_ID);
   };
@@ -5383,6 +5351,10 @@ function WorkspaceConfigPanel({
   };
 
   const handleHeaderBack = () => {
+    if (library) {
+      setLibrary(null);
+      return;
+    }
     if (detailItem) {
       if (panel === "db") {
         onBack();
@@ -5416,6 +5388,7 @@ function WorkspaceConfigPanel({
     try {
       const saved = await onSaveItem(editDraftItem);
       setEditDraftItem(saved);
+      if (panel === "mcp") setMcpTab(mcpCategory(saved));
     } catch (error) {
       setPanelError(error instanceof Error ? error.message : t("configPanel.saveFailed"));
     } finally {
@@ -5446,6 +5419,7 @@ function WorkspaceConfigPanel({
         },
         panel === "skill" ? pendingSkillFile ?? undefined : undefined,
       );
+      if (panel === "mcp") setMcpTab(mcpCategory(draftItem));
       setDetailItemId(createdId);
       setDraftItem(null);
       setPendingSkillFile(null);
@@ -5456,13 +5430,16 @@ function WorkspaceConfigPanel({
     }
   };
 
+  if (panel === "mcp" && showGraph) {
+    return <DataLinkPanel onBack={() => setShowGraph(false)} onOpenMcpSettings={() => setShowGraph(false)} />;
+  }
   return (
     <div className="av-resource-page flex-1">
       <header className="av-resource-header">
         <button
           type="button"
           onClick={handleHeaderBack}
-          aria-label={detailItem || dbGalleryOpen || explorerItem || kbDocumentsItem ? t("configPanel.backToList", { panel: titles[panel] }) : t("common.backToWorkspace")}
+          aria-label={detailItem || dbGalleryOpen || explorerItem || kbDocumentsItem || library ? t("configPanel.backToList", { panel: titles[panel] }) : t("common.backToWorkspace")}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
         >
           <ChevronIcon direction="left" />
@@ -5492,7 +5469,7 @@ function WorkspaceConfigPanel({
                   ? explorerItem.name || t("configPanel.dataSourceBrowser")
                 : kbDocumentsItem
                   ? kbDocumentsItem.name || t("configPanel.knowledgeDocuments")
-              : titles[panel]}
+              : library ? t(library === "feishu" ? "configPanel.feishu" : "configPanel.volcengine") : titles[panel]}
           </h2>
           <p className="text-xs text-slate-500">
             {detailItem
@@ -5503,7 +5480,7 @@ function WorkspaceConfigPanel({
                   ? t("configPanel.browseSchema")
                   : kbDocumentsItem
                     ? t("configPanel.browseKnowledgeDocuments")
-                  : t("configPanel.workspaceConfiguration")}
+                  : library ? t("configPanel.demoKnowledge") : t("configPanel.workspaceConfiguration")}
           </p>
         </div>
       </header>
@@ -5521,10 +5498,17 @@ function WorkspaceConfigPanel({
           {(panel === "mcp" || panel === "skill") && !detailItem ? (
             <AgentToolsTabs
               activePanel={panel}
-              mcpCount={workspaceConfig.mcp.length}
+              category={mcpTab}
+              dataCount={workspaceConfig.mcp.filter(item => mcpCategory(item) === "data").length}
+              generalCount={workspaceConfig.mcp.filter(item => mcpCategory(item) === "general").length}
               skillCount={workspaceConfig.skill.length}
-              onSelect={(nextPanel) => {
-                if (nextPanel !== panel) onSwitchPanel?.(nextPanel);
+              onSelect={(tab) => {
+                if (tab === "skill") onSwitchPanel(tab);
+                else {
+                  setMcpTab(tab);
+                  setPanelError(null);
+                  onSwitchPanel("mcp");
+                }
               }}
             />
           ) : null}
@@ -5772,7 +5756,7 @@ function WorkspaceConfigPanel({
             />
           ) : (
             <>
-              <p className="text-sm leading-6 text-slate-500">{descriptions[panel]}</p>
+              {panel !== "kb" && panel !== "mcp" && <p className="text-sm leading-6 text-slate-500">{descriptions[panel]}</p>}
               {panel === "db" ? (
                 <DatasourceConfigList
                   items={items}
@@ -5797,7 +5781,9 @@ function WorkspaceConfigPanel({
                   }}
                 />
               ) : panel === "kb" ? (
-                <KnowledgeConfigList
+                <>
+                <DemoKnowledge active={library} onSelect={setLibrary} onQuote={onQuote} onOpenOperations={onOpenOperations}/>
+                {!library && <KnowledgeConfigList
                   items={items}
                   uploadBusy={actionBusy}
                   onAdd={openCreate}
@@ -5838,10 +5824,13 @@ function WorkspaceConfigPanel({
                         }
                       : undefined
                   }
-                />
+                />}
+                </>
               ) : panel === "mcp" ? (
                 <McpConfigList
-                  items={items}
+                  items={items.filter(item => mcpCategory(item) === mcpTab)}
+                  category={mcpTab}
+                  onOpenGraph={() => setShowGraph(true)}
                   testBusy={actionBusy}
                   onAdd={openCreate}
                   onEdit={(itemId) => setDetailItemId(itemId)}
@@ -5917,35 +5906,33 @@ function WorkspaceConfigPanel({
 }
 
 function AgentToolsTabs({
-  activePanel,
-  mcpCount,
-  skillCount,
-  onSelect,
+  activePanel, category, dataCount, generalCount, skillCount, onSelect,
 }: {
   activePanel: "mcp" | "skill";
-  mcpCount: number;
+  category: "data" | "general";
+  dataCount: number;
+  generalCount: number;
   skillCount: number;
-  onSelect: (panel: "mcp" | "skill") => void;
+  onSelect: (tab: "data" | "general" | "skill") => void;
 }) {
   const t = useT();
   return (
-    <div className="av-resource-tabs">
-      {([
-        ["mcp", t("configPanel.tabMcp"), mcpCount],
-        ["skill", t("configPanel.tabSkills"), skillCount],
-      ] as const).map(([panel, label, count]) => (
-        <button
-          key={panel}
-          type="button"
-          onClick={() => onSelect(panel)}
-          aria-pressed={activePanel === panel}
-        >
-          {label}
-          <span className="ml-1.5 text-xs tabular-nums">
-            {count}
-          </span>
-        </button>
-      ))}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="av-resource-tabs">
+        {([
+          ["data", t("configPanel.dataMcp"), dataCount],
+          ["general", t("configPanel.generalMcp"), generalCount],
+        ] as const).map(([tab, label, count]) => (
+          <button key={tab} type="button" onClick={() => onSelect(tab)}
+            aria-pressed={activePanel === "mcp" && category === tab}>
+            {label}<span className="ml-1.5 text-xs tabular-nums">{count}</span>
+          </button>
+        ))}
+      </div>
+      <button type="button" className="av-resource-action" aria-pressed={activePanel === "skill"}
+        onClick={() => onSelect("skill")}>
+        <Wrench size={14} aria-hidden/>{t("configPanel.skillsManager")} · {skillCount}
+      </button>
     </div>
   );
 }
@@ -6253,12 +6240,16 @@ function summarizeModelProfile(item: WorkspaceConfigItem, serverEnvLabel: string
 }
 
 function McpConfigList({
+  category,
+  onOpenGraph,
   items,
   onAdd,
   onEdit,
   onTest,
   testBusy = false,
 }: {
+  category: "data" | "general";
+  onOpenGraph: () => void;
   items: WorkspaceConfigItem[];
   onAdd: () => void;
   onEdit: (itemId: string) => void;
@@ -6271,23 +6262,28 @@ function McpConfigList({
     <div className="space-y-3">
       <div className="av-resource-toolbar">
         <div>
-          <h3 className="text-sm font-semibold text-slate-950">{t("configPanel.configuredMcpServers")}</h3>
-          <p className="mt-1 text-xs text-slate-600">{t("configPanel.configuredMcpServersHelp")}</p>
+          <h3 className="text-sm font-semibold text-slate-950">{t(category === "data" ? "configPanel.dataConnections" : "configPanel.generalConnections")}</h3>
+          <p className="mt-1 text-xs text-slate-600">{t(category === "data" ? "configPanel.dataConnectionsHelp" : "configPanel.generalConnectionsHelp")}</p>
         </div>
+        {category === "data" && (
+          <button type="button" className="av-resource-action" onClick={onOpenGraph}>
+            <Network size={15} aria-hidden/>{t("configPanel.openGraph")}
+          </button>
+        )}
         <button
           type="button"
           onClick={onAdd}
           className="av-resource-add"
         >
           <Plus size={15} strokeWidth={1.8} aria-hidden />
-          {t("configPanel.addMcpServer")}
+          {t(category === "data" ? "configPanel.addDataMcp" : "configPanel.addGeneralMcp")}
         </button>
       </div>
 
       {items.length === 0 ? (
         <div className="av-resource-empty">
           <p className="text-sm font-medium text-slate-700">{t("configPanel.noMcpServers")}</p>
-          <p className="mt-1 text-xs text-slate-500">{t("configPanel.startMcpServer")}</p>
+          <p className="mt-1 text-xs text-slate-500">{t(category === "data" ? "configPanel.startDataMcp" : "configPanel.startMcpServer")}</p>
         </div>
       ) : (
         <div className={DATASOURCE_CARD_GRID_CLASS}>

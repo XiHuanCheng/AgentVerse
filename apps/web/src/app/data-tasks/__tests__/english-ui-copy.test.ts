@@ -62,7 +62,6 @@ describe("workbench shell i18n", () => {
       t,
       workspaceConfig: { db: [], kb: [], mcp: [], skill: [], llm: [] },
       activeConfigPanel: null,
-      activeDataLinkPanel: false,
       activeXhsWorkbench: false,
       capabilitiesReady: true,
       supportsKnowledge: true,
@@ -72,7 +71,6 @@ describe("workbench shell i18n", () => {
     expect(groups.map((group) => group.title)).toEqual([
       "Xiaohongshu Workbench",
       "Data Sources",
-      "Data Link",
       "Knowledge",
       "Agent Tools",
       "Models",

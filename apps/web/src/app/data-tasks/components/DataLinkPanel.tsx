@@ -454,8 +454,8 @@ function PanelHeader({
         type="button"
         onClick={onBack}
         className={backButtonClass}
-        aria-label={t("common.backToWorkspace")}
-        title={t("common.backToWorkspace")}
+        aria-label={t("configPanel.backToList", {panel: t("configPanel.dataMcp")})}
+        title={t("configPanel.backToList", {panel: t("configPanel.dataMcp")})}
       >
         <BackIcon />
       </button>

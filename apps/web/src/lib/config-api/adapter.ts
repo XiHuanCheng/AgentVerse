@@ -6,11 +6,12 @@ import type {
   SkillDto,
   WorkspaceConfigDto,
 } from "./types";
-import type {
-  ConfigItemStatus,
-  WorkspaceConfigItem,
-  WorkspaceConfigKind,
-  WorkspaceConfigStore,
+import {
+  mcpCategory,
+  type ConfigItemStatus,
+  type WorkspaceConfigItem,
+  type WorkspaceConfigKind,
+  type WorkspaceConfigStore,
 } from "../../app/data-tasks/data-task-state";
 
 function asString(value: unknown): string {
@@ -172,6 +173,13 @@ export function mcpServerDtoToItem(dto: McpServerDto): WorkspaceConfigItem {
         return typeof record.name === "string" ? [record.name] : [];
       })
     : [];
+  const apiUrl = typeof dto.apiUrl === "string" ? dto.apiUrl : "";
+  const manifestNames = toolNames.join(", ");
+  const category = mcpCategory({
+    id: dto.id,
+    name: dto.name,
+    settings: { mcpCategory: dto.mcpCategory ?? "", apiUrl, toolNames: manifestNames },
+  });
   return {
     id: dto.id,
     name: dto.name,
@@ -183,9 +191,10 @@ export function mcpServerDtoToItem(dto: McpServerDto): WorkspaceConfigItem {
     revision: dto.revision,
     status: mapResourceStatus(dto.healthStatus),
     settings: {
+      mcpCategory: category,
       transport: dto.transport ?? "streamable-http",
       serverUrl: dto.serverUrl ?? "",
-      apiUrl: dto.apiUrl ?? "",
+      apiUrl,
       authType: dto.authType ?? "none",
       apiKey: "",
       toolAllowlist: Array.isArray(dto.toolAllowlist) ? dto.toolAllowlist.join(", ") : dto.toolAllowlist ?? "",
@@ -198,7 +207,7 @@ export function mcpServerDtoToItem(dto: McpServerDto): WorkspaceConfigItem {
           ? JSON.stringify(dto.env, null, 2)
           : "",
       toolCount: asString(Array.isArray(dto.toolManifest) ? dto.toolManifest.length : 0),
-      toolNames: toolNames.join(", "),
+      toolNames: manifestNames,
       healthStatus: dto.healthStatus ?? "untested",
     },
   };
@@ -475,11 +484,13 @@ export function itemToCreateBody(
       const credentials = buildCredentials(settings, [
         { settingKey: "apiKey", credentialKey: "token" },
       ]);
+      const category = mcpCategory(item);
       const body: Record<string, unknown> = {
         ...base,
+        mcpCategory: category,
         transport: settings.transport ?? "streamable-http",
         serverUrl: settings.serverUrl?.trim() ?? "",
-        ...(settings.apiUrl?.trim() ? { apiUrl: settings.apiUrl.trim() } : {}),
+        ...(category === "data" && settings.apiUrl?.trim() ? { apiUrl: settings.apiUrl.trim() } : {}),
         ...(settings.authType?.trim() ? { authType: settings.authType.trim() } : {}),
         ...(splitCsv(settings.toolAllowlist) ? { toolAllowlist: splitCsv(settings.toolAllowlist) } : {}),
         ...(parseNumber(settings.timeoutMs) !== undefined ? { timeoutMs: parseNumber(settings.timeoutMs) } : {}),
@@ -662,9 +673,11 @@ export function itemToPatchBody(
       }
       break;
     case "mcp":
+      body.mcpCategory = mcpCategory(item);
       if (settings.transport?.trim()) body.transport = settings.transport.trim();
       if (settings.serverUrl?.trim()) body.serverUrl = settings.serverUrl.trim();
-      if (settings.apiUrl?.trim()) body.apiUrl = settings.apiUrl.trim();
+      // PATCH merges fields. An empty endpoint intentionally disconnects the graph.
+      if (body.mcpCategory === "data" && settings.apiUrl !== undefined) body.apiUrl = settings.apiUrl.trim();
       if (settings.authType?.trim()) body.authType = settings.authType.trim();
       if (splitCsv(settings.toolAllowlist)) {
         body.toolAllowlist = splitCsv(settings.toolAllowlist);

@@ -3,11 +3,7 @@ import type { LiveRunStatus } from "./live-run-state";
 import { LEFT_PANEL_MAX_WIDTH } from "./workspace-layout";
 import type { TranslateFn } from "../../i18n/types";
 
-function isDatalinkMcpItem(item: WorkspaceConfigStore["mcp"][number]): boolean {
-  const name = item.name.toLowerCase();
-  const toolNames = item.settings?.toolNames?.toLowerCase() ?? "";
-  return name.includes("datalink") || toolNames.includes("datalink_") || toolNames.includes("add_table");
-}
+export const DEMO_LIBRARY_COUNT = 2;
 
 export type SessionListIconSlot = "session" | "running" | "pin" | "none";
 
@@ -17,11 +13,10 @@ export function isSessionRunActive(status: LiveRunStatus): boolean {
 
 export type WorkspaceResourceNavAction =
   | { type: "config"; panel: "db" | "kb" | "mcp" | "skill" | "llm" }
-  | { type: "datalink" }
   | { type: "xhs-workbench" };
 
 export type WorkspaceResourceNavGroup = {
-  id: "xhs-workbench" | "data-sources" | "data-link" | "knowledge" | "agent-tools" | "models";
+  id: "xhs-workbench" | "data-sources" | "knowledge" | "agent-tools" | "models";
   title: string;
   summary?: string;
   icon: "xhs-workbench" | "database" | "graph" | "assets" | "book" | "tools" | "models";
@@ -34,7 +29,6 @@ export function getWorkspaceResourceNavGroups({
   t,
   workspaceConfig,
   activeConfigPanel,
-  activeDataLinkPanel,
   activeXhsWorkbench,
   capabilitiesReady,
   supportsKnowledge,
@@ -44,7 +38,6 @@ export function getWorkspaceResourceNavGroups({
   t: TranslateFn;
   workspaceConfig: WorkspaceConfigStore;
   activeConfigPanel: "db" | "kb" | "mcp" | "skill" | "llm" | null;
-  activeDataLinkPanel: boolean;
   activeXhsWorkbench: boolean;
   capabilitiesReady: boolean;
   supportsKnowledge: boolean;
@@ -80,18 +73,9 @@ export function getWorkspaceResourceNavGroups({
       active: activeConfigPanel === "db",
     },
     {
-      id: "data-link",
-      title: t("resources.dataLink"),
-      summary: String(workspaceConfig.mcp.filter(isDatalinkMcpItem).length),
-      icon: "graph",
-      action: { type: "datalink" },
-      active: activeDataLinkPanel,
-      statusLabel: mcpUnsupported ? backendUnsupported : undefined,
-    },
-    {
       id: "knowledge",
       title: t("resources.knowledge"),
-      summary: String(workspaceConfig.kb.length),
+      summary: String(workspaceConfig.kb.length + DEMO_LIBRARY_COUNT),
       icon: "book",
       action: { type: "config", panel: "kb" },
       active: activeConfigPanel === "kb",

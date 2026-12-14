@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useLocale, useT } from "../../../../i18n/locale-context";
 import { configApi } from "../../../../lib/config-api";
 import { identityInitials, useDataTaskIdentity } from "../../data-task-identity";
@@ -107,7 +108,7 @@ export function ChatMessageTime({ dateTime, timeOnly = false }: { dateTime?: str
   const full = new Intl.DateTimeFormat(locale, {
     dateStyle: "long", timeStyle: "medium", hourCycle: "h23",
   }).format(date);
-  return <time dateTime={dateTime} title={full} className="whitespace-nowrap text-xs tabular-nums text-muted">{label}</time>;
+  return <time dateTime={dateTime} title={full} className="av-message-time whitespace-nowrap text-xs tabular-nums text-muted">{label}</time>;
 }
 
 export function CopyContentButton({ className = "", content }: { className?: string; content: string }) {
@@ -135,22 +136,14 @@ export function CopyContentButton({ className = "", content }: { className?: str
           }
         }}
         className={[
-          "cursor-pointer rounded-md p-0.5 text-muted-light transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
+          "av-message-action cursor-pointer rounded-md p-0.5 text-muted-light transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
           className,
         ].filter(Boolean).join(" ")}
         title={label}
         aria-label={label}
+        data-copied={copied}
       >
-        {copied ? (
-          <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-            <path d="M5 10.5 8.5 14 15 7" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ) : (
-          <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-            <path d="M4 4h8v8H4V4Z" />
-            <path d="M8 8h8v8H8V8Z" />
-          </svg>
-        )}
+        {copied ? <Check size={15} strokeWidth={1.7} aria-hidden/> : <Copy size={15} strokeWidth={1.7} aria-hidden/>}
       </button>
       {copyResult ? (
         <div
@@ -196,6 +189,7 @@ export function ChatReplyFeedback({ messageId }: { messageId: string }) {
     <>
       {(["like", "dislike"] as const).map((vote) => {
         const label = t(vote === "like" ? "chat.likeReply" : "chat.dislikeReply");
+        const Icon = vote === "like" ? ThumbsUp : ThumbsDown;
         return (
           <button
             key={vote}
@@ -205,11 +199,9 @@ export function ChatReplyFeedback({ messageId }: { messageId: string }) {
             aria-pressed={selected === vote}
             disabled={!feedback.ready || saving}
             onClick={() => void submit(vote)}
-            className="grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-60 aria-pressed:bg-primary/10 aria-pressed:text-primary"
+            className="av-message-action grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-60 aria-pressed:bg-primary/10 aria-pressed:text-primary"
           >
-            <svg viewBox="0 0 24 24" className={`size-4 ${vote === "dislike" ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M7 10v11M15 5.9 14 10h5.8a1.8 1.8 0 0 1 1.8 2.2l-1.7 7.1a2 2 0 0 1-1.9 1.6H5a2 2 0 0 1-2-2v-6.8a2 2 0 0 1 2-2h2.5L12 3a2 2 0 0 1 3 2.9Z" />
-            </svg>
+            <Icon size={15} strokeWidth={1.7} aria-hidden/>
           </button>
         );
       })}

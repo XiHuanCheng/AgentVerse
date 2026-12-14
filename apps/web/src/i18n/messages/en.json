@@ -388,7 +388,7 @@
     "currentChat": "Current chat",
     "lockedHelp": "Data source and knowledge selections are locked after the first message in this chat.",
     "scopeHelp": "Controls resources for this chat only. Manage global resources from Workspace Resources on the left.",
-    "agentToolsScopeHelp": "Controls MCP servers and Skills for this chat only.",
+    "agentToolsScopeHelp": "Choose which data MCP, general MCP and skills to enable in this chat.",
     "noConfigurationYet": "No configuration yet. Add one from Workspace Resources on the left.",
     "noConfigurationShort": "No configuration yet."
   },
@@ -567,8 +567,8 @@
     "uploadDocumentHelp": "Upload a text document (.txt, .md, .csv, .tsv, .json, .yaml) or PDF (.pdf) for vectorization and retrieval.",
     "chooseFile": "Choose file",
     "uploading": "Uploading...",
-    "configuredKnowledgeBases": "Configured knowledge bases",
-    "configuredKnowledgeBasesHelp": "Upload documents to vectorize, browse indexed files, and edit retrieval settings.",
+    "configuredKnowledgeBases": "My knowledge bases",
+    "configuredKnowledgeBasesHelp": "Manage your own libraries, upload documents, index files and configure retrieval.",
     "addKnowledgeBase": "Add knowledge base",
     "noKnowledgeBases": "No knowledge bases configured.",
     "startKnowledgeBase": "Create a knowledge base, then upload text or PDF files to vectorize.",
@@ -694,6 +694,20 @@
     "llmNotesRuns": "Switch models in the lower right of the composer.",
     "llmNotesBuiltin": "Built-in models are configured by the administrator and cannot be edited here.",
     "noToolsManifest": "No tools yet. Test the connection first to refresh the manifest.",
+    "dataMcp": "Data MCP",
+    "generalMcp": "General MCP",
+    "skillsManager": "Manage skills",
+    "dataConnections": "Data connections and relationships",
+    "generalConnections": "General tools",
+    "dataConnectionsHelp": "Connect data services and Data Link. Configure the graph API to explore tables and business entities.",
+    "generalConnectionsHelp": "Connect file, collaboration, or search tools. Test a connection to discover its tools.",
+    "openGraph": "Data Link graph",
+    "addDataMcp": "Add data MCP",
+    "addGeneralMcp": "Add general MCP",
+    "startDataMcp": "Add a data MCP server. The graph API is optional for MCP-only connections.",
+    "feishu": "Feishu knowledge base",
+    "volcengine": "Volcengine knowledge base",
+    "demoKnowledge": "Ruihe · Local demo documents",
     "tabMcp": "MCP",
     "tabSkills": "Skills",
     "toolsManifest": "Tools Manifest",
@@ -764,7 +778,7 @@
     },
     "resources": {
       "title": "Understand workspace resources",
-      "body": "Open the Xiaohongshu workbench or manage Data Sources, Data Link, Knowledge, Models, and Assets in the left panel. Open Agent Tools to configure MCP servers and Skills."
+      "body": "Use Knowledge to browse team documents and store reports. Open Agent Tools to manage data MCP, general MCP, Data Link graphs and Skills. Find Assets in the data chat title menu."
     },
     "datasource": {
       "title": "Confirm the datasource",
@@ -870,8 +884,8 @@
     "infoInspectedAt": "Inspected at"
   },
   "dataLink": {
-    "title": "Data Link",
-    "subtitle": "Datalink MCP workspace",
+    "title": "Data Link graph",
+    "subtitle": "Agent Tools · Data MCP",
     "nodesEdges": "{{nodes}} nodes, {{edges}} edges",
     "mcpSettings": "MCP settings",
     "server": "Server",
@@ -1084,6 +1098,9 @@
       }
     },
     "mcp": {
+      "mcpCategory": {
+        "label": "MCP category"
+      },
       "transport": {
         "label": "Transport",
         "helpText": "Remote MCP commonly uses SSE or Streamable HTTP; stdio uses a local launch command."
@@ -1096,7 +1113,7 @@
       "apiUrl": {
         "label": "Data API endpoint",
         "placeholder": "https://example.com",
-        "helpText": "Used by the DataLink workspace graph. Leave empty for MCP-only services."
+        "helpText": "Optional Data Link graph endpoint. Use a trusted address because graph requests share the MCP authentication settings."
       },
       "command": {
         "label": "Executable",
@@ -1256,6 +1273,10 @@
       }
     },
     "mcp": {
+      "mcpCategory": {
+        "data": "Data MCP",
+        "general": "General MCP"
+      },
       "transport": {
         "sse": "SSE (Server-Sent Events)",
         "streamable-http": "Streamable HTTP",

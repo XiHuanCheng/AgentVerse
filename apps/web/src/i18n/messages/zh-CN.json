@@ -388,7 +388,7 @@
     "currentChat": "当前对话",
     "lockedHelp": "数据源与知识库选择在本对话首条消息发送后将锁定。",
     "scopeHelp": "仅控制本对话使用的资源。全局资源请从左侧工作区资源管理。",
-    "agentToolsScopeHelp": "仅控制本对话使用的 MCP 服务器与 Skills。",
+    "agentToolsScopeHelp": "仅控制本对话使用的数据 MCP、普通 MCP 和技能。",
     "noConfigurationYet": "尚未配置。请从左侧工作区资源添加。",
     "noConfigurationShort": "尚未配置。"
   },
@@ -567,8 +567,8 @@
     "uploadDocumentHelp": "上传文本文档（.txt / .md / .csv / .tsv / .json / .yaml）或 PDF（.pdf）以进行向量化与检索。",
     "chooseFile": "选择文件",
     "uploading": "上传中...",
-    "configuredKnowledgeBases": "已配置的知识库",
-    "configuredKnowledgeBasesHelp": "上传文档进行向量化、浏览已索引文件，并编辑检索设置。",
+    "configuredKnowledgeBases": "我的知识库",
+    "configuredKnowledgeBasesHelp": "管理自行创建的知识库，上传文档、更新索引并设置对话检索。",
     "addKnowledgeBase": "添加知识库",
     "noKnowledgeBases": "尚未配置知识库。",
     "startKnowledgeBase": "先创建知识库，再上传文本或 PDF 文件进行向量化。",
@@ -694,6 +694,20 @@
     "llmNotesRuns": "可在对话输入框右下角切换模型。",
     "llmNotesBuiltin": "内置模型由管理员配置，无法在此编辑。",
     "noToolsManifest": "暂无工具。请先测试连接以刷新清单。",
+    "dataMcp": "数据 MCP",
+    "generalMcp": "普通 MCP",
+    "skillsManager": "技能管理",
+    "dataConnections": "数据连接与关联分析",
+    "generalConnections": "通用工具连接",
+    "dataConnectionsHelp": "连接数据服务和 Data Link。配置图谱 API 后，可以按表或业务实体查看关联。",
+    "generalConnectionsHelp": "连接文件、协作、搜索等工具。测试连接后可查看服务提供的工具清单。",
+    "openGraph": "Data Link 关系图谱",
+    "addDataMcp": "添加数据 MCP",
+    "addGeneralMcp": "添加普通 MCP",
+    "startDataMcp": "点击「添加数据 MCP」连接服务。仅使用 MCP 工具时，可以留空图谱 API 地址。",
+    "feishu": "飞书知识库",
+    "volcengine": "火山引擎知识库",
+    "demoKnowledge": "瑞和科技 · 本地演练资料",
     "tabMcp": "MCP",
     "tabSkills": "Skills",
     "toolsManifest": "工具清单",
@@ -764,7 +778,7 @@
     },
     "resources": {
       "title": "了解工作区资源",
-      "body": "从左侧进入小红书运营，也可以管理数据源、Data Link、知识库、模型和资源文件。在 Agent 工具中配置 MCP 服务和技能。"
+      "body": "在「知识库」查看团队文档和经营周报。在「Agent 工具」管理两类 MCP、Data Link 图谱和技能。点击数据对话标题可以打开资源文件。"
     },
     "datasource": {
       "title": "确认数据源",
@@ -870,8 +884,8 @@
     "infoInspectedAt": "探查时间"
   },
   "dataLink": {
-    "title": "数据链接",
-    "subtitle": "Datalink MCP 工作区",
+    "title": "Data Link 关系图谱",
+    "subtitle": "Agent 工具 · 数据 MCP",
     "nodesEdges": "{{nodes}} 个节点，{{edges}} 条边",
     "mcpSettings": "MCP 设置",
     "server": "服务器",
@@ -892,8 +906,8 @@
     "confidence": "置信度",
     "noServerSelected": "未选择服务器",
     "endpoint": "端点",
-    "emptyTitle": "未检测到 datalink MCP 服务器。",
-    "openMcpSettings": "打开 MCP 设置",
+    "emptyTitle": "暂无图谱连接。请在数据 MCP 设置中填写 Data Link 服务的图谱 API 地址。",
+    "openMcpSettings": "返回数据 MCP",
     "explore": "探索",
     "exploring": "探索中…",
     "balanced": "均衡",
@@ -1084,6 +1098,9 @@
       }
     },
     "mcp": {
+      "mcpCategory": {
+        "label": "MCP 分类"
+      },
       "transport": {
         "label": "传输方式",
         "helpText": "远程 MCP 常用 SSE 或 Streamable HTTP；stdio 使用本地启动命令。"
@@ -1096,7 +1113,7 @@
       "apiUrl": {
         "label": "数据 API 端点",
         "placeholder": "https://example.com",
-        "helpText": "供 DataLink 工作区图使用。纯 MCP 服务可留空。"
+        "helpText": "仅使用 MCP 时可留空。Data Link 图谱请求会沿用此连接的认证信息，请填写可信的 API 地址。"
       },
       "command": {
         "label": "可执行文件",
@@ -1256,6 +1273,10 @@
       }
     },
     "mcp": {
+      "mcpCategory": {
+        "data": "数据 MCP",
+        "general": "普通 MCP"
+      },
       "transport": {
         "sse": "SSE（Server-Sent Events）",
         "streamable-http": "Streamable HTTP",

@@ -36,7 +36,7 @@ const markdownBaseClass = [
 ].join(" ");
 
 const densityClass = {
-  chat: "text-sm leading-7",
+  chat: "av-chat-markdown text-sm leading-7",
   artifact: "text-sm leading-6",
   compact: "text-xs leading-5",
 } as const;

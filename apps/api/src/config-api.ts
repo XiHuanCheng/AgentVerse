@@ -1533,6 +1533,12 @@ const getDatalinkServer = (
 };
 
 const isDatalinkServer = (resource: ConfigResourceRecord): boolean => {
+  // The graph panel loads its first server automatically. A data tool alone does
+  // not imply a graph endpoint, and general MCP servers must never receive graph calls.
+  if (resource.payload.mcpCategory !== undefined) {
+    return resource.payload.mcpCategory === "data" && Boolean(stringValue(resource.payload.apiUrl));
+  }
+  // Preserve discovery for older DataLink and DataGraph connections.
   const tools = datalinkToolManifest(resource);
   if (tools.some((tool) => isDatalinkManifestToolName(tool.name))) {
     return true;
