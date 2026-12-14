@@ -46,7 +46,7 @@ export async function runStack({ mode, args = [] }) {
       mode === "development"
         ? ["--workspace", "@datafoundry/api", "run", "dev"]
         : ["--prefix", "apps/api", "run", "start"];
-    children.push(spawnProcess("DataFoundry API", "npm", command, { ...process.env, ...runtimeConfig }));
+    children.push(spawnProcess("AgentVerse API", "npm", command, { ...process.env, ...runtimeConfig }));
   }
   if (startWeb) {
     const webScript = mode === "development" ? "dev" : "start";
@@ -59,7 +59,7 @@ export async function runStack({ mode, args = [] }) {
       ...runtimeConfig,
       ...webProcessEnvironment(runtimeConfig),
     };
-    children.push(spawnProcess("DataFoundry Web", "npm", command, webEnv));
+    children.push(spawnProcess("AgentVerse Web", "npm", command, webEnv));
   }
 
   const pythonRuntime =

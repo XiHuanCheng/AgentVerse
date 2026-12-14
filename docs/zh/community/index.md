@@ -1,6 +1,6 @@
 # 社区
 
-DataFoundry 面向希望把数据 Agent 工作流做成可复现、可治理、可运营能力的团队。社区页面集中放置用户、集成开发者和场景合作方需要的沟通与贡献入口。
+AgentVerse 面向希望把数据 Agent 工作流做成可复现、可治理、可运营能力的团队。社区页面集中放置用户、集成开发者和场景合作方需要的沟通与贡献入口。
 
 <div class="df-grid" markdown>
 
@@ -12,10 +12,10 @@ DataFoundry 面向希望把数据 Agent 工作流做成可复现、可治理、�
 </div>
 
 <div class="df-card" markdown>
-<p class="df-card-title">交流群</p>
-跳转到 README 扫码加入交流群，讨论产品使用、路线图和落地实践。
+<p class="df-card-title">项目动态</p>
+查看 AgentVerse 最近更新和正在讨论的功能。
 
-[前往 README 扫码](https://github.com/datagallery-lab/datafoundry/blob/main/README_zh.md#-%E7%A4%BE%E5%8C%BA%E4%B8%8E%E4%BA%A4%E6%B5%81)
+[查看项目](https://github.com/XiHuanCheng/AgentVerse)
 </div>
 
 <div class="df-card" markdown>
@@ -47,4 +47,4 @@ DataFoundry 面向希望把数据 Agent 工作流做成可复现、可治理、�
 
 ## 协作原则
 
-DataFoundry 的文档和示例需要清楚区分已经落地的能力、实验性工作流和路线图想法。社区讨论越基于证据、越可复现，越容易转化为产品改进。
+AgentVerse 的文档和示例需要清楚区分已经落地的能力、实验性工作流和路线图想法。社区讨论越基于证据、越可复现，越容易转化为产品改进。

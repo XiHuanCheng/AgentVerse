@@ -1,11 +1,11 @@
 # Architecture overview
 
-DataFoundry uses a local-first workbench architecture. Web and TUI are user entry points; the backend unifies Agent Runtime, configuration management, data source access, knowledge retrieval, files, and artifact management.
+AgentVerse uses a local-first architecture. Users access it from the desktop app, browser or terminal. The backend manages Agent Runtime, configuration, data source access, knowledge retrieval, files and artifacts.
 
 ## High-level structure
 
 ```text
-Web workbench / TUI / other clients
+Desktop / Web workbench / TUI / other clients
   -> CopilotKit / AG-UI agent run
   -> REST configuration and resource API
   -> Agent Runtime
@@ -13,16 +13,17 @@ Web workbench / TUI / other clients
   -> Metadata and audit storage
 ```
 
-A curated architecture diagram is available in the repository home runtime flow image: [`docs/assets/readme/runtime-flow.png`](../../assets/readme/runtime-flow.png).
+See the [DataLab runtime diagram](../../assets/readme/runtime-flow.png).
 
 ## Main modules
 
 | Module | Responsibility |
 | --- | --- |
+| `apps/desktop` | Hosts the AgentVerse interface and local services in a Windows desktop application. |
 | `apps/web` | Web data task workbench: graphical conversation, resource management, trace, and outputs. |
 | `apps/tui` | Terminal UI: CLI conversation, data source and Skill selection, stats, and outputs. |
 | `apps/api` | Backend HTTP service: `/api/copilotkit` and `/api/v1/*`. |
-| Agent Runtime | Creates DataFoundry, manages tools, run context, and AG-UI events. |
+| Agent Runtime | Runs the data analysis agent and manages tools, run context, and AG-UI events. |
 | Data Gateway | Data sources, schema checks, preview, and read-only SQL execution. |
 | Knowledge | Knowledge base documents, chunking, retrieval, and citation boundaries. |
 | MCP | External tool services with allowlist and timeout policy. |
@@ -91,7 +92,7 @@ This keeps left-panel workspace configuration, per-conversation selection, and b
 
 ## Identity scope
 
-DataFoundry only supports cookie-based password sessions. Each registered user gets a personal workspace; Web v1 keeps workspace switching out of the UI and scopes browser state by user. REST configuration requests and CopilotKit AG-UI runs must use the same authenticated session.
+AgentVerse only supports cookie-based password sessions. Each registered user gets a personal workspace; Web v1 keeps workspace switching out of the UI and scopes browser state by user. REST configuration requests and CopilotKit AG-UI runs must use the same authenticated session.
 
 `/api/v1/auth/*` covers registration, login, email verification, password reset, logout, and session revocation. Unsafe methods require CSRF checks.
 
@@ -123,7 +124,7 @@ The browser reaches REST and CopilotKit SSE through the same-origin Next BFF. Pr
 - `GET /healthz` — process liveness
 - `GET /ready` — Mastra and builtin resources ready (response includes `startup_ms` / `phases`)
 
-Reverse-proxy sample: [`deploy/nginx.datafoundry.conf.example`](https://github.com/datagallery-lab/datafoundry/blob/main/deploy/nginx.datafoundry.conf.example) — compress static assets; leave the SSE path uncompressed and unbuffered. Contributor hot-reload: [Quick start appendix](../quick-start.md).
+Reverse-proxy sample: [`deploy/nginx.datafoundry.conf.example`](https://github.com/XiHuanCheng/AgentVerse/blob/main/deploy/nginx.datafoundry.conf.example) — compress static assets; leave the SSE path uncompressed and unbuffered. Contributor hot-reload: [Quick start appendix](../quick-start.md).
 
 Real production typically also needs:
 

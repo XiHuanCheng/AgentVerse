@@ -172,7 +172,7 @@ export async function startManagedStack(root, options = {}) {
   if (existing?.pid && isProcessAlive(existing.pid)) {
     const healed = await healStaleDeploymentState(root, options);
     if (!healed.stale) {
-      throw new Error(`DataFoundry is already running with pid ${existing.pid}`);
+      throw new Error(`AgentVerse is already running with pid ${existing.pid}`);
     }
   } else if (existing?.pid && !isProcessAlive(existing.pid)) {
     await clearDeploymentState(root);

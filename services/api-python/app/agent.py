@@ -11,7 +11,7 @@ import httpx
 from . import datasources
 from .settings import settings
 
-SYSTEM_PROMPT = """你是 DataFoundry 的数据分析 Agent。
+SYSTEM_PROMPT = """你是 AgentVerse 的数据分析 Agent。
 规则：
 1. 只能生成只读 SELECT 查询，禁止 INSERT/UPDATE/DELETE/DDL。
 2. 必须严格使用给定的表和字段，不要臆造字段。

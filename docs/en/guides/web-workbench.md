@@ -1,6 +1,6 @@
 # Web workbench guide
 
-This guide is for users trying DataFoundry in the browser. After reading it, you can create data tasks, select resources, stop runs, view trace and outputs, and restore server sessions.
+This guide is for users trying AgentVerse in the browser. After reading it, you can create data tasks, select resources, stop runs, view trace and outputs, and restore server sessions.
 
 ## How to start
 
@@ -18,7 +18,7 @@ Open:
 http://127.0.0.1:3000/login
 ```
 
-Then go to `/data-tasks` after sign-in.
+After signing in, expand **DataLab** in the AgentVerse sidebar or go straight to `/data-tasks`.
 
 Formal frontend settings (`apps/web/.env.local`; re-run `build:web` after changing `NEXT_PUBLIC_*`):
 
@@ -35,7 +35,7 @@ Probes:
 - Liveness: `GET /healthz`
 - Readiness: `GET /ready` (includes `startup_ms` / `phases`)
 
-Reverse-proxy sample (real production): [`deploy/nginx.datafoundry.conf.example`](https://github.com/datagallery-lab/datafoundry/blob/main/deploy/nginx.datafoundry.conf.example).
+Reverse-proxy sample (real production): [`deploy/nginx.datafoundry.conf.example`](https://github.com/XiHuanCheng/AgentVerse/blob/main/deploy/nginx.datafoundry.conf.example).
 
 Contributor hot-reload (not formal; do not mix with `start:*`): [Quick start appendix](../quick-start.md).
 
@@ -76,12 +76,12 @@ After sending, the center shows agent replies and step cards. The right console 
 
 ## Left panel: sessions and resources
 
-The left panel manages two kinds of content:
+Use the sidebar to switch tasks, manage workspace resources and update your preferences.
 
 | Content | What you can do |
 | --- | --- |
 | Data tasks | Create, switch, rename, pin, and delete tasks. |
-| Workspace resources | Manage data sources, knowledge bases, agent tools, and assets. |
+| Workspace resources | Manage data sources, knowledge bases, agent tools and models. |
 | User menu | View the current user, open settings, or sign out. |
 
 Resource entry points:
@@ -89,11 +89,11 @@ Resource entry points:
 | Resource | Purpose |
 | --- | --- |
 | Data Sources | Add sources, test connections, fetch schema, browse table structure, and preview table data. |
-| Knowledge | Create knowledge bases, upload documents, import file assets, rebuild indexes. |
-| Agent Tools | Manage MCP servers and Skills. |
-| Assets | View, download, and delete reusable workspace files. |
+| Knowledge | Browse the demo libraries for Feishu and Volcengine, upload documents or rebuild your own indexes. |
+| Agent Tools | Manage Data MCP and General MCP connections, view the Data Link graph and manage skills. |
+| Models | Configure model connections and choose a default. |
 
-Model selection is not in the left resource area. Use the model selector next to the input box for the model used in the current analysis.
+Open the title menu of a regular data task to manage reusable files. Use the model selector beside the input box to change models for this analysis.
 
 ## Center: conversation, steps, and confirmations
 
@@ -211,7 +211,7 @@ After refresh or reopening the workbench, restore prior tasks from the left task
 
 ### Re-ask and branch
 
-For a completed historical turn, edit or re-ask the earlier question to create a persistent child branch. You can also branch from a checkpoint exposed by the restored conversation. DataFoundry keeps the original history, switches the workbench to the child session, and exposes branch navigation at the fork point so alternative analyses remain comparable.
+For a completed historical turn, edit or re-ask the earlier question to create a persistent child branch. You can also branch from a checkpoint exposed by the restored conversation. AgentVerse keeps the original history, switches the workbench to the child session, and exposes branch navigation at the fork point so alternative analyses remain comparable.
 
 Branch creation requires a terminal run or persisted checkpoint. A running or suspended turn is not treated as a stable fork boundary.
 
@@ -219,7 +219,7 @@ Branch creation requires a terminal run or persisted checkpoint. A running or su
 
 **Data Link** opens a workspace graph for tables, columns, concepts, entities, and their relationships. It is available when the workspace has a compatible Data Link or DataGraph MCP server with the expected tools. Use the graph to search entry nodes, expand related structure, and inspect semantic context before asking the agent to analyze it.
 
-DataFoundry does not embed a semantic graph service. If no compatible MCP server is configured, the panel cannot provide graph data; configure the integration under Agent Tools first.
+The graph requires a separate [DataLink service](datalink.md). Configure the graph API under **DataLab → Agent Tools → Data MCP** and select **Data Link graph**.
 
 ## Example questions
 

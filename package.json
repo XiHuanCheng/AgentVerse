@@ -1,18 +1,20 @@
 {
-  "name": "datafoundry",
+  "name": "agentverse",
   "version": "0.2.0",
-  "description": "Open-source enterprise Data Agent workbench for trustworthy, auditable data analysis.",
+  "description": "AgentVerse — an AI workbench for cross-border e-commerce operations, content marketing and data analysis.",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/datagallery-lab/datafoundry.git"
+    "url": "git+https://github.com/XiHuanCheng/AgentVerse.git"
   },
-  "homepage": "https://github.com/datagallery-lab/datafoundry#readme",
+  "homepage": "https://github.com/XiHuanCheng/AgentVerse#readme",
   "bugs": {
-    "url": "https://github.com/datagallery-lab/datafoundry/issues"
+    "url": "https://github.com/XiHuanCheng/AgentVerse/issues"
   },
   "keywords": [
+    "agentverse",
+    "cross-border-ecommerce",
     "data-agent",
     "data-analysis",
     "semantic-layer",
@@ -64,6 +66,7 @@
     "start": "node scripts/start.mjs",
     "test:deploy": "node --test scripts/deploy/*.test.mjs scripts/stack-runtime-config.test.mjs",
     "smoke:native-deploy": "node scripts/deploy/smoke-native-deploy.mjs",
+    "typecheck:web": "tsc --noEmit --project apps/web/tsconfig.json",
     "test:web": "npm --workspace @datafoundry/web run test",
     "test:packages": "vitest run packages apps/api",
     "dev:tui": "npm --workspace @datafoundry/tui run dev",

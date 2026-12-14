@@ -1,4 +1,4 @@
-# Contributing
+# Contributing to AgentVerse
 
 Thanks for helping improve this project.
 
@@ -17,7 +17,7 @@ cp apps/web/.env.example apps/web/.env.local
 npm run dev
 ```
 
-Open the workbench at <http://127.0.0.1:3000/data-tasks>.
+Open [AgentVerse](http://127.0.0.1:3000/) or go directly to the [DataLab module](http://127.0.0.1:3000/data-tasks).
 
 ## Verification
 

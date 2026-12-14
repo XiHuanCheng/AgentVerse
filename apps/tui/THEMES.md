@@ -1,6 +1,6 @@
 # TUI themes
 
-DataFoundry separates theme presets from semantic color usage:
+AgentVerse separates theme presets from semantic color usage:
 
 - `src/ui/themes/types.ts` defines the semantic token contract.
 - `src/ui/themes/presets.ts` contains complete theme presets.

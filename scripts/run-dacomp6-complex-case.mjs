@@ -54,7 +54,7 @@ console.log(`Trace sections (${trace.sections.length}):`);
 trace.sections.forEach((section, index) => {
   console.log(`  ${index + 1}. ${section.title} [${section.status}] (${section.nodeIds.length} nodes)`);
 });
-console.log(`Open in DataFoundry: http://localhost:3000/data-tasks?thread=${encodeURIComponent(threadId)}`);
+console.log(`Open in AgentVerse: http://localhost:3000/data-tasks?thread=${encodeURIComponent(threadId)}`);
 process.exit(0);
 
 async function runAgent(input) {

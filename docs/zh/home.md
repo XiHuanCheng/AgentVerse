@@ -9,32 +9,32 @@ hide:
 
 <section class="df-home-hero" markdown>
 
-# DataFoundry
+# AgentVerse
 
-企业级 Data Agent 工作台 —— 用统一语义读懂业务口径，在只读安全边界内执行多表、多步的复杂分析，每一步可审计、可回放，把一句提问变成一次可信的数据分析。
+AgentVerse 是跨境电商一站式工作台。团队可以在同一工作区起草买家回复、策划营销内容，在 DataLab 中排查销售波动，核对相关商品和调整方案。
 
 </section>
 
 <figure class="df-home-shot" markdown>
-![DataFoundry Web 工作台](../assets/readme/gui-demo.gif){ .df-shot }
-<figcaption>Web 工作台、终端工作流和后端运行时共享同一套受控任务模型。</figcaption>
+![AgentVerse 首页和左侧 DataLab 入口](../assets/readme/agentverse-home.png){ .df-shot }
+<figcaption>从首页发起对话，或打开 DataLab 继续分析已有数据。</figcaption>
 </figure>
 
 <section class="df-proof-grid" markdown>
 
 <div class="df-proof" markdown>
-### 语义约束下的准确性
-先解析 schema、指标口径、字段关系和数据源上下文，再生成 SQL，减少猜表、猜字段、错关联和口径漂移。
+### 通用对话
+起草海外询盘回复、翻译供应商邮件，或为不同市场改写商品文案。
 </div>
 
 <div class="df-proof" markdown>
-### 受控的数据边界
-默认只读 SQL、凭据隔离、字段脱敏、行数限制、超时和审计，比通用 coding agent 更适合真实企业数据环境。
+### 店铺运营演练
+查看 Amazon、TikTok Shop、Temu 和 Shopify 的八家模拟店铺，确认方案后在本地执行，模拟七天后复验效果。
 </div>
 
 <div class="df-proof" markdown>
-### 数据任务运行时
-复杂分析通过 schema 检查、工具策略、事件流、Artifacts 和可回放历史逐步收敛，并贯通 Web、TUI 与 API。
+### DataLab 数据分析
+用自然语言提问，通过只读查询、表格和报告核对分析结论。
 </div>
 
 </section>
@@ -42,15 +42,15 @@ hide:
 <section class="df-runtime-preview" markdown>
 
 <div class="df-runtime-copy" markdown>
-## 一套运行时，三种入口
+## 数据分析的接入方式
 
 Web 工作台适合可视化复盘，TUI 适合 SSH 和终端工作流，API / AG-UI 适合把同一套受控数据任务模型嵌入自己的产品。
 
-[TUI 指南](guides/tui.md) · [观看终端演示](../assets/readme/tui-demo.gif)
+[TUI 指南](guides/tui.md) · [查看跨境平台经营总览](../assets/readme/agentverse-ops-overview.png)
 </div>
 
-<a class="df-tui-preview" href="../../assets/readme/tui-demo.gif" aria-label="观看 DataFoundry TUI 演示">
-  <img src="../../assets/readme/tui-demo.gif" alt="DataFoundry TUI 演示" loading="lazy">
+<a class="df-tui-preview" href="../../assets/readme/agentverse-ops-overview.png" aria-label="查看 DataLab 经营总览">
+  <img src="../../assets/readme/agentverse-ops-overview.png" alt="DataLab 中八家模拟店铺的经营总览" loading="lazy">
 </a>
 
 </section>

@@ -96,10 +96,10 @@ async function renderAuthenticatedApp(options: {
 
 function printHelp(): void {
   console.log(`
-DataFoundry TUI - Terminal User Interface for DataFoundry
+AgentVerse TUI - Terminal User Interface for AgentVerse
 
 Usage:
-  datafoundry-tui [options]
+  agentverse-tui [options]
 
 Options:
   --runtime-url <url>     CopilotKit runtime URL
@@ -115,13 +115,13 @@ Options:
   --help, -h              Show this help message
 
 Examples:
-  datafoundry-tui
-  datafoundry-tui --runtime-url http://localhost:8787/api/copilotkit
-  datafoundry-tui --datasource-id my-database
-  datafoundry-tui --theme mist-dark
-  datafoundry-tui --resume
-  datafoundry-tui --resume thread-001
-  datafoundry-tui --no-auto-login
+  agentverse-tui
+  agentverse-tui --runtime-url http://localhost:8787/api/copilotkit
+  agentverse-tui --datasource-id my-database
+  agentverse-tui --theme mist-dark
+  agentverse-tui --resume
+  agentverse-tui --resume thread-001
+  agentverse-tui --no-auto-login
 
 Notes:
   Session cache keys treat localhost, 127.0.0.1, and ::1 as different API endpoints.

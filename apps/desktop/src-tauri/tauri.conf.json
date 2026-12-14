@@ -27,6 +27,8 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "AgentVerse",
+    "homepage": "https://github.com/XiHuanCheng/AgentVerse",
     "icon": ["icons/icon.ico"]
   }
 }

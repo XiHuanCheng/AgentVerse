@@ -670,7 +670,7 @@ export const createDataFoundry = async (
   const chatModel = generalChat ? input.modelProvider.generalChatModel : undefined;
   const agent = new Agent({
     id: "data-foundry",
-    name: generalChat ? "AgentVerse" : "DataFoundry",
+    name: generalChat ? "AgentVerse" : "DataLab",
     instructions: generalChat ? buildGeneralChatInstructions(input.modelProvider.generalChatImageInput) : buildAgentInstructions({
       runContext: input.runContext,
       commandExecutionEnabled: runWorkspace.commandExecutionEnabled,

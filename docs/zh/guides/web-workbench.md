@@ -1,6 +1,6 @@
 # Web 工作台指南
 
-这篇文档面向使用浏览器试用 DataFoundry 的用户。读完后，你可以创建数据任务、选择资源、停止运行、查看追溯和产出，并恢复服务端会话。
+这篇文档面向使用浏览器试用 AgentVerse 的用户。读完后，你可以创建数据任务、选择资源、停止运行、查看追溯和产出，并恢复服务端会话。
 
 ## 启动方式
 
@@ -18,7 +18,7 @@ npm run start:web
 http://127.0.0.1:3000/login
 ```
 
-登录后进入 `/data-tasks`。
+登录后，从 AgentVerse 首页左侧展开「DataLab」，或直接访问 `/data-tasks`。
 
 正式态前端配置（`apps/web/.env.local`，改 `NEXT_PUBLIC_*` 后需重新 `build:web`）：
 
@@ -35,7 +35,7 @@ API_PROXY_TARGET=http://127.0.0.1:8787
 - 存活：`GET /healthz`
 - 就绪：`GET /ready`（含 `startup_ms` / `phases`）
 
-反代样例（真实生产）：[`deploy/nginx.datafoundry.conf.example`](https://github.com/datagallery-lab/datafoundry/blob/main/deploy/nginx.datafoundry.conf.example)。
+反代样例（真实生产）：[`deploy/nginx.datafoundry.conf.example`](https://github.com/XiHuanCheng/AgentVerse/blob/main/deploy/nginx.datafoundry.conf.example)。
 
 贡献者本地热更新（非正式态，勿与 `start:*` 混开）见 [快速开始附录](../quick-start.md)。
 
@@ -76,24 +76,24 @@ Web 工作台分三栏：
 
 ## 左侧：会话和资源
 
-左侧管理两类内容：
+侧栏可切换任务、管理资源和更新个人设置。
 
 | 内容 | 你可以做什么 |
 | --- | --- |
 | 数据任务 | 新建、切换、重命名、置顶、删除任务。 |
-| 工作区资源 | 管理 Data Sources、Knowledge、Agent Tools 和 Assets。 |
+| 工作区资源 | 管理数据源、知识库、Agent 工具和模型。 |
 | 用户菜单 | 查看当前用户、打开设置或退出登录。 |
 
 资源入口说明：
 
 | 资源 | 用途 |
 | --- | --- |
-| Data Sources | 添加数据源、测试连接、抓取 schema、浏览表结构和表数据预览。 |
-| Knowledge | 创建知识库、上传文档、导入文件资产、重建索引。 |
-| Agent Tools | 管理 MCP Server 和 Skill。 |
-| Assets | 查看、下载和删除可复用工作区文件。 |
+| 数据源 | 添加数据源、测试连接、查看表结构和表数据预览。 |
+| 知识库 | 查看飞书和火山引擎演练文档，或在自己的知识库中上传文档、重建索引。 |
+| Agent 工具 | 分类管理数据 MCP 和普通 MCP，打开 Data Link 关系图谱和技能管理。 |
+| 模型 | 配置模型服务并选择默认模型。 |
 
-模型选择不在左侧资源区。你可以在输入框旁的模型选择器中切换本次分析使用的模型。
+点击普通数据任务的会话标题可打开资源文件。使用输入框旁的模型选择器切换本次分析使用的模型。
 
 ## 中间：对话、步骤和人工确认
 
@@ -211,7 +211,7 @@ Web 工作台使用服务端会话接口恢复历史：
 
 ### 重问与分支
 
-对已结束的历史轮次，编辑或重问早期问题会创建持久化子分支。也可从恢复对话中的 checkpoint 创建分支。DataFoundry 保留原历史，将工作台切换到子会话，并在分叉点提供分支导航，方便对比不同分析路径。
+对已结束的历史轮次，编辑或重问早期问题会创建持久化子分支。也可从恢复对话中的 checkpoint 创建分支。AgentVerse 保留原历史，将工作台切换到子会话，并在分叉点提供分支导航，方便对比不同分析路径。
 
 创建分支需要终态 run 或已持久化 checkpoint；运行中或 suspended 轮次不是稳定的分叉边界。
 
@@ -219,7 +219,7 @@ Web 工作台使用服务端会话接口恢复历史：
 
 **Data Link** 打开表、字段、概念、实体及其关系的工作区图。当 workspace 中配置了包含预期工具的兼容 Data Link 或 DataGraph MCP Server 时，该入口可用。可在图中搜索入口节点、展开关联结构，并在让 Agent 分析前检查语义上下文。
 
-DataFoundry 不内置语义图服务。如果没有配置兼容的 MCP Server，面板无法提供图数据；请先在 Agent Tools 中完成集成配置。
+图谱依赖独立的 [DataLink 服务](datalink.md)。在「DataLab → Agent 工具 → 数据 MCP」配置图谱 API 后，打开「Data Link 关系图谱」。
 
 ## 典型问题
 

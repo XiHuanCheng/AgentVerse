@@ -251,7 +251,7 @@ const startupLines = buildChatLines({
 });
 const startupTexts = startupLines.map(visualLineText);
 check(startupLines[0]?.key === 'startup:border:top', 'startup transcript begins with the banner border');
-check(startupTexts.some((line) => line.includes('DataFoundry')), 'startup banner includes the DataFoundry wordmark');
+check(startupTexts.some((line) => line.includes('AgentVerse')), 'startup banner includes the AgentVerse wordmark');
 check(
   startupTexts.every((line) => textWidth(line) <= chatContentWidth(80)),
   'startup banner rows fit within chat content width',

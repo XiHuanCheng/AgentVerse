@@ -1,3 +1,3 @@
-"""DataFoundry Python backend (FastAPI)."""
+"""AgentVerse Python backend (FastAPI)."""
 
 __version__ = "0.1.0"

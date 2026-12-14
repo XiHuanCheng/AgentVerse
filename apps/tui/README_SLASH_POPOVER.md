@@ -2,7 +2,7 @@
 
 ## 🎉 实现完成
 
-slash 命令补全弹窗功能已经完整实现并集成到 DataFoundry TUI 的主应用中！
+slash 命令补全弹窗功能已经完整实现并集成到 AgentVerse TUI 的主应用中！
 
 ## 📋 完成清单
 

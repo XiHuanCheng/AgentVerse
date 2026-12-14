@@ -1,6 +1,6 @@
 # 安全说明
 
-这篇文档面向试用者、集成开发者和准备对外演示的维护者。读完后，你可以知道 DataFoundry 公开文档中的凭据写法、数据源连接边界和本地开发安全边界。
+这篇文档面向试用者、集成开发者和准备对外演示的维护者。读完后，你可以知道 AgentVerse 公开文档中的凭据写法、数据源连接边界和本地开发安全边界。
 
 ## 凭据写法
 
@@ -60,7 +60,7 @@ replace-with-your-key
 
 ## 身份与会话
 
-DataFoundry 仅支持基于 Cookie 的密码会话。开发 token、`/api/v1/dev/*` 与 `DATAFOUNDRY_AUTH_MODE` 已移除。
+AgentVerse 仅支持基于 Cookie 的密码会话。开发 token、`/api/v1/dev/*` 与 `DATAFOUNDRY_AUTH_MODE` 已移除。
 
 必要配置：
 
@@ -69,7 +69,7 @@ AUTH_SESSION_SECRET=replace-with-at-least-32-random-characters
 AUTH_PUBLIC_BASE_URL=http://127.0.0.1:3000
 AUTH_REGISTRATION_MODE=open
 AUTH_EMAIL_DELIVERY=test
-AUTH_EMAIL_FROM=DataFoundry <no-reply@example.com>
+AUTH_EMAIL_FROM=AgentVerse <no-reply@example.com>
 ```
 
 `AUTH_REGISTRATION_MODE` 必填（`open` = 开放自助注册，`closed` = 注册返回 `REGISTRATION_CLOSED`）。一键部署默认 `open`；对公网暴露且不接受公开注册时请设为 `closed`。`GET /api/v1/me` 读取当前用户；`GET /api/v1/auth/status` 仅暴露 `registrationEnabled`，不含密钥。

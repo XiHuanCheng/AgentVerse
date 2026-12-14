@@ -1,6 +1,6 @@
 # Quick start
 
-This guide is for first-time DataFoundry deployers. Formal mode has two paths; **both** start the Web workbench with `password` auth (do **not** run `npm run dev`):
+This guide is for first-time AgentVerse deployers. Formal mode has two paths; **both** start the Web workbench with `password` auth (do **not** run `npm run dev`):
 
 | Path | Hosts | Entry |
 | --- | --- | --- |
@@ -22,12 +22,12 @@ Install and run the project in the same environment. On Windows, do not share `n
 `./deploy.sh` does **not** support native Windows / macOS (use manual npm below).
 
 ```bash
-git clone https://github.com/datagallery-lab/datafoundry.git
-cd datafoundry
+git clone https://github.com/XiHuanCheng/AgentVerse.git
+cd AgentVerse
 ./deploy.sh
 ```
 
-On success Web + API keep running in the background (detached process group). Closing the terminal or pressing `Ctrl+C` in `./deploy.sh logs` does **not** stop DataFoundry — use `./deploy.sh stop`. One-click deploy also builds the TUI, but the TUI does **not** stay running with the stack; start it in another terminal when needed (see “Start the TUI” below).
+On success Web + API keep running in the background (detached process group). Closing the terminal or pressing `Ctrl+C` in `./deploy.sh logs` does **not** stop AgentVerse — use `./deploy.sh stop`. One-click deploy also builds the TUI, but the TUI does **not** stay running with the stack; start it in another terminal when needed (see “Start the TUI” below).
 
 Open `http://127.0.0.1:3000/login` (or the Web URL printed by the script if the port differs), register and sign in, create/test/enable an OpenAI-compatible model profile, then go to `/data-tasks`.
 
@@ -72,12 +72,13 @@ To use semantic features, run [DataLink](guides/datalink.md) as a separate servi
 
 | Field | Example |
 | --- | --- |
+| `mcpCategory` | `data` |
 | `serverUrl` | `http://127.0.0.1:8080/mcp` |
 | `apiUrl` | `http://127.0.0.1:8081` |
 | `transport` | `streamable-http` |
 | `toolManifest` | `[{ "name": "datalink_explore" }]` |
 
-Use a name/id containing `datalink` so the DataLink panel can recognize it.
+After saving, open **DataLab → Agent Tools → Data MCP → Data Link graph**. Use a trusted `apiUrl` because graph requests share the authentication settings of this connection.
 
 ## Windows / macOS / other: manual npm deploy
 
@@ -139,7 +140,7 @@ AUTH_SESSION_SECRET=replace-with-at-least-32-random-characters
 AUTH_PUBLIC_BASE_URL=http://127.0.0.1:3000
 AUTH_REGISTRATION_MODE=open
 AUTH_EMAIL_DELIVERY=test
-AUTH_EMAIL_FROM=DataFoundry <no-reply@example.com>
+AUTH_EMAIL_FROM=AgentVerse <no-reply@example.com>
 # SMTP settings can stay empty for now
 ```
 
@@ -160,10 +161,10 @@ Start from the formal-test settings, then change to:
 
 ```bash
 AUTH_SESSION_SECRET=replace-with-at-least-32-random-characters
-AUTH_PUBLIC_BASE_URL=https://datafoundry.example.com
+AUTH_PUBLIC_BASE_URL=https://agentverse.example.com
 AUTH_REGISTRATION_MODE=closed
 AUTH_EMAIL_DELIVERY=smtp
-AUTH_EMAIL_FROM=DataFoundry <no-reply@example.com>
+AUTH_EMAIL_FROM=AgentVerse <no-reply@example.com>
 AUTH_SMTP_HOST=smtp.example.com
 AUTH_SMTP_PORT=587
 AUTH_SMTP_SECURE=false
@@ -171,7 +172,7 @@ AUTH_SMTP_USER=
 AUTH_SMTP_PASSWORD=
 ```
 
-Keep empty public API URLs and `API_PROXY_TARGET`. Put a reverse proxy in front; see [`deploy/nginx.datafoundry.conf.example`](https://github.com/datagallery-lab/datafoundry/blob/main/deploy/nginx.datafoundry.conf.example) — compress static assets; keep `/api/copilotkit` uncompressed and unbuffered for SSE.
+Keep empty public API URLs and `API_PROXY_TARGET`. Put a reverse proxy in front; see [`deploy/nginx.datafoundry.conf.example`](https://github.com/XiHuanCheng/AgentVerse/blob/main/deploy/nginx.datafoundry.conf.example) — compress static assets; keep `/api/copilotkit` uncompressed and unbuffered for SSE.
 
 ### 3. Build and start (same for formal test and real production)
 

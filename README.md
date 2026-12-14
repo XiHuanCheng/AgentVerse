@@ -141,16 +141,10 @@ AgentVerse 把跨境电商团队的日常问答、内容准备和经营分析放
 
 ## 小红书店铺复盘与模拟整改
 
-**演练无需上传报表。** 在「DataLab → 新建数据任务」选择「小红书店铺复盘（演练）」，发出预填问题「帮我看看这家小红书店铺最近有什么问题」。演练需要配置支持工具调用的模型。
+1. **发现问题**　在 DataLab 新建「小红书店铺复盘（演练）」任务并发送问题。Agent 自动对比两周数据，发现访客持平、支付订单下降 20%，生成复盘报告。
+2. **确认整改**　修改并确认报告，让 Agent 模拟替换推广素材，再到「小红书运营 → 商品整改」核对执行回执。全程使用演练数据。
 
-1. **查数据**　模型调用工具读取本地两周样例。支付订单从 200 单降至 160 单，降幅 20%，两周访客数均为 7,000。先核对支付转化，再查具体商品和同期变更。
-2. **改报告**　从「主要产物」打开右侧报告。复盘结论下方紧接「建议行动」，可以修改诊断、整改说明和替换素材，原始指标和来源保留。
-3. **确认版本**　保存并确认当前版本，再执行模拟整改。改版后需要重新确认，重复提交同一版本会返回已有结果。
-4. **查回执**　点击「查看整改任务」进入「小红书运营 → 商品整改」，核对修改前后的素材、确认记录与复验指标。工具只更新本会话的模拟推广计划，不会操作真实店铺或消耗广告预算。
-
-![DataLab 店铺复盘演示，修改报告、确认版本、执行模拟整改并查看回执](docs/assets/readme/datalab-shop-review.gif)
-
-上方为早期 DataLab 桌面端录制的自动播放演示，省略部分模型等待时间。新版的入口和导航见下图。[下载带配乐的 MP4](https://raw.githubusercontent.com/XiHuanCheng/DataLab/main/docs/assets/readme/datalab-shop-review.mp4) · 配乐 [Break Away，Ahjay Stelino / Mixkit](https://mixkit.co/free-stock-music/corporate-music/)
+![AgentVerse 小红书店铺复盘演练，从新建任务到查看整改回执](docs/assets/readme/agentverse-shop-review.gif)
 
 ### 小红书运营工作台
 
@@ -205,8 +199,8 @@ flowchart LR
 需要 Git、npm 和 Node.js 22 或更新版本。桌面端构建使用 Windows x64 和 Node.js 24。
 
 ```bash
-git clone https://github.com/XiHuanCheng/DataLab.git
-cd DataLab
+git clone https://github.com/XiHuanCheng/AgentVerse.git
+cd AgentVerse
 npm install
 ```
 
@@ -281,6 +275,7 @@ Ubuntu 或 Debian 可在仓库根目录运行 `./deploy.sh`。脚本安装依赖
 | `npm run dev` | 启动前端与 API 开发服务 |
 | `npm run build` | 编译 TypeScript 后端和共享包 |
 | `npm run build:web` | 构建生产版网页 |
+| `npm run typecheck:web` | 检查前端应用和测试文件的 TypeScript 类型 |
 | `npm run test:web` | 运行前端测试 |
 | `npx vitest run apps/api/src/agentverse-chat.test.mjs` | 检查通用对话与 DataLab 会话隔离 |
 | `npx vitest run apps/api/src/platform-ops.test.ts apps/api/src/platform-ops-data.test.ts` | 核对指标、四平台工具、版本确认、重复执行、复验与账号隔离 |
@@ -299,6 +294,6 @@ Ubuntu 或 Debian 可在仓库根目录运行 `./deploy.sh`。脚本安装依赖
 
 ## 参与贡献与许可证
 
-欢迎通过 [Issues](https://github.com/XiHuanCheng/DataLab/issues) 提交问题和建议。请附复现步骤、运行环境与脱敏截图。提交代码时同步更新相关测试与文档，详见[贡献指南](CONTRIBUTING.md)。
+欢迎通过 [Issues](https://github.com/XiHuanCheng/AgentVerse/issues) 提交问题和建议。请附复现步骤、运行环境与脱敏截图。提交代码时同步更新相关测试与文档，详见[贡献指南](CONTRIBUTING.md)。
 
 AgentVerse 在 DataLab 基础上演进，源自 [DataFoundry](https://github.com/datagallery-lab/datafoundry)。项目保留上游署名与提交历史，采用 [Apache License 2.0](LICENSE)。感谢 LINUX DO 社区和相关开源项目的贡献。

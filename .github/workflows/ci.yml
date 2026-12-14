@@ -21,7 +21,7 @@ env:
 jobs:
   build-and-web-tests:
     name: Build and Web Tests
-    if: github.repository == 'datagallery-lab/datafoundry'
+    if: github.repository == 'XiHuanCheng/AgentVerse'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -52,9 +52,12 @@ jobs:
       - name: Build Web application
         run: npm run build:web
 
+      - name: Type-check Web and its tests
+        run: npm run typecheck:web
+
   core-smoke-tests:
     name: Core Smoke Tests
-    if: github.repository == 'datagallery-lab/datafoundry'
+    if: github.repository == 'XiHuanCheng/AgentVerse'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -121,7 +124,7 @@ jobs:
 
   native-deploy-smoke:
     name: Native Deploy Smoke
-    if: github.repository == 'datagallery-lab/datafoundry'
+    if: github.repository == 'XiHuanCheng/AgentVerse'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -153,7 +156,7 @@ jobs:
 
   docs:
     name: Docs
-    if: github.repository == 'datagallery-lab/datafoundry'
+    if: github.repository == 'XiHuanCheng/AgentVerse'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

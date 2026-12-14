@@ -36,6 +36,7 @@ if (Test-Path -LiteralPath $msi) { throw "MSI already exists. Choose a different
 
 & $candle -nologo -arch x64 -out $object `
     "-dProductName=$($config.productName)" "-dProductVersion=$($config.version)" `
+    "-dPublisher=$($config.bundle.publisher)" "-dHomepage=$($config.bundle.homepage)" `
     "-dAppIcon=$($icon.FullName)" "-dAppExe=$($exe.FullName)" `
     "-dRuntimeTar=$($archive.FullName)" "-dRuntimeId=$($idFile.FullName)" $template
 if ($LASTEXITCODE -ne 0) { throw "WiX candle failed with exit code $LASTEXITCODE." }

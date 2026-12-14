@@ -2,12 +2,14 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
     <!-- The original per-user package and Tauri's per-machine MSI have separate upgrade families. -->
     <Product Id="*" Name="$(var.ProductName)" Language="1033" Version="$(var.ProductVersion)"
-             Manufacturer="AgentVerse" UpgradeCode="4D873DFA-F1E5-43F7-A3A9-4139739E6915">
+             Manufacturer="$(var.Publisher)" UpgradeCode="4D873DFA-F1E5-43F7-A3A9-4139739E6915">
         <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" />
         <MajorUpgrade DowngradeErrorMessage="A newer version of $(var.ProductName) is already installed." Schedule="afterInstallInitialize" />
         <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
         <Icon Id="AppIcon" SourceFile="$(var.AppIcon)" />
         <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+        <Property Id="ARPURLINFOABOUT" Value="$(var.Homepage)" />
+        <Property Id="ARPHELPLINK" Value="$(var.Homepage)/issues" />
         <Property Id="ARPNOMODIFY" Value="1" />
         <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 

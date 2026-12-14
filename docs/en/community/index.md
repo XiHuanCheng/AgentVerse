@@ -1,6 +1,6 @@
 # Community
 
-DataFoundry is built for teams that want data-agent workflows to be reproducible, governable, and easy to operate. The community space collects the channels and contribution paths for users, integration developers, and scenario partners.
+AgentVerse is built for teams that want data-agent workflows to be reproducible, governable, and easy to operate. The community space collects the channels and contribution paths for users, integration developers, and scenario partners.
 
 <div class="df-grid" markdown>
 
@@ -12,10 +12,10 @@ Report issues, ask integration questions, and propose datasource or workflow nee
 </div>
 
 <div class="df-card" markdown>
-<p class="df-card-title">Community group</p>
-Scan the README QR code to join the community group for product and adoption discussions.
+<p class="df-card-title">Project updates</p>
+Find the latest changes and feature requests for AgentVerse.
 
-[Join from README](https://github.com/datagallery-lab/datafoundry#-community)
+[View the project](https://github.com/XiHuanCheng/AgentVerse)
 </div>
 
 <div class="df-card" markdown>
@@ -47,4 +47,4 @@ Good community contributions usually include:
 
 ## Working principles
 
-DataFoundry docs and examples should make it clear which capabilities are already implemented, which workflows are experimental, and which ideas belong on the roadmap. Community discussions are most useful when they stay evidence-based and reproducible.
+AgentVerse docs and examples should make it clear which capabilities are already implemented, which workflows are experimental, and which ideas belong on the roadmap. Community discussions are most useful when they stay evidence-based and reproducible.

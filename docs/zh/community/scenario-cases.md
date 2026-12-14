@@ -1,6 +1,6 @@
 # 场景案例
 
-场景案例帮助用户理解 DataFoundry 如何处理真实感数据 Agent 任务，包括 schema 检查、只读 SQL、证据追溯和最终经营决策。
+场景案例帮助用户理解 AgentVerse 如何处理真实感数据 Agent 任务，包括 schema 检查、只读 SQL、证据追溯和最终经营决策。
 
 ## 什么是好的案例
 
@@ -16,7 +16,7 @@
 
 ## 如何提交建议
 
-通过 [GitHub issue](https://github.com/datagallery-lab/datafoundry/issues) 提交：
+通过 [GitHub issue](https://github.com/XiHuanCheng/AgentVerse/issues) 提交：
 
 - 案例标题和目标读者。
 - 业务问题或工作流目标。

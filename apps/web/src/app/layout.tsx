@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     default: "AgentVerse",
     template: "%s · AgentVerse",
   },
-  description: "AgentVerse · Enterprise AI workspace",
+  description: "AgentVerse · 跨境电商一站式 AI 工作台",
 };
 
 export default function RootLayout({

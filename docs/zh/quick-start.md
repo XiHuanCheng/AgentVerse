@@ -1,6 +1,6 @@
 # 快速开始
 
-这篇文档面向第一次部署 DataFoundry 的用户。正式态有两条路径，**启动后都是** `password` 认证的 Web 工作台（不要跑 `npm run dev`）：
+这篇文档面向第一次部署 AgentVerse 的用户。正式态有两条路径，**启动后都是** `password` 认证的 Web 工作台（不要跑 `npm run dev`）：
 
 | 路径 | 适用环境 | 入口 |
 | --- | --- | --- |
@@ -22,12 +22,12 @@
 `./deploy.sh` **不支持**原生 Windows / macOS（请改用下文手动 npm）。
 
 ```bash
-git clone https://github.com/datagallery-lab/datafoundry.git
-cd datafoundry
+git clone https://github.com/XiHuanCheng/AgentVerse.git
+cd AgentVerse
 ./deploy.sh
 ```
 
-部署成功后 Web + API 在后台常驻（独立进程组）。关闭终端，或在 `./deploy.sh logs` 中按 `Ctrl+C`，**都不会**停止 DataFoundry——停止请用 `./deploy.sh stop`。一键部署会一并构建 TUI，但 TUI **不会**随 stack 后台常驻；需要时另开终端按成功提示启动（见下文「启动 TUI」）。
+部署成功后 Web + API 在后台常驻（独立进程组）。关闭终端，或在 `./deploy.sh logs` 中按 `Ctrl+C`，**都不会**停止 AgentVerse——停止请用 `./deploy.sh stop`。一键部署会一并构建 TUI，但 TUI **不会**随 stack 后台常驻；需要时另开终端按成功提示启动（见下文「启动 TUI」）。
 
 打开 `http://127.0.0.1:3000/login`（若端口被改过，以脚本打印的 Web 地址为准），注册并登录，在模型配置中创建、测试并启用 OpenAI-compatible Profile，然后进入 `/data-tasks`。
 
@@ -72,12 +72,13 @@ cd datafoundry
 
 | 字段 | 示例 |
 | --- | --- |
+| `mcpCategory` | `data` |
 | `serverUrl` | `http://127.0.0.1:8080/mcp` |
 | `apiUrl` | `http://127.0.0.1:8081` |
 | `transport` | `streamable-http` |
 | `toolManifest` | `[{ "name": "datalink_explore" }]` |
 
-名称/id 包含 `datalink` 即可被 DataLink 面板识别。
+保存后在「DataLab → Agent 工具 → 数据 MCP」中打开「Data Link 关系图谱」。图谱请求沿用连接的身份验证设置，请填写可信的 `apiUrl`。
 
 ## Windows / macOS / 其他：手动 npm 部署
 
@@ -139,7 +140,7 @@ AUTH_SESSION_SECRET=replace-with-at-least-32-random-characters
 AUTH_PUBLIC_BASE_URL=http://127.0.0.1:3000
 AUTH_REGISTRATION_MODE=open
 AUTH_EMAIL_DELIVERY=test
-AUTH_EMAIL_FROM=DataFoundry <no-reply@example.com>
+AUTH_EMAIL_FROM=AgentVerse <no-reply@example.com>
 # smtp 相关可先留空
 ```
 
@@ -160,10 +161,10 @@ API_PROXY_TARGET=http://127.0.0.1:8787
 
 ```bash
 AUTH_SESSION_SECRET=replace-with-at-least-32-random-characters
-AUTH_PUBLIC_BASE_URL=https://datafoundry.example.com
+AUTH_PUBLIC_BASE_URL=https://agentverse.example.com
 AUTH_REGISTRATION_MODE=closed
 AUTH_EMAIL_DELIVERY=smtp
-AUTH_EMAIL_FROM=DataFoundry <no-reply@example.com>
+AUTH_EMAIL_FROM=AgentVerse <no-reply@example.com>
 AUTH_SMTP_HOST=smtp.example.com
 AUTH_SMTP_PORT=587
 AUTH_SMTP_SECURE=false
@@ -171,7 +172,7 @@ AUTH_SMTP_USER=
 AUTH_SMTP_PASSWORD=
 ```
 
-前端保持空公开 API URL + `API_PROXY_TARGET`（同源 BFF + Cookie 会话）。对外入口请用反代，样例见 [`deploy/nginx.datafoundry.conf.example`](https://github.com/datagallery-lab/datafoundry/blob/main/deploy/nginx.datafoundry.conf.example)：静态资源压缩，SSE 路径 `/api/copilotkit` 关闭 gzip 与 `proxy_buffering`。
+前端保持空公开 API URL + `API_PROXY_TARGET`（同源 BFF + Cookie 会话）。对外入口请用反代，样例见 [`deploy/nginx.datafoundry.conf.example`](https://github.com/XiHuanCheng/AgentVerse/blob/main/deploy/nginx.datafoundry.conf.example)：静态资源压缩，SSE 路径 `/api/copilotkit` 关闭 gzip 与 `proxy_buffering`。
 
 ### 3. 构建并启动（正式测试 / 真实生产相同）
 

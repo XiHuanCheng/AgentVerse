@@ -51,7 +51,7 @@
     "chineseShort": "中"
   },
   "sidebar": {
-    "brand": "DataLab",
+    "brand": "AgentVerse · DataLab",
     "sessionCount": "{{count}} 个会话",
     "workspaceResources": "工作区资源",
     "newTask": "新建数据任务",

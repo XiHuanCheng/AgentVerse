@@ -1,6 +1,6 @@
-# DataFoundry Python 后端
+# AgentVerse Python 后端
 
-用 Python（FastAPI）重建 DataFoundry 后端：认证、工作区配置、只读 SQL 执行、审计留痕、以及「自然语言 → SQL → 回答」的最小 Agent 闭环。
+用 Python（FastAPI）重建 AgentVerse 后端：认证、工作区配置、只读 SQL 执行、审计留痕、以及「自然语言 → SQL → 回答」的最小 Agent 闭环。
 
 与现有 TypeScript 后端**并存**，不替换、不共享数据库文件，可并行启动对比。
 

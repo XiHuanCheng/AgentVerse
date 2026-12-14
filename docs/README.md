@@ -1,6 +1,6 @@
 # Documentation source
 
-This directory contains the public documentation source for the DataFoundry GitHub Pages site. The site uses MkDocs Material.
+These are the English and Chinese guides for AgentVerse and its DataLab analytics module. Read them here on GitHub or preview the MkDocs Material site locally.
 
 - Site home: [index.md](index.md)
 - English: [English docs](en/index.md)
@@ -36,9 +36,7 @@ Engineering contracts, historical design notes, and internal documentation with 
 - Do not retain source-sensitive narrative.
 - After doc changes, run `npm run docs:build` and `npm run smoke:docs`.
 
-## Local preview and GitHub Pages
-
-Local preview:
+## Local preview
 
 ```bash
 python -m venv .venv-docs
@@ -48,8 +46,4 @@ npm run docs:dev
 npm run docs:build
 ```
 
-After pushing to `main`, `.github/workflows/docs.yml` publishes the site to GitHub Pages:
-
-`https://datagallery-lab.github.io/datafoundry/`
-
-For private repositories, enable GitHub Pages first (Settings → Pages → Source: **GitHub Actions**), confirm your GitHub plan allows Pages on private repos, and control public visibility in Pages settings.
+For setup instructions and product screenshots, see the [AgentVerse repository guide](../README.md).

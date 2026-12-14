@@ -2,7 +2,7 @@
 
 ## 概述
 
-本次改进为 DataFoundry TUI 添加了类似 OpenCode 的 slash 命令补全弹窗功能。当用户输入 `/` 时，会在输入框上方展开一个详细的命令面板，显示所有可用命令及其描述。
+本次改进为 AgentVerse TUI 添加了类似 OpenCode 的 slash 命令补全弹窗功能。当用户输入 `/` 时，会在输入框上方展开一个详细的命令面板，显示所有可用命令及其描述。
 
 ## 改进前后对比
 
@@ -147,7 +147,7 @@ const availableCommands: Command[] = React.useMemo(() => {
 
 ## 适配说明
 
-由于 DataFoundry TUI 使用 Ink（终端 UI 库），而 OpenCode 使用 SolidJS（Web UI），实现上做了以下适配：
+由于 AgentVerse TUI 使用 Ink（终端 UI 库），而 OpenCode 使用 SolidJS（Web UI），实现上做了以下适配：
 
 1. **布局适配**：
    - Web: 使用 absolute positioning 和 transform

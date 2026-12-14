@@ -1,13 +1,13 @@
 # Contributing
 
-DataFoundry welcomes focused contributions that improve the workbench, docs, examples, connectors, and runtime reliability.
+AgentVerse welcomes focused contributions that improve the workbench, docs, examples, connectors, and runtime reliability.
 
 ## What to contribute
 
 - Product and documentation fixes that make the first-run experience clearer.
 - Reproducible bugs with logs, traces, and screenshots.
 - Datasource or connector improvements with clear setup and validation notes.
-- Scenario cases that show how teams use DataFoundry for real data-agent workflows.
+- Scenario cases that show how teams use AgentVerse for real data-agent workflows.
 - Tests and smoke checks that protect core behavior such as read-only SQL execution, datasource registration, and traceability.
 
 ## Pull request expectations
@@ -20,7 +20,7 @@ Keep pull requests narrow and easy to review:
 4. Call out compatibility, migration, or deployment impact.
 5. Avoid bundling unrelated formatting or refactors.
 
-Read the repository-level [CONTRIBUTING.md](https://github.com/datagallery-lab/datafoundry/blob/main/CONTRIBUTING.md) before opening a pull request.
+Read the repository-level [CONTRIBUTING.md](https://github.com/XiHuanCheng/AgentVerse/blob/main/CONTRIBUTING.md) before opening a pull request.
 
 ## Local validation
 

@@ -586,7 +586,7 @@ function createRealDeps(context) {
       }
       await writeDeploymentState(root, { ...inspection.state, status: "healthy" });
       if (deployLog) await deployLog.finalize();
-      print(`DataFoundry is healthy at ${current.env.AUTH_PUBLIC_BASE_URL}`);
+      print(`AgentVerse is healthy at ${current.env.AUTH_PUBLIC_BASE_URL}`);
       print("Next: open Web, register/login, then create and enable a model profile.");
       print("TUI is built and ready. Start it in another terminal (foreground client, not a background service):");
       print("  ./deploy.sh tui");

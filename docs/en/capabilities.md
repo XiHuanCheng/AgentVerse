@@ -1,6 +1,6 @@
 # Capabilities
 
-This guide helps you evaluate DataFoundry's capability scope. After reading it, you can tell what Web, TUI, and API each support, and which features depend on backend capabilities or external resource configuration.
+This guide helps you evaluate AgentVerse's capability scope. After reading it, you can tell what Web, TUI, and API each support, and which features depend on backend capabilities or external resource configuration.
 
 Status is based on current code:
 
@@ -29,7 +29,7 @@ Status is based on current code:
 | Concurrent sessions and queued prompts | Ready to try | One active terminal flow | Ready to try | Start runs in separate sessions; submit another prompt during an active Web run. |
 | Checkpoint branches | Ready to try | No branch controls | Ready to try | Re-ask from an earlier turn or `POST /api/v1/sessions/:id/branches`. |
 | Evidence references | Ready to try | No selection UI | Ready to try | Reference an output or selection and inspect `evidenceRefs` diagnostics. |
-| Data Link graph | Requires configuration | No graph view | Requires configuration | Configure a compatible Data Link MCP server, then open **Data Link**. |
+| Data Link graph | Requires configuration | No graph view | Requires configuration | Configure a graph API in **DataLab → Agent Tools → Data MCP**, then open **Data Link graph**. |
 | User identity | Password login / register screens | Uses backend session identity | Ready to try | `GET /api/v1/me`, `/api/v1/auth/*`. |
 | Workspace files | Upload, view, download, delete, reuse | Use enabled files via run_config | Capability-controlled | `files`, `GET/POST /api/v1/files`, `POST /api/v1/files/:id/promote`. |
 | Chat attachments | Ready to try | No attachment upload command | Capability-controlled | `chat.fileUpload`, `POST /api/v1/chat/uploads`. |

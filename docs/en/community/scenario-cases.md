@@ -1,6 +1,6 @@
 # Scenario cases
 
-Scenario cases help users understand how DataFoundry handles realistic data-agent tasks across schema inspection, read-only SQL, trace evidence, and final operating decisions.
+Scenario cases help users understand how AgentVerse handles realistic data-agent tasks across schema inspection, read-only SQL, trace evidence, and final operating decisions.
 
 ## What makes a good case
 
@@ -16,7 +16,7 @@ The [DTC growth operating review](../examples/dtc-growth-demo.md) is the current
 
 ## How to propose one
 
-Open a [GitHub issue](https://github.com/datagallery-lab/datafoundry/issues) with:
+Open a [GitHub issue](https://github.com/XiHuanCheng/AgentVerse/issues) with:
 
 - Case title and target audience.
 - Business question or workflow goal.

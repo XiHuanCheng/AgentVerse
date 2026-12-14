@@ -1,6 +1,6 @@
 # DataLink semantic service
 
-DataLink is an optional semantic graph service for DataFoundry. It connects schemas and profiles to business concepts, entities, join paths, and confidence-scored relationships. The implementation is included under `services/datalink`, but it runs as a separate Python service.
+DataLink is an optional semantic graph service for AgentVerse. It connects schemas and profiles to business concepts, entities, join paths, and confidence-scored relationships. The implementation is included under `services/datalink`, but it runs as a separate Python service.
 
 ## Runtime topology
 
@@ -9,7 +9,7 @@ DataLink is an optional semantic graph service for DataFoundry. It connects sche
 | DataLink MCP | `http://127.0.0.1:8080/mcp` | Exposes `datalink_explore` for agent grounding |
 | DataLink REST | `http://127.0.0.1:8081` | Graph management and visualization API |
 
-DataFoundry's Web and API processes remain unchanged. DataLink is not started by `deploy.sh` or `npm run start`; start it separately when semantic grounding is needed.
+AgentVerse's Web and API processes remain unchanged. DataLink is not started by `deploy.sh` or `npm run start`; start it separately when semantic grounding is needed.
 
 ## Install and start
 
@@ -30,18 +30,19 @@ uv run datalink api --port 8081
 
 The service README contains provider examples and CLI commands for building and exploring a graph.
 
-## Connect it in DataFoundry
+## Connect it in AgentVerse
 
-In the Web workbench, open MCP settings and add an external server with:
+Open **DataLab → Agent Tools → Data MCP** to add a connection. These values assume that both services run locally.
 
 | Field | Example |
 | --- | --- |
+| `mcpCategory` | `data` |
 | `serverUrl` | `http://127.0.0.1:8080/mcp` |
 | `apiUrl` | `http://127.0.0.1:8081` |
 | `transport` | `streamable-http` |
 | `toolManifest` | `[{ "name": "datalink_explore" }]` |
 
-Use a name or id containing `datalink` so the DataLink panel recognizes the server.
+After saving, open **DataLab → Agent Tools → Data MCP → Data Link graph**. Use a trusted `apiUrl` because graph requests share the authentication settings of this connection.
 
 ## Verify
 

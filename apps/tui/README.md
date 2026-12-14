@@ -1,6 +1,6 @@
-# DataFoundry TUI (`@datafoundry/tui`)
+# AgentVerse TUI (`@datafoundry/tui`)
 
-Terminal interface for the datafoundry monorepo.
+Terminal interface for AgentVerse. The original `datafoundry-tui` command remains available alongside `agentverse-tui`.
 
 - **User guide:** [TUI 指南](../../docs/zh/guides/tui.md)
 - **Quick start:** [快速开始](../../docs/zh/quick-start.md)

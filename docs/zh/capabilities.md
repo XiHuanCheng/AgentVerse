@@ -1,6 +1,6 @@
 # 能力全览
 
-这篇文档面向评估 DataFoundry 能力范围的用户。读完后，你可以判断 Web、TUI 和 API 分别能做什么，以及哪些能力受后端 capability 或外部资源配置影响。
+这篇文档面向评估 AgentVerse 能力范围的用户。读完后，你可以判断 Web、TUI 和 API 分别能做什么，以及哪些能力受后端 capability 或外部资源配置影响。
 
 状态判断以当前代码为准：
 
@@ -29,7 +29,7 @@
 | 并发会话与提问队列 | 可直接试用 | 单个活跃终端流 | 可直接试用 | 在不同会话启动 run；Web run 执行中再提交问题。 |
 | Checkpoint 分支 | 可直接试用 | 无分支控件 | 可直接试用 | 从早期问题重问，或 `POST /api/v1/sessions/:id/branches`。 |
 | 证据引用 | 可直接试用 | 无选区 UI | 可直接试用 | 引用完整产出或选区，查看 `evidenceRefs` 诊断。 |
-| Data Link 图 | 需要配置 | 无图形视图 | 需要配置 | 配置兼容的 Data Link MCP Server，再打开「Data Link」。 |
+| Data Link 图 | 需要配置 | 无图形视图 | 需要配置 | 在「DataLab → Agent 工具 → 数据 MCP」配置图谱 API，打开「Data Link 关系图谱」。 |
 | 用户身份 | 密码登录 / 注册界面 | 使用后端会话身份 | 可直接试用 | `GET /api/v1/me`、`/api/v1/auth/*`。 |
 | 工作区文件 | 可上传、查看、下载、删除、复用 | 通过 run_config 使用已启用文件 | 受 capability 控制 | `files`、`GET/POST /api/v1/files`、`POST /api/v1/files/:id/promote`。 |
 | 对话附件 | 可直接试用 | 不提供附件上传命令 | 受 capability 控制 | `chat.fileUpload`，`POST /api/v1/chat/uploads`。 |

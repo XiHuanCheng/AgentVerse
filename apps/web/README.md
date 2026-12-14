@@ -1,16 +1,17 @@
-# Data Task UI (`@datafoundry/web`)
+# AgentVerse Web
 
-Next.js data-task workspace in the datafoundry monorepo.
+The Next.js frontend for the AgentVerse cross-border commerce workspace. The home page opens general chat. DataLab contains data analysis, store operations and data chat history.
 
-- **User guide:** [Web 工作台指南](../../docs/zh/guides/web-workbench.md)
-- **Quick start:** [快速开始](../../docs/zh/quick-start.md)
+## Local development
 
-From the repository root:
+Follow the [repository setup guide](../../README.md) to install dependencies and configure `.env` and `apps/web/.env.local`. From the repository root, start the web app and API together.
 
 ```bash
-npm install
-cp apps/web/.env.example apps/web/.env.local
-npm run dev:web
+npm run dev
 ```
 
-Open <http://localhost:3000/data-tasks>.
+If the API is already running, use `npm run dev:web` to start only the frontend. The development server proxies API requests to `API_PROXY_TARGET`.
+
+Open [AgentVerse](http://127.0.0.1:3000/) or go directly to [DataLab](http://127.0.0.1:3000/data-tasks). Use the same host configured in `AUTH_PUBLIC_BASE_URL`.
+
+[Web 工作台指南](../../docs/zh/guides/web-workbench.md) · [快速开始](../../docs/zh/quick-start.md)

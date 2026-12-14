@@ -1,6 +1,6 @@
-# DataFoundry Documentation
+# AgentVerse Documentation
 
-DataFoundry is an AI workbench for data analysis. It brings natural-language questions, data source management, read-only SQL execution, analysis traceability, and result delivery into a single workflow—so you can move through exploratory data analysis faster.
+AgentVerse is a workspace for cross-border ecommerce teams. Start a general conversation on the home screen or open DataLab for analytics, simulated store operations and Xiaohongshu workflows. These guides cover setup, data connections and how to check the results of an analysis.
 
 These docs are for product trials, customer demos, open-source visitors, and integration developers. Public documentation is available in English and Chinese.
 

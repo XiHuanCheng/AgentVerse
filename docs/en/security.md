@@ -60,7 +60,7 @@ When creating resources through REST API, put credentials in resource configurat
 
 ## Identity and sessions
 
-DataFoundry only supports cookie-based password sessions. Dev tokens, `/api/v1/dev/*`, and `DATAFOUNDRY_AUTH_MODE` are removed.
+AgentVerse only supports cookie-based password sessions. Dev tokens, `/api/v1/dev/*`, and `DATAFOUNDRY_AUTH_MODE` are removed.
 
 Required settings:
 
@@ -69,7 +69,7 @@ AUTH_SESSION_SECRET=replace-with-at-least-32-random-characters
 AUTH_PUBLIC_BASE_URL=http://127.0.0.1:3000
 AUTH_REGISTRATION_MODE=open
 AUTH_EMAIL_DELIVERY=test
-AUTH_EMAIL_FROM=DataFoundry <no-reply@example.com>
+AUTH_EMAIL_FROM=AgentVerse <no-reply@example.com>
 ```
 
 `AUTH_REGISTRATION_MODE` is required (`open` = self-register, `closed` = reject register with `REGISTRATION_CLOSED`). Deploy defaults to `open` for formal local/test; set `closed` for internet-facing installs that should not accept public signup. `GET /api/v1/me` returns the current user; `GET /api/v1/auth/status` exposes `registrationEnabled` without secrets.

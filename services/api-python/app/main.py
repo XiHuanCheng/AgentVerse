@@ -24,9 +24,9 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="DataFoundry Python API",
+    title="AgentVerse Python API",
     version="0.1.0",
-    description="Python rewrite of the DataFoundry backend: auth, workspace config, read-only SQL, audit.",
+    description="Python rewrite of the AgentVerse backend: auth, workspace config, read-only SQL, audit.",
     lifespan=lifespan,
 )
 

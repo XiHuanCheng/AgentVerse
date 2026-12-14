@@ -370,7 +370,7 @@ export const exitCommand: Command = {
   execute: async () => {
     return {
       success: true,
-      message: 'Exiting DataFoundry TUI.',
+      message: 'Exiting AgentVerse TUI.',
       data: { action: 'exit_application' },
     };
   },

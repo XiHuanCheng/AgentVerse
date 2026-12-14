@@ -1,5 +1,7 @@
 # AgentVerse Windows 工作台
 
+[项目主页](https://github.com/XiHuanCheng/AgentVerse) · [问题反馈](https://github.com/XiHuanCheng/AgentVerse/issues)
+
 Tauri 2 提供可拖动、缩放的无边框桌面窗口，Next.js 页面和 TypeScript API 在本机运行。启动后进入 AgentVerse 首页，原有数据任务在 DataLab 中继续使用，旧链接 `/data-tasks` 仍可直达。桌面工作区沿用原有账号、会话和模型配置。
 
 首页的「新对话」使用工作区模型。通用会话与 DataLab 数据任务分别保存，首页不调用 DataLab 数据工具。AgentPlane、智能导购助手、内容营销 Agent、BizPilot 提供标明示例数据的交互预览。预览中的切换与筛选只在本地生效。
@@ -38,7 +40,13 @@ Tauri 2 提供可拖动、缩放的无边框桌面窗口，Next.js 页面和 Typ
 
 ## 开发
 
-准备 Windows x64、Node.js 24 x64、Rust MSVC 工具链、Visual Studio C++ 生成工具和 WebView2。首次在仓库根目录执行 `npm install`。
+准备 Windows x64、Node.js 24 x64、Rust MSVC 工具链、Visual Studio C++ 生成工具和 WebView2。首次获取代码时运行以下命令。
+
+```powershell
+git clone https://github.com/XiHuanCheng/AgentVerse.git
+Set-Location AgentVerse
+npm install
+```
 
 在仓库根目录运行 Web 和 API。
 

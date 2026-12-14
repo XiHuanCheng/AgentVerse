@@ -1,6 +1,6 @@
 # Product overview
 
-DataFoundry is a local-first data analysis workbench. An AI agent connects the full flow from asking questions, understanding data, running read-only queries, explaining results, to preserving deliverables.
+AgentVerse is a workspace for cross-border ecommerce teams. Start a general conversation on the home screen or open DataLab for analytics, simulated store operations and Xiaohongshu workflows. These guides cover setup, data connections and how to check the results of an analysis.
 
 It fits teams that need to understand data quickly, validate metrics, and explore business questions. Users describe problems in natural language; the agent inspects table structure, generates and runs read-only SQL, and surfaces the analysis process and results.
 
@@ -13,7 +13,7 @@ Common friction in traditional data analysis:
 - Opaque analysis processes that make conclusions hard to trust.
 - Results scattered across chat, SQL, tables, and screenshots, making review and export difficult.
 
-DataFoundry puts these steps in one workbench: the user asks a question, the agent understands the data structure, runs queries within read-only boundaries, and shows tool calls, SQL, result tables, charts, or reports as traceable outputs.
+AgentVerse puts these steps in one workbench: the user asks a question, the agent understands the data structure, runs queries within read-only boundaries, and shows tool calls, SQL, result tables, charts, or reports as traceable outputs.
 
 ## Core workflow
 
@@ -28,10 +28,11 @@ Choose data source and model
 
 ## Entry points
 
-DataFoundry currently offers two main entry points:
+Choose how you want to use AgentVerse.
 
 | Entry | Best for | Notes |
 | --- | --- | --- |
+| Windows desktop | Daily operations and demos | Run the workspace locally and open DataLab to create data tasks and try store simulations. |
 | Web workbench | Product trials, customer demos, daily analysis | Three-column UI suited for trace, outputs, and multi-task sessions. |
 | TUI | Terminal users, remote environments, script-friendly workflows | Chat, configuration, stats, and export inside the command line. |
 
@@ -39,7 +40,7 @@ The backend also exposes REST API and CopilotKit / AG-UI runtime endpoints for W
 
 ## Capability boundaries
 
-DataFoundry emphasizes data safety and traceability by default:
+AgentVerse emphasizes data safety and traceability by default:
 
 - Data queries run through controlled tools; there is no arbitrary SQL REST passthrough.
 - The agent must inspect table structure before executing SQL.
