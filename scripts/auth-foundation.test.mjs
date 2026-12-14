@@ -41,8 +41,9 @@ const FORMAL_HTTP_AUTH_TARGETS = [
   "verify-token-usage-display.mjs"
 ];
 
-// Deploy HTTP scripts are classified when present (Plan B). Do not require them on main-only trees.
+// These scripts only probe public health endpoints when present.
 const PUBLIC_HTTP_TARGETS = [
+  "python-api-supervisor.mjs", // GET /health on the optional Python sidecar
   "deploy/health.mjs",
   "deploy/smoke-native-deploy.mjs"
 ].filter((relativePath) => {
