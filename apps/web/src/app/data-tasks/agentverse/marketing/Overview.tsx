@@ -1,5 +1,6 @@
 import { ArrowRight, BadgeCheck, ChevronRight, CircleAlert, Layers, Loader, PackageOpen, Sparkles, TriangleAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { channelLabel } from "./data";
 import type { Workspace } from "./types";
 import type { Route } from "./Marketing";
 import css from "./marketing.module.css";
@@ -39,7 +40,7 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
           return <article key={s.id} className={css.feature}>
             <button type="button" className={css.photo} onClick={() => go({tab:"listings",id:s.id})}
               aria-label={t("查看策略", "Strategy for ") + p.name}>
-              <img alt={p.name} src={p.imageUrl}/><span>{s.market} · {s.channel}</span>
+              <img alt={p.name} src={p.imageUrl}/><span>{s.market} · {channelLabel(s.channel, t)}</span>
             </button>
             <div>
               <h3>{p.name}</h3>
@@ -58,7 +59,7 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
         <header className={css.heading}><h2><Layers size={17}/>{t("最近生成任务", "Recent tasks")}</h2>{more("tasks")}</header>
         {tasks.slice(0,4).map(job => <button type="button" className={css.row} key={job.id} onClick={() => go({ tab:"tasks", id:job.id })}>
           <img alt="" src={product(job.draft.productId).imageUrl} />
-          <div><strong>{job.title}</strong><small>{job.draft.channel}</small></div>
+          <div><strong>{job.title}</strong><small>{channelLabel(job.draft.channel, t)}</small></div>
           {job.status === "running" && <progress value={job.progress} max={100} />}
           <span data-status={job.status}>{labels[job.status]}{job.status === "running" && " " + job.progress + "%"}</span>
           <ChevronRight size={14}/>
@@ -69,7 +70,7 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
         {open.slice(0,4).map(a => {
           const s = strategies.find(s => s.id === a.strategyId)!;
           return <button type="button" className={css.row} key={a.id} onClick={() => go({tab:"alerts", id:a.id})}>
-            <i data-level={a.level}/><div><strong>{a.title}</strong><small>{product(s.productId).name} · {s.channel}</small></div>
+            <i data-level={a.level}/><div><strong>{a.title}</strong><small>{product(s.productId).name} · {channelLabel(s.channel, t)}</small></div>
             <span data-status={a.level}>{a.level === "high" ? t("高风险", "High") : t("中风险", "Medium")}</span><ChevronRight size={14}/>
           </button>;
         })}

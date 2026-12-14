@@ -1,7 +1,7 @@
-import { catalog, channels, localizedCopy, recommendations, trafficAlert, warnings } from "./data";
+import { catalog, localizedCopy, productChannels, recommendations, trafficAlert, warnings } from "./data";
 import { makeDraft, variantLabel } from "./draft";
 import { imageOutput } from "./imageOutput";
-import type { Alert, Asset, Draft, Example, Language, Product, Strategy, Task, Translate } from "./types";
+import type { Alert, Asset, Draft, Language, Product, Strategy, Task, Translate } from "./types";
 
 type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & { outcome?: "done" | "failed" };
 type ListingEdit = Partial<Pick<Strategy, "stage" | "assetIds" | "channel" | "point" | "offer" | "price" | "language">> & { alertId?: string };
@@ -13,15 +13,15 @@ export interface Demo {
   draft?: Draft;
 }
 const languages: Language[] = ["ja", "th", "vi", "en"];
-// One curated video per product. The case labels describe simulated inspiration, not real analytics.
-type Template = [style: string, video: "lifestyle" | "feature" | "animate" | "showcase", example: Example];
+// Each sample has a home style and a video format.
+type Template = [style: string, video: "lifestyle" | "feature" | "animate" | "showcase"];
 const templates: Record<string, Template> = {
-  rug: ["warm", "lifestyle", "rednote"], bath: ["minimal", "feature", "douyin"],
-  oak: ["natural", "showcase", "brand"], entry: ["natural", "animate", "trend"],
-  sofa: ["warm", "animate", "rednote"], pillow: ["warm", "feature", "trend"],
-  night: ["natural", "lifestyle", "brand"], runner: ["minimal", "feature", "douyin"],
-  chair: ["minimal", "animate", "douyin"], jute: ["natural", "showcase", "brand"],
-  vase: ["minimal", "lifestyle", "rednote"], throw: ["warm", "showcase", "trend"],
+  rug: ["warm", "lifestyle"], bath: ["minimal", "feature"],
+  oak: ["natural", "showcase"], entry: ["natural", "animate"],
+  sofa: ["warm", "animate"], pillow: ["warm", "feature"],
+  night: ["natural", "lifestyle"], runner: ["minimal", "feature"],
+  chair: ["minimal", "animate"], jute: ["natural", "showcase"],
+  vase: ["minimal", "lifestyle"], throw: ["warm", "showcase"],
 };
 
 // These six already-approved seed jobs are existing catalog items, not extra copies.
@@ -45,13 +45,12 @@ function assetFor(product: Product, d: Draft, id: string, t: Translate): Asset {
 function gallery(products: Product[], t: Translate): Asset[] {
   const assets: Asset[] = [];
   products.forEach((p, i) => {
-    const [style, video, example] = templates[p.id];
-    const channel = channels[i % channels.length];
+    const [style, video] = templates[p.id];
+    const channel = productChannels[p.id];
     const language = languages[i % languages.length];
     const add = (id: string, input: Partial<Draft>) => {
       const draft = makeDraft(p, { style, channel, language, ...input }, t);
-      const asset = assetFor(p, draft, id, t);
-      assets.push({ ...asset, example });
+      assets.push(assetFor(p, draft, id, t));
     };
     add("video-" + p.id, { kind: "video", variant: video, referenceId: "scene-" + p.id });
     add("copy-" + p.id, { kind: "copy", variant: ["points", "description", "title"][i % 3] });
@@ -63,7 +62,7 @@ function gallery(products: Product[], t: Translate): Asset[] {
       add("poster-" + p.id + "-" + locale, { variant: "poster", language: locale });
     });
     if (i < 3) {
-      const clip = makeDraft(p, { kind: "video", style, channel: "TikTok", language }, t);
+      const clip = makeDraft(p, { kind: "video", style, channel: ["小红书", "TikTok", "Shopee"][i], language }, t);
       assets.push({ ...assetFor(p, clip, "clip-" + p.id, t), draft: undefined, kind: "clip",
         title: p.name + " · " + t("直播高光", "Live highlights"), clipStart: [42, 148, 286][i],
         prompt: [t("近景展示高低绒纹与踩踏回弹。", "Close-up on sculpted pile and bounce."),
@@ -79,7 +78,7 @@ export function seed(now: number, t: Translate): Demo {
   const jobs: Job[] = products.map((p, i) => {
     const kind = (["image", "video", "copy", "image", "video"] as const)[i % 5];
     const variant = i === 3 ? "poster" : i === 8 ? "detail" : i === 10 ? "poster" : undefined;
-    const draft = makeDraft(p, { kind, variant, style: templates[p.id][0], channel: channels[i % 6], language: languages[i % 4] }, t);
+    const draft = makeDraft(p, { kind, variant, style: templates[p.id][0], channel: productChannels[p.id], language: languages[i % languages.length] }, t);
     return {
       id: "RH-" + (1268 - i), draft, retries: 0,
       created: now - [22000, 26000, 210000, 370000, 440000, 620000, 720000, 820000, 920000, 970000, 1180000, 1380000][i],
@@ -111,6 +110,15 @@ export function loadDemo(key: string, t: Translate): Demo {
         for (const draft of [state.draft, ...state.jobs.map(j => j.draft)]) {
           if (draft?.referenceId) draft.referenceId = canonicalId(draft.referenceId);
         }
+        // Update only untouched demo jobs. Authored drafts and retries keep their original platform.
+        for (const job of state.jobs) {
+          const productId = job.draft.productId;
+          if (job.retries === 0 && /^RH-12(5[7-9]|6[0-8])$/.test(job.id)
+            && job.draft.channel !== productChannels[productId]) {
+            const product = catalog(t).find(p => p.id === productId)!;
+            job.draft = makeDraft(product, { ...job.draft, channel: productChannels[productId], prompt: undefined }, t);
+          }
+        }
         return state;
       }
     }
@@ -134,10 +142,6 @@ export function present(state: Demo, t: Translate) {
   });
   const samples = gallery(products, t);
   const assets = tasks.filter(job => job.outcome === "done" && !seedOutputs.has(job.id)).map(job => job.result);
-  for (const asset of assets) {
-    const reference = samples.find(a => a.id === asset.draft?.referenceId);
-    if (reference) asset.example = reference.example;
-  }
   assets.push(...samples);
   const strategies = recommendations(products, t).map(s => ({ ...s, ...state.changes[s.id] }));
   const alerts = warnings(t);

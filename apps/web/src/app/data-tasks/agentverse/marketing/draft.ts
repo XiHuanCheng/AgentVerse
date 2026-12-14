@@ -1,4 +1,4 @@
-import { channels, languageLabel, localizedCopy } from "./data";
+import { channelLabel, channels, languageLabel, localizedCopy, productChannels } from "./data";
 import type { Draft, Kind, Language, Product, Shot, Translate } from "./types";
 
 export const variants: Record<Kind, string[]> = {
@@ -66,7 +66,8 @@ function storyboard(product: Product, language: Language, variant: string, direc
 export function makeDraft(product: Product, input: Partial<Draft>, t: Translate): Draft {
   const kind = input.kind ?? "image";
   const language = input.language ?? "ja";
-  const channel = input.channel ?? channels[0];
+  const channel = input.channel ?? productChannels[product.id] ?? channels[0];
+  const platform = channelLabel(channel, t);
   const variant = input.variant && variants[kind].includes(input.variant) ? input.variant : defaults[kind];
   const options = styles(t);
   const style = options.find(option => option.key === input.style) ?? options[0];
@@ -75,10 +76,10 @@ export function makeDraft(product: Product, input: Partial<Draft>, t: Translate)
   const name = product.name;
   const point = product.sellingPoint;
   const brief = kind === "copy"
-    ? t(`为 ${channel} 撰写${target}${label}，介绍${name}。围绕“${point}”说明使用体验，语气自然，避免夸大。`,
-        `Write a ${target} ${label.toLowerCase()} for ${name} on ${channel}. Describe the experience of ${point} in a natural, factual tone.`)
-    : t(`为 ${channel} 制作${name}的${label}，突出${point}。保持商品原色和比例。`,
-        `Create a ${label.toLowerCase()} for ${name} on ${channel}. Highlight ${point}. Preserve true color and proportions.`)
+    ? t(`为 ${platform} 撰写${target}${label}，介绍${name}。围绕“${point}”说明使用体验，语气自然，避免夸大。`,
+        `Write a ${target} ${label.toLowerCase()} for ${name} on ${platform}. Describe the experience of ${point} in a natural, factual tone.`)
+    : t(`为 ${platform} 制作${name}的${label}，突出${point}。保持商品原色和比例。`,
+        `Create a ${label.toLowerCase()} for ${name} on ${platform}. Highlight ${point}. Preserve true color and proportions.`)
       + (variant === "white" ? t("纯白背景，商品居中，保留自然投影。", " Center the product against white with a natural shadow.")
         : t(`${style.direction}。`, ` ${style.direction}.`));
   return {

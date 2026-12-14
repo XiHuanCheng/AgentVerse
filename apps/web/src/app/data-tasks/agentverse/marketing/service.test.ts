@@ -86,20 +86,57 @@ it("contains every product photo, detail, localized poster, video and copy with 
   }
 });
 
+it("uses the same six platform identifiers in the Chinese and English libraries", () => {
+  const platforms = ["小红书", "TikTok", "Amazon", "Shopify", "Temu", "Shopee"];
+  const state = seed(now, zh);
+  const { assets } = present(state, zh);
+  expect(assets.filter(a => a.kind === "clip").map(a => a.channel).sort()).toEqual(["小红书", "TikTok", "Shopee"].sort());
+  const localized = new Map(present(state, en).assets.map(a => [a.id, a.channel]));
+  for (const asset of assets) {
+    expect(platforms).toContain(asset.channel);
+    expect(localized.get(asset.id)).toBe(asset.channel);
+    if (asset.draft) expect(asset.draft.channel).toBe(asset.channel);
+  }
+  for (const channel of platforms) {
+    const matches = assets.filter(a => a.channel === channel);
+    expect(matches.filter(a => a.kind === "video"), channel).toHaveLength(2);
+    expect(matches.filter(a => a.kind === "product" || a.kind === "scene"), channel).toHaveLength(14);
+    expect(matches.filter(a => a.kind === "copy"), channel).toHaveLength(2);
+  }
+});
+
+it("updates legacy demo platforms without rewriting custom jobs, retries or an active draft", () => {
+  const key = storageKey("legacy-platforms");
+  const authored = draft("rug", { channel: "Instagram", prompt: "用户自定义文案" });
+  const state = enqueue(seed(now, zh), authored, "custom", now);
+  const untouched = state.jobs.find(job => job.id === "RH-1268")!;
+  untouched.draft = draft("rug", { channel: "Instagram" });
+  const retried = state.jobs.find(job => job.id === "RH-1264")!;
+  retried.retries = 1;
+  retried.draft = draft("sofa", { kind: "video", channel: "SHEIN", prompt: "保留重试提示词" });
+  localStorage.setItem(key, JSON.stringify(state));
+  const loaded = loadDemo(key, zh);
+  expect(loaded.jobs.find(job => job.id === untouched.id)?.draft.channel).toBe("Amazon");
+  expect(loaded.jobs.find(job => job.id === retried.id)?.draft).toEqual(retried.draft);
+  expect(loaded.jobs.find(job => job.id === "custom")?.draft).toEqual(authored);
+  expect(loaded.draft).toEqual(authored);
+});
+
 it("adds each newly approved output once even when it reuses a sample file", () => {
   let state = seed(now, zh);
   for (const [kind, variant] of [["image", "poster"], ["video", "feature"], ["copy", "points"]] as const) {
     const before = present(state, zh).assets;
     const id = "fresh-" + kind;
-    const input = draft("rug", { kind, variant, language: "vi" });
+    const input = draft("rug", { kind, variant, language: "vi", channel: "Shopify", referenceId: "scene-rug" });
     state = enqueue(state, input, id, now);
     expect(present(state, zh).assets).toHaveLength(before.length);
     state = approve(state, id, now + state.jobs[0].duration);
     const after = present(state, zh).assets;
     expect(after).toHaveLength(before.length + 1);
     expect(after.filter(a => a.id === "asset-" + id)).toEqual([
-      expect.objectContaining({ productId: "rug", draft: expect.objectContaining({ kind, variant, language: "vi" }) }),
+      expect.objectContaining({ productId: "rug", channel: "Shopify", draft: expect.objectContaining({ kind, variant, language: "vi" }) }),
     ]);
+    expect(after.find(a => a.id === "scene-rug")?.channel).toBe("Amazon");
     expect(approve(state, id, now + 10000)).toBe(state);
   }
 });

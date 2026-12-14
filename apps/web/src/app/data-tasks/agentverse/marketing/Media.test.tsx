@@ -32,6 +32,10 @@ const w = {
   redo: vi.fn(), retry: vi.fn(),
 } as unknown as Workspace;
 const close = vi.fn();
+const platforms = [
+  ["小红书", "小红书"], ["TK", "TikTok"], ["亚马逊", "Amazon"],
+  ["Shopify", "Shopify"], ["Temu", "Temu"], ["虾皮", "Shopee"],
+] as const;
 let root: Root;
 let host: HTMLDivElement;
 
@@ -104,7 +108,9 @@ it("starts with videos, keeps the four libraries separate and exposes the filter
   expect(cards()).toHaveLength(12);
   expect(options("视频类型").map(b => b.textContent)).toEqual(["全部", "种草内容", "转化口播", "爆款复刻", "投放素材"]);
   expect(options("商品类型").map(b => b.textContent)).toEqual(["全部", "家具", "家居用品", "地毯", "地垫"]);
-  expect(options("爆款案例").map(b => b.textContent)).toEqual(["全部", "抖音爆款", "小红书爆款", "品牌案例", "热点复刻"]);
+  expect(options("投放平台").map(b => b.textContent)).toEqual(["全部", ...platforms.map(([name]) => name)]);
+  expect(host.querySelector('[aria-label="爆款案例"]')).toBeNull();
+  expect([...host.querySelectorAll("select")].map(node => node.getAttribute("aria-label"))).toEqual(["文案语言"]);
   for (const row of ["家居风格", "适用场景"]) expect(options(row).length).toBeGreaterThan(1);
   filter("视频类型", "种草内容");
   expect(cards().length).toBeGreaterThan(0);
@@ -149,28 +155,63 @@ it("combines product, scene and search, then clears an empty result within the c
   expect(cards()).toHaveLength(84);
 });
 
-it("intersects home style, campaign, channel and language even when filter rows are collapsed", () => {
+it("filters each section by platform and clears the platform on section changes", () => {
+  const workspace = gallery();
+  act(() => root.render(<Assets w={workspace} close={close} />));
+  for (const [section, count] of [["视频素材", 2], ["图片素材", 14], ["营销文案", 2], ["直播切片", 0]] as const) {
+    click(section);
+    expect(options("投放平台")[0].getAttribute("aria-pressed")).toBe("true");
+    for (const [name, channel] of platforms) {
+      filter("投放平台", name);
+      const expected = section === "直播切片"
+        ? workspace.assets.filter(asset => asset.kind === "clip" && asset.channel === channel).length : count;
+      expect(cards(), section + " / " + name).toHaveLength(expected);
+    }
+  }
+  filter("投放平台", "全部");
+  expect(cards()).toHaveLength(3);
+});
+
+it.each(["zh", "en"])("finds the same videos by label and platform aliases in the %s interface", locale => {
+  const workspace = { ...gallery(), t: locale === "zh" ? w.t : (_: string, en: string) => en };
+  const sources = () => cards().map(card => card.querySelector("img")?.getAttribute("src")).sort();
+  act(() => root.render(<Assets w={workspace} close={close} />));
+  for (const [label, channel] of platforms) {
+    const expected = workspace.assets.filter(a => a.kind === "video" && a.channel === channel).map(a => a.poster).sort();
+    const english = channel === "小红书" ? "RedNote" : channel;
+    const platform = workspace.t("投放平台", "Platform");
+    filter(platform, workspace.t(label, english));
+    expect(sources()).toEqual(expected);
+    filter(platform, workspace.t("全部", "All"));
+    search(label);
+    expect(sources()).toEqual(expected);
+    search(" " + english.toLowerCase() + " ");
+    expect(sources()).toEqual(expected);
+    search("");
+  }
+});
+
+it("intersects home style, platform and language even when filter rows are collapsed", () => {
   act(() => root.render(<Assets w={gallery()} close={close} />));
   click("图片素材");
   filter("图片类型", "营销海报");
   filter("家居风格", "奶油暖调");
   expect(cards()).toHaveLength(16);
-  filter("爆款案例", "小红书爆款");
-  expect(cards()).toHaveLength(8);
+  filter("投放平台", "亚马逊");
+  expect(cards()).toHaveLength(4);
   click("收起筛选");
   expect(host.querySelector('[aria-label="家居风格"]')).toBeNull();
-  selectFilter("投放渠道", "Instagram");
-  expect(cards()).toHaveLength(4);
   selectFilter("文案语言", "th");
   expect(cards()).toHaveLength(1);
   expect(cards()[0].querySelector("img")?.getAttribute("src")).toBe("/marketing/rug-poster-th.webp");
   click("展开筛选");
-  expect(options("爆款案例").find(item => item.getAttribute("aria-pressed") === "true")?.textContent).toBe("小红书爆款");
-  selectFilter("投放渠道", "TikTok");
+  expect(options("投放平台").find(item => item.getAttribute("aria-pressed") === "true")?.textContent).toBe("亚马逊");
+  filter("商品类型", "家具");
   expect(cards()).toHaveLength(0);
   click("清空筛选");
   expect(cards()).toHaveLength(84);
-  expect([...host.querySelectorAll("select")].map(item => item.value)).toEqual(["", ""]);
+  expect(options("投放平台")[0].getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector("select")?.value).toBe("");
 });
 
 it("clears search and favorites on a library change and opens the selected poster as a matching draft", () => {
@@ -196,8 +237,10 @@ it("clears search and favorites on a library change and opens the selected poste
   }));
 });
 
-it("shows newly approved content only in its own section and keeps the selected type filter active", () => {
-  const fresh = enqueue(seed(0, w.t), { ...draft, variant: "detail", prompt: "高低绒纹近景" }, "new-detail", 0);
+it("files an approved detail image under its chosen platform instead of the source product platform", () => {
+  const fresh = enqueue(seed(0, w.t), {
+    ...draft, channel: "Shopee", variant: "detail", prompt: "高低绒纹近景", referenceId: "scene-rug",
+  }, "new-detail", 0);
   const renderState = (state: typeof fresh) => {
     const { assets, products } = present(state, w.t);
     act(() => root.render(<Assets w={{ ...w, assets, products }} close={close} />));
@@ -205,8 +248,18 @@ it("shows newly approved content only in its own section and keeps the selected 
   renderState(fresh);
   click("图片素材");
   filter("图片类型", "细节图");
-  expect(cards()).toHaveLength(12);
+  filter("投放平台", "虾皮");
+  expect(cards()).toHaveLength(2);
   renderState(approve(fresh, "new-detail", fresh.jobs[0].duration));
+  expect(cards()).toHaveLength(3);
+  search("奶油风");
+  expect(cards()).toHaveLength(1);
+  act(() => cards()[0].querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
+  expect(w.viewAsset).toHaveBeenCalledWith("asset-new-detail");
+  search("");
+  filter("投放平台", "亚马逊");
+  expect(cards()).toHaveLength(2);
+  filter("投放平台", "全部");
   expect(cards()).toHaveLength(13);
   click("视频素材");
   expect(cards()).toHaveLength(12);

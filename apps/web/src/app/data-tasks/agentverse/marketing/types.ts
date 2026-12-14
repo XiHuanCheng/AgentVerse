@@ -21,9 +21,7 @@ export interface Task {
   id: string; draft: Draft; created: number; duration: number; retries: number;
   status: Status; progress: number; title: string; result: Asset;
 }
-export type Example = "douyin" | "rednote" | "brand" | "trend";
 export interface Asset {
-  example?: Example;
   id: string; productId: string; title: string; kind: AssetKind; channel: string; language: Language;
   url: string; poster: string; prompt: string; copy: string; clipStart?: number; draft?: Draft;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronRight, RotateCcw } from "lucide-react";
-import { languageLabel } from "./data";
+import { channelAliases, channelLabel, languageLabel } from "./data";
 import { variantLabel } from "./draft";
 import { AnimateImage, DownloadAsset, Drawer, Empty, Preview, PreviewImage, SearchBox } from "./MediaPreview";
 import type { Kind, Status, Task, Translate, Workspace } from "./types";
@@ -78,7 +78,7 @@ function TaskDetails({ task, w, close }: { task: Task; w: Workspace; close(): vo
     <dl className={css.facts}>
       <div><dt>{t("关联商品", "Product")}</dt><dd>{product?.name ?? draft.productId}</dd></div>
       <div><dt>{t("生成类型", "Type")}</dt><dd>{kindLabel(draft.kind, t)} · {variantLabel(draft, t)}</dd></div>
-      <div><dt>{t("投放渠道", "Channel")}</dt><dd>{draft.channel}</dd></div>
+      <div><dt>{t("投放平台", "Platform")}</dt><dd>{channelLabel(draft.channel, t)}</dd></div>
       <div><dt>{t("文案语言", "Language")}</dt><dd>{languageLabel(draft.language, t)}</dd></div>
     </dl>
     <section><h3>{t("提示词", "Prompt")}</h3><p>{draft.prompt}</p></section>
@@ -105,7 +105,7 @@ export function Tasks({ w, taskId, filter, close }: {
   const keyword = query.trim().toLowerCase();
   const tasks = w.tasks.filter(task =>
     (!kind || task.draft.kind === kind) &&
-    [task.id, task.title, task.draft.productId, task.draft.channel, products.get(task.draft.productId)?.name]
+    [task.id, task.title, task.draft.productId, ...channelAliases(task.draft.channel), products.get(task.draft.productId)?.name]
       .join(" ").toLowerCase().includes(keyword));
   const rows = tasks.filter(task => matches(task, status)).sort((a, b) => b.created - a.created);
   function reset() { setStatus("all"); setKind(""); setQuery(""); }
@@ -117,7 +117,7 @@ export function Tasks({ w, taskId, filter, close }: {
       </button>)}
     </div>
     <div className={css.filters}>
-      <SearchBox label={t("搜索任务、商品或渠道", "Find tasks, products or channels")} value={query} change={setQuery} />
+      <SearchBox label={t("搜索任务、商品或平台", "Find tasks, products or platforms")} value={query} change={setQuery} />
       <select aria-label={t("生成类型", "Generation type")} value={kind} onChange={e => setKind(e.target.value)}>
         <option value="">{t("全部类型", "All types")}</option>
         {kinds.map(item => <option key={item} value={item}>{kindLabel(item, t)}</option>)}
@@ -127,7 +127,7 @@ export function Tasks({ w, taskId, filter, close }: {
     </div>
     {rows.length > 0 ? <div className={css.jobs}>
       <div className={css.columns} aria-hidden>
-        <span>{t("生成任务", "Generation task")}</span><span>{t("渠道与语言", "Channel")}</span>
+        <span>{t("生成任务", "Generation task")}</span><span>{t("平台与语言", "Platform")}</span>
         <span>{t("任务状态", "Status")}</span><span>{t("提交时间", "Submitted")}</span><span>{t("操作", "Action")}</span>
       </div>
       {rows.map(task => {
@@ -142,7 +142,7 @@ export function Tasks({ w, taskId, filter, close }: {
             <span><strong title={task.title}>{task.title}</strong>
               <small>{kindLabel(draft.kind, t)} · {variantLabel(draft, t)}</small></span>
           </button>
-          <div className={css.channel}>{draft.channel}<small>{languageLabel(draft.language, t)}</small></div>
+          <div className={css.channel}>{channelLabel(draft.channel, t)}<small>{languageLabel(draft.language, t)}</small></div>
           <Progress task={task} t={t} />
           <time dateTime={new Date(task.created).toISOString()}>{date(task, t)}</time>
           <button className={css.link} type="button" onClick={() => setOpened(id)} aria-haspopup="dialog">

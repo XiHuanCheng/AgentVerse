@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, ChevronRight, Image, Sparkles } from "lucide-react";
-import { channels, languageLabel } from "./data";
+import { channelAliases, channelLabel, channelOptions, languageLabel } from "./data";
 import { Drawer, Empty, SearchBox } from "./MediaPreview";
 import type { Language, Product, Stage, Strategy, Translate, Workspace } from "./types";
 import css from "./business.module.css";
@@ -74,9 +74,9 @@ function StrategyDetails({ product, strategy, w, close }: {
       </section>
       {editable ? <fieldset className={css.fields}>
         <legend>{t("调整上品方案", "Adjust strategy")}</legend>
-        <label>{t("推荐渠道", "Channel")}
+        <label>{t("推荐平台", "Platform")}
           <select value={edited.channel} onChange={e => setEdited({ ...edited, channel: e.target.value })}>
-            {channels.map(channel => <option key={channel}>{channel}</option>)}
+            {channelOptions(edited.channel).map(channel => <option key={channel} value={channel}>{channelLabel(channel, t)}</option>)}
           </select>
         </label>
         <label>{t("文案语种", "Copy language")}
@@ -95,7 +95,7 @@ function StrategyDetails({ product, strategy, w, close }: {
           <textarea required rows={3} value={edited.point} onChange={e => setEdited({ ...edited, point: e.target.value })}/>
         </label>
       </fieldset> : <dl className={css.fields}>
-        <div><dt>{t("渠道", "Channel")}</dt><dd>{strategy.channel}</dd></div>
+        <div><dt>{t("平台", "Platform")}</dt><dd>{channelLabel(strategy.channel, t)}</dd></div>
         <div><dt>{t("文案语种", "Language")}</dt><dd>{languageLabel(strategy.language, t)}</dd></div>
         <div><dt>{t("建议售价", "Price")}</dt><dd>{strategy.price}</dd></div>
         <div><dt>{t("优惠方案", "Offer")}</dt><dd>{strategy.offer}</dd></div>
@@ -130,7 +130,7 @@ export function Listings({ w, filter, strategyId, close }: {
   const search = query.trim().toLowerCase();
   const items = w.strategies.flatMap(s => {
     const p = w.products.find(product => product.id === s.productId);
-    if (!p || ![p.name, s.channel, s.market].some(value => value.toLowerCase().includes(search))) return [];
+    if (!p || ![p.name, ...channelAliases(s.channel), s.market].some(value => value.toLowerCase().includes(search))) return [];
     return [{ strategy: s, product: p }];
   });
   const visible = items.filter(({ strategy }) => !stage || strategy.stage === stage);
@@ -143,12 +143,12 @@ export function Listings({ w, filter, strategyId, close }: {
           <span>{items.filter(item => !value || item.strategy.stage === value).length}</span>
         </button>)}
       </div>
-      <SearchBox value={query} change={setQuery} label={t("搜索商品、市场或渠道", "Product, market or channel")} />
+      <SearchBox value={query} change={setQuery} label={t("搜索商品、市场或平台", "Product, market or platform")} />
     </div>
     {visible.length > 0 ? <div className={css.table}>
       <div className={css.tableHead} aria-hidden>
         <span>{t("商品 / 库存", "Product / stock")}</span>
-        <span>{t("市场 / 渠道", "Market / channel")}</span>
+        <span>{t("市场 / 平台", "Market / platform")}</span>
         <span>{t("核心卖点", "Selling point")}</span>
         <span>{t("建议售价 / 优惠", "Price / offer")}</span>
         <span>{t("状态", "Status")}</span>
@@ -161,7 +161,7 @@ export function Listings({ w, filter, strategyId, close }: {
             <small>{t(`库存 ${p.stock} 件`, `${p.stock} in stock`)}</small>
           </span>
         </button>
-        <div>{s.market}<small>{s.channel}</small></div>
+        <div>{s.market}<small>{channelLabel(s.channel, t)}</small></div>
         <p className={css.point} title={s.point}>{s.point}</p>
         <div className={css.price}>{s.price}<small>{s.offer}</small></div>
         <StageBadge stage={s.stage} t={t} />

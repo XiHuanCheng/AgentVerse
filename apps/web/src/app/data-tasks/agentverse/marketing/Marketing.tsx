@@ -10,6 +10,7 @@ import { Listings } from "./Listings";
 import { Alerts } from "./Alerts";
 import { Overview } from "./Overview";
 import { makeDraft } from "./draft";
+import { channelLabel } from "./data";
 import * as demo from "./service";
 import type { Draft, Stage, Status, Tab, Translate, Workspace } from "./types";
 import css from "./marketing.module.css";
@@ -97,8 +98,8 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
       const { productId, language, channel, point, offer, market } = strategy;
       const name = products.find(p => p.id === productId)!.name;
       create({ strategyId: strategy.id, productId, language, channel,
-        prompt: t(`为${market}市场的 ${channel} 制作${name}素材，突出${point}。活动方案为${offer}，采用自然光家居场景。`,
-          `Create ${name} content for ${channel} in ${market}. Highlight ${point}. Offer: ${offer}. Use natural light.`) });
+        prompt: t(`为${market}市场的 ${channelLabel(channel, t)} 制作${name}素材，突出${point}。活动方案为${offer}，采用自然光家居场景。`,
+          `Create ${name} content for ${channelLabel(channel, t)} in ${market}. Highlight ${point}. Offer: ${offer}. Use natural light.`) });
     },
     reject: strategyId => update(s => demo.reject(s, strategyId)),
     publish(strategyId) {

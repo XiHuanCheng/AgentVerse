@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { ChevronRight, CircleCheck, Sparkles, TriangleAlert } from "lucide-react";
+import { channelAliases, channelLabel } from "./data";
 import { Drawer, Empty, SearchBox } from "./MediaPreview";
 import type { Alert, Product, Strategy, Translate, Workspace } from "./types";
 import css from "./business.module.css";
@@ -78,7 +79,7 @@ function AlertDetails({ item, w, close }: { item: Incident; w: Workspace; close(
     <div className={css.details}>
       <div className={css.identity}>
         <img src={product.imageUrl} alt="" />
-        <div><h3>{product.name}</h3><p>{strategy.market} · {strategy.channel}</p></div>
+        <div><h3>{product.name}</h3><p>{strategy.market} · {channelLabel(strategy.channel, t)}</p></div>
         <Severity alert={alert} t={t} />
       </div>
       <h3>{alert.title}</h3>
@@ -116,7 +117,7 @@ export function Alerts({ w, alertId, filter, close }: {
   const selected = incidents.find(item => item.alert.id === (alertId ?? selection));
   const search = query.trim().toLowerCase();
   const matches = incidents.filter(({ product, strategy, alert }) =>
-    [product.name, strategy.market, strategy.channel, alert.metric, alert.title].some(v => v.toLowerCase().includes(search)));
+    [product.name, strategy.market, ...channelAliases(strategy.channel), alert.metric, alert.title].some(v => v.toLowerCase().includes(search)));
   const filtered = (value: typeof status) => matches.filter(({ alert }) =>
     value === "all" || (value === "resolved" ? alert.status === "resolved" : alert.status !== "resolved"));
   const visible = filtered(status);
@@ -129,7 +130,7 @@ export function Alerts({ w, alertId, filter, close }: {
           {labels[value]}<span>{filtered(value).length}</span>
         </button>)}
       </div>
-      <SearchBox value={query} change={setQuery} label={t("搜索商品、渠道或指标", "Product, channel or metric")} />
+      <SearchBox value={query} change={setQuery} label={t("搜索商品、平台或指标", "Product, platform or metric")} />
     </div>
     {visible.length ? <div className={css.incidents}>
       {visible.map(({ alert, product, strategy }) => <article key={alert.id} className={css.incident}>
@@ -140,7 +141,7 @@ export function Alerts({ w, alertId, filter, close }: {
         <div className={css.summary}>
           <div className={css.identity}>
             <img src={product.imageUrl} alt="" />
-            <div><strong>{product.name}</strong><small>{strategy.market} · {strategy.channel}</small></div>
+            <div><strong>{product.name}</strong><small>{strategy.market} · {channelLabel(strategy.channel, t)}</small></div>
           </div>
           <Trend alert={alert} t={t}/>
         </div>

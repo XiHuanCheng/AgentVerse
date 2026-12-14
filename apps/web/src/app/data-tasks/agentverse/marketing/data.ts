@@ -1,6 +1,27 @@
 import type { Alert, Category, Language, Product, Scene, Strategy, Translate } from "./types";
 
-export const channels = ["Instagram", "TikTok", "Shopee", "Temu", "SHEIN", "小红书"];
+// Keep stable platform IDs in saved drafts. Names and search aliases follow the UI language.
+const platforms = new Map<string, [string, string]>([
+  ["小红书", ["小红书", "RedNote"]], ["TikTok", ["TK", "TikTok"]], ["Amazon", ["亚马逊", "Amazon"]],
+  ["Shopify", ["Shopify", "Shopify"]], ["Temu", ["Temu", "Temu"]], ["Shopee", ["虾皮", "Shopee"]],
+]);
+export const channels = [...platforms.keys()];
+export function channelLabel(channel: string, t: Translate) {
+  const names = platforms.get(channel);
+  return names ? t(...names) : channel;
+}
+export function channelAliases(channel: string) {
+  return platforms.get(channel) ?? [channel];
+}
+export function channelOptions(current: string) {
+  return !current || platforms.has(current) ? channels : [...channels, current];
+}
+
+export const productChannels: Record<string, string> = {
+  rug: "Amazon", bath: "TikTok", oak: "Shopee", entry: "Temu", sofa: "小红书", pillow: "Shopify",
+  night: "Amazon", runner: "Shopee", chair: "Temu", jute: "TikTok", vase: "小红书", throw: "Shopify",
+};
+
 export function languageLabel(language: Language, t: Translate) {
   return { ja: t("日语", "Japanese"), th: t("泰语", "Thai"), vi: t("越南语", "Vietnamese"), en: t("英语", "English") }[language];
 }
@@ -63,21 +84,21 @@ export function localizedCopy(productId: string, language: Language, variant = "
 export function recommendations(products: Product[], t: Translate): Strategy[] {
   const offers = [t("首发 9 折", "10% off launch"), t("两件 85 折", "15% off two"), t("限时免邮", "Free shipping")];
   const markets = { ja: t("日本", "Japan"), th: t("泰国", "Thailand"), vi: t("越南", "Vietnam"), en: t("美国", "US") };
-  const rows: [string, Language, string, string, string][] = [
-    ["rug", "ja", "Instagram", "¥8,900", t("奶油风客厅收藏量增长 28%，用自然光展现绒面层次。", "Cream interiors earned 28% more saves. Highlight the pile in daylight.")],
-    ["bath", "th", "TikTok", "฿399", t("雨季吸水垫搜索量增长 36%，建议实拍吸水前后对比。", "Searches rose 36% in the rainy season. Show a quick water test.")],
-    ["oak", "vi", "Shopee", "₫690,000", t("小户型家具近期热销，展示沙发旁的收纳与使用场景。", "Compact pieces are trending. Show how it fits next to a sofa.")],
-    ["entry", "en", "Temu", "$25", t("玄关焕新主题升温，推荐展示鞋底除尘效果。", "Show how coir catches dirt for entryway makeovers.")],
-    ["sofa", "ja", "Instagram", "¥79,000", t("弧形家具互动率上涨，建议用全景展示客厅搭配。", "Curved sofas get more engagement. Show a full room.")],
-    ["pillow", "en", "SHEIN", "$19", t("焦糖色家纺热度上升，适合与浅色沙发搭配。", "Pair trending caramel textiles with a cream sofa.")],
-    ["jute", "th", "TikTok", "฿1,290", t("用自然纹理突出材质。", "Highlight the woven texture.")],
-    ["runner", "vi", "Shopee", "₫320,000", t("对比展示长垫覆盖范围。", "Show the length of the runner.")],
-    ["night", "ja", "Instagram", "¥14,000", t("拍摄床边置物和收纳细节。", "Film bedside storage details.")],
-    ["chair", "en", "Temu", "$159", t("标注实际尺寸，明确座高。", "Include dimensions and seat height.")],
-    ["throw", "vi", "TikTok", "₫490,000", t("强调针织面料与触感。", "Highlight texture and drape.")],
+  const rows: [string, Language, string, string][] = [
+    ["rug", "ja", "¥8,900", t("奶油风客厅收藏量增长 28%，用自然光展现绒面层次。", "Cream interiors earned 28% more saves. Highlight the pile in daylight.")],
+    ["bath", "th", "฿399", t("雨季吸水垫搜索量增长 36%，建议实拍吸水前后对比。", "Searches rose 36% in the rainy season. Show a quick water test.")],
+    ["oak", "vi", "₫690,000", t("小户型家具近期热销，展示沙发旁的收纳与使用场景。", "Compact pieces are trending. Show how it fits next to a sofa.")],
+    ["entry", "en", "$25", t("玄关焕新主题升温，推荐展示鞋底除尘效果。", "Show how coir catches dirt for entryway makeovers.")],
+    ["sofa", "ja", "¥79,000", t("弧形家具互动率上涨，建议用全景展示客厅搭配。", "Curved sofas get more engagement. Show a full room.")],
+    ["pillow", "en", "$19", t("焦糖色家纺热度上升，适合与浅色沙发搭配。", "Pair trending caramel textiles with a cream sofa.")],
+    ["jute", "th", "฿1,290", t("用自然纹理突出材质。", "Highlight the woven texture.")],
+    ["runner", "vi", "₫320,000", t("对比展示长垫覆盖范围。", "Show the length of the runner.")],
+    ["night", "ja", "¥14,000", t("拍摄床边置物和收纳细节。", "Film bedside storage details.")],
+    ["chair", "en", "$159", t("标注实际尺寸，明确座高。", "Include dimensions and seat height.")],
+    ["throw", "vi", "₫490,000", t("强调针织面料与触感。", "Highlight texture and drape.")],
   ];
-  return rows.map(([productId, language, channel, price, reason], index) => ({
-    id: productId, productId, language, channel, price, market: markets[language], reason, offer: offers[index % 3],
+  return rows.map(([productId, language, price, reason], index) => ({
+    id: productId, productId, language, channel: productChannels[productId], price, market: markets[language], reason, offer: offers[index % 3],
     point: products.find(p => p.id === productId)!.sellingPoint, stage: index < 6 ? "pending" : productId === "throw" ? "fix" : "listed",
     assetIds: index < 6 ? [] : ["scene-" + productId],
   }));

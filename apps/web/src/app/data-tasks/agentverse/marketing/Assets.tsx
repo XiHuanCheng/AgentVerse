@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { AlignLeft, ChevronUp, Clapperboard, Heart, Images, Play, RotateCcw, Scissors, WandSparkles } from "lucide-react";
 import { styles, variantLabel, variants } from "./draft";
-import { channels, languageLabel } from "./data";
+import { channelAliases, channelLabel, channels, languageLabel } from "./data";
 import { AnimateImage, DownloadAsset, Drawer, Empty, Preview, PreviewImage, SearchBox } from "./MediaPreview";
-import type { Asset, Category, Example, Language, Scene, Translate, Workspace } from "./types";
+import type { Asset, Category, Language, Scene, Translate, Workspace } from "./types";
 import css from "./media.module.css";
 
 const sections = ["video", "image", "copy", "clip"] as const;
@@ -33,11 +33,7 @@ function filterLabels(t: Translate) {
     living: t("客厅", "Living room"), bedroom: t("卧室", "Bedroom"), entry: t("玄关", "Entryway"),
     bath: t("浴室", "Bathroom"), kitchen: t("厨房", "Kitchen"),
   };
-  const examples: Record<Example, string> = {
-    douyin: t("抖音爆款", "Douyin hits"), rednote: t("小红书爆款", "RedNote hits"),
-    brand: t("品牌案例", "Brand campaigns"), trend: t("热点复刻", "Trending remakes"),
-  };
-  return { categories, scenes, examples, looks: Object.fromEntries(styles(t).map(s => [s.key, s.name])) };
+  return { categories, scenes, looks: Object.fromEntries(styles(t).map(s => [s.key, s.name])) };
 }
 
 function FilterRow({ label, value, options, change, t }: {
@@ -63,7 +59,7 @@ function Favorite({ w, asset }: { w: Workspace; asset: Asset }) {
   </button>;
 }
 
-function AssetCard({ w, asset, label, example }: { w: Workspace; asset: Asset; label: string; example?: string }) {
+function AssetCard({ w, asset, label }: { w: Workspace; asset: Asset; label: string }) {
   const { t } = w;
   const Icon = icons[sectionOf(asset)];
   const playable = asset.kind === "video" || asset.kind === "clip";
@@ -82,7 +78,7 @@ function AssetCard({ w, asset, label, example }: { w: Workspace; asset: Asset; l
         </span>}
       </span>
       <strong title={asset.title}>{asset.title}</strong>
-      <small>{example && example + " · "}{asset.channel} · {languageLabel(asset.language, t)}</small>
+      <small>{channelLabel(asset.channel, t)} · {languageLabel(asset.language, t)}</small>
     </button>
     <Favorite w={w} asset={asset} />
   </article>;
@@ -108,7 +104,7 @@ function ClipTimeline({ w, asset }: { w: Workspace; asset: Asset }) {
 function AssetDetails({ asset, w, close }: { asset: Asset; w: Workspace; close(): void }) {
   const { t } = w;
   const product = w.products.find(p => p.id === asset.productId);
-  const { looks, examples } = filterLabels(t);
+  const { looks, scenes } = filterLabels(t);
   const image = asset.kind === "scene" || asset.kind === "product";
   const create = () => w.create({
     productId: asset.productId, channel: asset.channel, language: asset.language,
@@ -130,10 +126,10 @@ function AssetDetails({ asset, w, close }: { asset: Asset; w: Workspace; close()
     <dl className={css.facts}>
       <div><dt>{t("关联商品", "Product")}</dt><dd>{product?.name ?? asset.productId}</dd></div>
       <div><dt>{t("素材类型", "Type")}</dt><dd>{asset.draft ? typeOptions(sectionOf(asset), t)[asset.draft.variant] : t("直播切片", "Live clip")}</dd></div>
-      <div><dt>{t("投放渠道", "Channel")}</dt><dd>{asset.channel}</dd></div>
+      <div><dt>{t("投放平台", "Platform")}</dt><dd>{channelLabel(asset.channel, t)}</dd></div>
       <div><dt>{t("文案语言", "Language")}</dt><dd>{languageLabel(asset.language, t)}</dd></div>
       {asset.draft && <div><dt>{t("家居风格", "Home style")}</dt><dd>{looks[asset.draft.style]}</dd></div>}
-      {asset.example && <div><dt>{t("爆款案例", "Inspiration")}</dt><dd>{examples[asset.example]}</dd></div>}
+      {product && <div><dt>{t("适用场景", "Room")}</dt><dd>{scenes[product.scene]}</dd></div>}
     </dl>
     {asset.copy && asset.kind !== "copy" && <section>
       <h3>{t("营销文案", "Marketing copy")}</h3><p lang={asset.language}>{asset.copy}</p>
@@ -145,7 +141,7 @@ function AssetDetails({ asset, w, close }: { asset: Asset; w: Workspace; close()
 }
 
 const initialFilters = {
-  variant: "", category: "", scene: "", style: "", example: "", channel: "", language: "", query: "", favorites: false,
+  variant: "", category: "", scene: "", style: "", channel: "", language: "", query: "", favorites: false,
 };
 
 export function Assets({ w, assetId, close }: { w: Workspace; assetId?: string; close(): void }) {
@@ -156,13 +152,16 @@ export function Assets({ w, assetId, close }: { w: Workspace; assetId?: string; 
   const [collapsed, setCollapsed] = useState(false);
   const reset = () => setFilters(initialFilters);
   const change = (key: keyof typeof filters) => (value: string) => setFilters({ ...filters, [key]: value });
-  const { variant, category, scene, style, example, channel, language, favorites, query } = filters;
+  const { variant, category, scene, style, channel, language, favorites, query } = filters;
   const labels = {
     video: t("视频素材", "Videos"), image: t("图片素材", "Images"),
     copy: t("营销文案", "Copy"), clip: t("直播切片", "Live clips"),
   };
   const types = typeOptions(section, t);
-  const { categories, scenes, examples, looks } = filterLabels(t);
+  const { categories, scenes, looks } = filterLabels(t);
+  const available = new Set(channels);
+  for (const asset of w.assets) if (sectionOf(asset) === section) available.add(asset.channel);
+  const platforms = Object.fromEntries([...available].map(id => [id, channelLabel(id, t)]));
   const products = new Map(w.products.map(product => [product.id, product]));
   const keyword = query.trim().toLowerCase();
   const filtered = w.assets.filter(a => {
@@ -170,13 +169,13 @@ export function Assets({ w, assetId, close }: { w: Workspace; assetId?: string; 
     if (!product || sectionOf(a) !== section || (favorites && !w.favorites.includes(a.id))) return false;
     if ((variant && variant !== a.draft?.variant) || (category && category !== product.category)
       || (scene && scene !== product.scene) || (style && style !== a.draft?.style)
-      || (example && example !== a.example) || (channel && channel !== a.channel)
+      || (channel && channel !== a.channel)
       || (language && language !== a.language)) return false;
-    return !keyword || [product.name, product.id, a.title, a.channel, a.copy, categories[product.category],
-      scenes[product.scene], a.example && examples[a.example], a.draft && types[a.draft.variant],
+    return !keyword || [product.name, product.id, a.title, ...channelAliases(a.channel), a.copy, categories[product.category],
+      scenes[product.scene], a.draft && types[a.draft.variant],
       a.draft && looks[a.draft.style], languageLabel(a.language, t)].join(" ").toLowerCase().includes(keyword);
   });
-  const active = [variant, category, scene, style, example].filter(Boolean).length;
+  const active = [variant, category, scene, style, channel].filter(Boolean).length;
   return <>
     <div className={css.libraries} role="group" aria-label={t("素材类型", "Asset type")}>
       {sections.map(id => {
@@ -197,14 +196,10 @@ export function Assets({ w, assetId, close }: { w: Workspace; assetId?: string; 
       <FilterRow t={t} label={t("商品类型", "Category")} value={category} change={change("category")} options={categories} />
       {section !== "clip" && <FilterRow t={t} label={t("家居风格", "Home style")} value={style} change={change("style")} options={looks} />}
       <FilterRow t={t} label={t("适用场景", "Room")} value={scene} change={change("scene")} options={scenes} />
-      {section !== "clip" && <FilterRow t={t} label={t("爆款案例", "Inspiration")} value={example} change={change("example")} options={examples} />}
+      <FilterRow t={t} label={t("投放平台", "Platform")} value={channel} change={change("channel")} options={platforms} />
     </div>}
     <div className={css.filters}>
-      <SearchBox value={query} change={change("query")} label={t("搜索模板名称、商品或渠道", "Search templates, products or channels")} />
-      <select value={channel} aria-label={t("投放渠道", "Channel")} onChange={e => change("channel")(e.target.value)}>
-        <option value="">{t("全部渠道", "All channels")}</option>
-        {channels.map(item => <option key={item}>{item}</option>)}
-      </select>
+      <SearchBox value={query} change={change("query")} label={t("搜索模板名称、商品或平台", "Search templates, products or platforms")} />
       <select value={language} aria-label={t("文案语言", "Language")} onChange={e => change("language")(e.target.value)}>
         <option value="">{t("全部语言", "All languages")}</option>
         {languages.map(item => <option key={item} value={item}>{languageLabel(item, t)}</option>)}
@@ -219,8 +214,7 @@ export function Assets({ w, assetId, close }: { w: Workspace; assetId?: string; 
     </div>
     <div className={css.gallery} data-masonry={section === "image" && !variant && filtered.length > 6}>
       {filtered.map(asset => <AssetCard w={w} asset={asset} key={asset.id}
-        label={(asset.draft && types[asset.draft.variant]) || labels[section]}
-        example={asset.example && examples[asset.example]} />)}
+        label={(asset.draft && types[asset.draft.variant]) || labels[section]} />)}
     </div>
     {!filtered.length && <Empty t={t} title={t("没有符合条件的素材", "No matching assets")} reset={reset} />}
     {selected && <AssetDetails w={w} asset={selected} close={close} />}

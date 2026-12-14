@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ArrowRight, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, RotateCcw, Sparkles } from "lucide-react";
-import { channels, languageLabel, localizedCopy } from "./data";
+import { channelLabel, channelOptions, languageLabel, localizedCopy } from "./data";
 import { makeDraft, styles, variantLabel, variants } from "./draft";
 import { imageOutput } from "./imageOutput";
 import { PreviewImage, SampleVideo } from "./MediaPreview";
@@ -124,9 +124,9 @@ export function Studio({ w }: { w: Workspace }) {
             {w.products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        <label>{t("投放渠道", "Channel")}
+        <label>{t("投放平台", "Platform")}
           <select value={d.channel} onChange={e => configure({ channel: e.target.value })}>
-            {channels.map(channel => <option key={channel}>{channel}</option>)}
+            {channelOptions(d.channel).map(channel => <option key={channel} value={channel}>{channelLabel(channel, t)}</option>)}
           </select>
         </label>
         <label>{t("目标语言", "Language")}
