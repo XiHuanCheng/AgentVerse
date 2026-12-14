@@ -22,6 +22,7 @@ describe("session intent run wiring", () => {
   });
 
   afterEach(() => {
+    metadata.close();
     rmSync(root, { recursive: true, force: true });
   });
 

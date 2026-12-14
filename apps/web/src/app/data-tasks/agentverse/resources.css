@@ -1,0 +1,215 @@
+/* DataLab's configuration, graph and file views share the desktop palette.
+   Only neutral utilities are remapped. Status badges keep their semantic colors. */
+.av-resource-page {
+  --foreground: var(--ink, #403e3c);
+  --surface-subtle: var(--chrome, #fcfaf8);
+  --border: #ede8e4;
+  --primary: var(--selected-ink, #a83709);
+  --primary-light: var(--av-accent, #df5017);
+  --text-secondary: #625b55;
+  --text-tertiary: #79736f;
+  --color-slate-50: var(--surface-subtle);
+  --color-slate-100: #f5f2ef;
+  --color-slate-200: var(--border);
+  --color-slate-300: #ddd5cf;
+  --color-slate-400: #8a827c;
+  --color-slate-500: var(--text-tertiary);
+  --color-slate-600: var(--text-secondary);
+  --color-slate-700: var(--foreground);
+  --color-slate-800: #37332f;
+  --color-slate-900: #302c29;
+  --color-slate-950: #282421;
+  --shadow-card: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: solid var(--border);
+  border-width: 1px 0 0 1px;
+  border-radius: 11px 0 0;
+  color: var(--foreground);
+  background: #fff;
+  font-size: 13px;
+}
+
+.av-resource-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px 10px 12px;
+  min-height: 64px;
+  border-bottom: 1px solid var(--border);
+}
+.av-resource-header h2,
+.av-resource-toolbar h3,
+.av-resource-files h3 {
+  color: var(--foreground);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.av-resource-header p {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.av-resource-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: var(--av-accent, #df5017);
+  background: var(--selected, #ffecde);
+}
+.av-resource-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px;
+}
+.av-resource-page :is(button, select, textarea, input) {
+  font-size: 13px;
+  accent-color: var(--primary-light);
+}
+.av-resource-page :is(input, select, textarea):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary-light) 20%, transparent);
+  border-color: var(--primary-light);
+}
+.av-resource-page button.bg-surface:not(:disabled):hover {
+  border-color: #edcbb8;
+  background: var(--surface-subtle);
+  color: var(--primary);
+}
+
+.av-resource-toolbar,
+.av-resource-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.av-resource-toolbar {
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 4px;
+}
+.av-resource-toolbar > div:first-child {
+  flex: 1 1 270px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.av-resource-page .av-resource-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px;
+  gap: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  transition: border-color .15s;
+}
+.av-resource-card:is(:hover, :focus-within) {
+  border-color: #e6c9b9;
+}
+.av-resource-card .av-resource-icon {
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.av-resource-actions {
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: auto;
+}
+.av-resource-page .av-resource-add,
+.av-resource-page .av-resource-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 8px;
+  font-weight: 500;
+  transition: background-color .15s;
+}
+.av-resource-page .av-resource-add {
+  min-height: 34px;
+  padding: 6px 13px;
+  border: 0;
+  background: var(--primary-light);
+  color: #fff;
+}
+.av-resource-page button.av-resource-add:not(:disabled):hover {
+  background: #c6420e;
+  color: #fff;
+}
+.av-resource-page .av-resource-action {
+  min-height: 32px;
+  padding: 5px 12px;
+  color: var(--primary);
+  background: var(--selected, #ffecde);
+}
+.av-resource-action:not(:disabled):hover {
+  background: #ffdfca;
+}
+
+.av-resource-tabs {
+  display: inline-flex;
+  max-width: 100%;
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.av-resource-tabs > button {
+  flex: 1 0 auto;
+  padding: 6px 12px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+}
+.av-resource-tabs > button:hover {
+  background: var(--hover, #f5f2ef);
+}
+.av-resource-tabs > button[aria-pressed=true],
+.av-resource-page .av-resource-selected {
+  color: var(--primary);
+  background: var(--selected, #ffecde);
+  border-color: transparent;
+  font-weight: 500;
+}
+.av-resource-note,
+.av-resource-page .av-resource-empty {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+.av-resource-note {
+  padding: 10px 14px;
+  font-size: 12px;
+}
+.av-resource-page .av-resource-empty {
+  padding: 36px 16px;
+  border-style: dashed;
+  border-color: var(--color-slate-300);
+  font-size: 13px;
+  text-align: center;
+}
+.av-resource-page .av-resource-files {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.av-resource-files > p.text-muted-light {
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 860px) {
+  .av-resource-body { padding: 14px; }
+  .av-resource-header { flex-wrap: wrap; gap: 8px; padding: 10px; }
+  .av-resource-header > div { min-width: min(180px, 60%); }
+}

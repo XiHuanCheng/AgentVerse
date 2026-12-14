@@ -11,9 +11,8 @@ import type {
   ShopReviewDemoState,
 } from "../../../../lib/config-api/shop-review-demo";
 import { resolveChatInputWidth } from "../../chat-input-layout";
-import { useDataTaskIdentity } from "../../data-task-identity";
 import { createClientId } from "../../data-task-state";
-import { ChatMessageAvatar, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback, CopyContentButton } from "./ChatMessageMeta";
+import { DataMessageHeader, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback, CopyContentButton } from "./ChatMessageMeta";
 import { DataTaskChatInput } from "./DataTaskChatInput";
 import { useDataTaskChatInputBindings } from "./DataTaskChatInputBindingsContext";
 
@@ -28,7 +27,7 @@ type MessageCommand = Extract<ShopReviewDemoCommand, { action: "start" | "chat" 
 
 const fieldClass = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/30";
 const buttonClass = "inline-flex min-h-9 items-center rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-default disabled:opacity-50";
-const primaryClass = `${buttonClass} bg-foreground text-surface hover:opacity-85`;
+const primaryClass = `${buttonClass} bg-[#c74512] text-white hover:bg-[#a83709]`;
 const secondaryClass = `${buttonClass} border border-border bg-surface text-foreground hover:bg-surface-subtle`;
 const cardClass = "space-y-3 rounded-xl border border-border bg-surface px-4 py-3";
 const draftFields = ["diagnosis", "action", "replacementCreative"] as const;
@@ -147,7 +146,7 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
     <section aria-label={t("shopReviewDemo.title")} data-testid="shop-review-demo-conversation"
       className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto px-4">
-        <div className="mx-auto flex max-w-full flex-col gap-7 py-7 sm:gap-8" style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>
+        <div className="mx-auto flex max-w-full flex-col gap-7 py-7" style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>
           {state === undefined && !error ? <p role="status" className="text-sm text-muted">{t("shopReviewDemo.loading")}</p> : null}
           {state === null ? <DemoMessage><p>{t("shopReviewDemo.intro")}</p></DemoMessage> : null}
           {initialQuestion ? <DemoMessage user dateTime={state?.promptSentAt}>{initialQuestion}</DemoMessage> : null}
@@ -302,20 +301,12 @@ function DemoMessage({ user, model, dateTime, reply, children }: {
   children: ReactNode;
 }) {
   const t = useT();
-  const { currentUser } = useDataTaskIdentity();
-  const name = user ? currentUser.displayName || currentUser.userId : "DataLab";
   const role = user ? "user" : "assistant";
   return (
-    <article className={`flex items-start gap-3 ${user ? "flex-row-reverse" : ""}`} data-testid={`shop-review-demo-${role}-message`}>
-      <ChatMessageAvatar role={role} />
-      <div className={user ? "min-w-0 max-w-[min(520px,85%)]" : "min-w-0 flex-1"}>
-        <div className={`mb-1.5 flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 ${user ? "justify-end text-right" : ""}`}>
-          <span className="break-words text-[13px] font-semibold text-foreground">{name}</span>
-          {model ? <span className="break-words text-xs text-muted">{model}</span> : null}
-        </div>
-        <div className={user
-          ? "whitespace-pre-wrap break-words rounded-2xl bg-surface-subtle px-4 py-3 text-sm leading-6"
-          : "space-y-3 text-sm leading-6"}>
+    <article className={user ? "av-user" : "av-assistant"} data-testid={`shop-review-demo-${role}-message`}>
+      <DataMessageHeader role={role} model={model} />
+      <div className="min-w-0">
+        <div className={user ? "av-bubble break-words text-sm" : "space-y-3 text-sm leading-6"}>
           {children}
         </div>
         {reply || dateTime ? (

@@ -8,6 +8,7 @@ import XhsRectificationPanel from "../components/XhsRectificationPanel";
 
 vi.mock("../data-task-identity", () => ({ useDataTaskIdentity: () => ({ scopeKey: "test-workspace" }) }));
 vi.mock("../components/XhsRectificationPanel.module.css", () => ({ default: {} }));
+vi.mock("../components/XhsWorkbenchPanel.module.css", () => ({ default: {} }));
 
 let host: HTMLDivElement;
 let root: Root;

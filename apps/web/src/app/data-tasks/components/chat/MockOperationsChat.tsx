@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocale, useT } from "../../../../i18n/locale-context";
 import { configApi } from "../../../../lib/config-api";
+import { DataMessageHeader } from "./ChatMessageMeta";
 import type {
   MockOperationsAction,
   MockOperationsMetrics,
@@ -77,14 +78,15 @@ export function useMockOperations(threadId: string | undefined, enabled: boolean
 
 const actionClass = "inline-flex min-h-9 items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-60";
 const secondaryClass = `${actionClass} border border-border bg-surface text-foreground hover:bg-surface-subtle`;
-const primaryClass = `${actionClass} bg-foreground text-surface hover:opacity-85`;
+const primaryClass = `${actionClass} bg-[#c74512] text-white hover:bg-[#a83709]`;
 
 function MockMessage({ children, fromUser = false }: { children: ReactNode; fromUser?: boolean }) {
   const t = useT();
   return (
-    <li className={fromUser ? "flex justify-end" : "flex justify-start"}>
+    <li className={fromUser ? "av-user" : "av-assistant"}>
+      <DataMessageHeader role={fromUser ? "user" : "assistant"} />
       <div className={fromUser
-        ? "max-w-[85%] rounded-2xl bg-surface-subtle px-4 py-3 text-sm leading-6"
+        ? "av-bubble break-words text-sm"
         : "w-full space-y-3 text-sm leading-6"}
       >
         <span className="sr-only">{t(fromUser ? "mockOperations.user" : "mockOperations.assistant")}</span>
@@ -114,7 +116,7 @@ export function MockOperationsTranscript({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="mock-operations-chat">
-      <ol ref={scrollRef} className="mx-auto max-w-3xl space-y-5 px-5 py-6">
+      <ol ref={scrollRef} className="mx-auto max-w-3xl space-y-7 px-5 py-6">
         <MockMessage fromUser>{t("mockOperations.prompt")}</MockMessage>
         {!state && pending ? <MockMessage><p role="status">{t("mockOperations.loading")}</p></MockMessage> : null}
         {state ? (

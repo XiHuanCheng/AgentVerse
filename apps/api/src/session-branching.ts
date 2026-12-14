@@ -140,10 +140,11 @@ export function createSessionBranch(input: {
   const forkIntentRevisionId = target.checkpoint
     ? target.checkpoint.intent_revision_id
     : runIntentBinding?.base_revision_id;
-  const childSessionId = randomUUID();
+  const childSessionId = parentSession.session_kind === "general" ? `av-general-${randomUUID()}` : randomUUID();
   const session = input.metadataStore.sessions.create({
     user_id: input.userId,
     id: childSessionId,
+    session_kind: parentSession.session_kind,
     title: input.title?.trim().slice(0, 80) || parentSession.title || "Branched conversation",
     title_source: input.title?.trim() ? "user" : parentSession.title_source ?? "fallback",
     ...(parentSession.selected_datasource_id ? { selected_datasource_id: parentSession.selected_datasource_id } : {}),

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { configApi } from "../../../lib/config-api";
 import type { XhsRectificationRecord } from "../../../lib/config-api/shop-review";
 import { useDataTaskIdentity } from "../data-task-identity";
+import layout from "./XhsWorkbenchPanel.module.css";
 import styles from "./XhsRectificationPanel.module.css";
 
 type Props = {
@@ -139,7 +140,7 @@ function RectificationDetails({ record, onUpdate, onBackToReview }: {
         </div>
         <div className={styles.controls}>
           <span className={styles.status} data-recorded={record.status !== "pending"}>{statusLabel(record.status)}</span>
-          <button className={styles.secondary} type="button" disabled={!!busy} onClick={() => void backToReview()}>
+          <button className={layout.secondary} type="button" disabled={!!busy} onClick={() => void backToReview()}>
             {record.simulation ? "返回模拟复盘" : "返回店铺复盘"}
           </button>
         </div>
@@ -209,7 +210,7 @@ function RectificationDetails({ record, onUpdate, onBackToReview }: {
               onChange={(event) => setNote(event.target.value)} disabled={!!busy}
               placeholder="记录已调整的页面、调整内容和完成情况。" />
             <div className={styles.controls}>
-              <button type="submit" className={styles.primary} disabled={!note.trim() || !!busy}>
+              <button type="submit" className={layout.primary} disabled={!note.trim() || !!busy}>
                 {busy === "save" ? "正在保存…" : "保存整改记录"}
               </button>
               <p className={styles.subtle}>记录保存在 DataLab。商品改动由负责人执行。</p>
@@ -263,14 +264,14 @@ export default function XhsRectificationPanel({ focusedTaskId, onFocusTask, onBa
           {error ? (
             <>
               <p role="alert">{error}</p>
-              <button className={styles.secondary} type="button" onClick={() => setLoadAttempt((value) => value + 1)}>重试</button>
+              <button className={layout.secondary} type="button" onClick={() => setLoadAttempt((value) => value + 1)}>重试</button>
             </>
           ) : <p role="status">正在读取整改记录…</p>}
         </div>
       ) : selected ? (
         <>
           <nav className={styles.toolbar} aria-label="商品整改记录">
-            <button className={styles.secondary} type="button" onClick={() => focus(undefined)}>← 整改列表</button>
+            <button className={layout.secondary} type="button" onClick={() => focus(undefined)}>← 整改列表</button>
             {active && history.length > 1 && (
               <label className={styles.controls}>
                 <span>该商品的整改历史</span>

@@ -134,7 +134,7 @@ export function KnowledgeDocumentsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-border bg-surface-subtle px-4 py-3">
+      <div className="av-resource-toolbar">
         <div className="min-w-0">
           <h3 className="truncate text-sm font-semibold text-slate-950">{item.name}</h3>
           <p className="mt-1 font-mono text-[10px] text-slate-400">{item.id}</p>
@@ -174,7 +174,7 @@ export function KnowledgeDocumentsPanel({
             type="button"
             disabled={uploading}
             onClick={() => inputRef.current?.click()}
-            className="cursor-pointer rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 disabled:opacity-50"
+            className="av-resource-add disabled:opacity-50"
           >
             {uploading ? t("configPanel.uploading") : t("configPanel.uploadAndVectorize")}
           </button>
@@ -190,12 +190,12 @@ export function KnowledgeDocumentsPanel({
       {loading ? (
         <p className="text-sm text-slate-500">{t("configPanel.loading")}</p>
       ) : documents.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+        <div className="av-resource-empty">
           <p className="text-sm font-medium text-slate-700">{t("configPanel.noKnowledgeDocuments")}</p>
           <p className="mt-1 text-xs text-slate-500">{t("configPanel.noKnowledgeDocumentsHelp")}</p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-white">
+        <div className="overflow-x-auto rounded-xl border border-border bg-white">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border bg-slate-50 text-[11px] uppercase tracking-[0.06em] text-slate-500">
               <tr>

@@ -51,6 +51,11 @@ describe("WorkBuddy deployment model", () => {
     });
   });
 
+  it("supports the desktop WorkBuddy top-level model array", () => {
+    writeFileSync(path, JSON.stringify([entry]));
+    expect(loadServerModelEnv({ WORKBUDDY_MODEL_CONFIG: path }).LLM_API_KEY).toBe(entry.apiKey);
+  });
+
   it("uses explicit LLM credentials ahead of a file without inspecting the file", () => {
     const deployment = {
       LLM_PROVIDER: "openai-compatible", LLM_BASE_URL: "https://deployment.example/v1",

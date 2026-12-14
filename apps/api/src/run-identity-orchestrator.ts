@@ -123,6 +123,7 @@ export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityR
     input.metadataStore.sessions.create({
       user_id: input.userId,
       id: sessionId,
+      session_kind: input.effectiveRunConfig.sessionKind ?? "datalab",
       ...(selectedDatasourceId ? { selected_datasource_id: selectedDatasourceId } : {})
     });
     const claim = input.metadataStore.runs.claim({

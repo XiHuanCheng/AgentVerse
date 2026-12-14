@@ -134,7 +134,7 @@ export function WorkspaceFileAssetsPanel({
   };
 
   return (
-    <section className={panelShellClass}>
+    <section className={`av-resource-files ${panelShellClass}`}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <h3 className={panelTitleClass}>{t("assets.panelTitle")}</h3>
         <div className="flex items-center gap-2">
@@ -151,7 +151,7 @@ export function WorkspaceFileAssetsPanel({
             onClick={() => inputRef.current?.click()}
             disabled={loading || !canUpload}
             title={canUpload ? undefined : t("assets.needSessionTitle")}
-            className={`${btnSecondaryClass} disabled:opacity-60`}
+            className={`av-resource-add ${btnSecondaryClass} disabled:opacity-60`}
           >
             {t("common.upload")}
           </button>
@@ -181,7 +181,7 @@ export function WorkspaceFileAssetsPanel({
       {loading && files.length === 0 ? (
         <p className="text-xs text-muted-light">{t("assets.loading")}</p>
       ) : files.length === 0 ? (
-        <p className="text-xs text-muted-light">{t("assets.empty")}</p>
+        <p className="av-resource-empty text-xs text-muted-light">{t("assets.empty")}</p>
       ) : (
         <div className="grid gap-2">
           {files.map((file) => (

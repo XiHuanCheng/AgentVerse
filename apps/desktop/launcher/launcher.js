@@ -1,17 +1,49 @@
-const status = document.querySelector("#status");
+const statusLine = document.querySelector("#status");
 const detail = document.querySelector("#error");
 const useChinese = navigator.language.toLowerCase().startsWith("zh");
+const controls = window.agentVerseWindow;
 
 if (useChinese) {
   document.documentElement.lang = "zh-CN";
-  status.textContent = "正在启动工作台…";
+  statusLine.textContent = "正在启动工作台…";
+}
+
+function setButtonLabel(button, text) {
+  button.title = text;
+  button.setAttribute("aria-label", text);
+}
+
+async function updateMaximizeButton() {
+  const maximized = await controls.isMaximized();
+  const label = maximized ? (useChinese ? "还原" : "Restore") : (useChinese ? "最大化" : "Maximize");
+  setButtonLabel(document.querySelector("#maximize"), label);
+  document.querySelector("#size-icon").setAttribute("d",
+    maximized ? "M1.5 3.5h7v7h-7zM3.5 3.5v-2h7v7h-2" : "M1.5 1.5h9v9h-9z");
+}
+
+if (controls) {
+  const minimize = document.querySelector("#minimize");
+  const close = document.querySelector("#close");
+  setButtonLabel(minimize, useChinese ? "最小化" : "Minimize");
+  setButtonLabel(close, useChinese ? "关闭" : "Close");
+  minimize.addEventListener("click", controls.minimize);
+  close.addEventListener("click", controls.close);
+  document.querySelector("#maximize").addEventListener("click", controls.toggleMaximize);
+  document.querySelector("#drag-handle").addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    if (event.detail === 2) controls.toggleMaximize();
+    else controls.startDragging();
+  });
+  window.addEventListener("resize", updateMaximizeButton);
+  updateMaximizeButton();
 }
 
 function renderStartupError() {
-  const message = window.dataLabStartupError;
+  const message = window.agentVerseStartupError;
   if (typeof message !== "string") return;
 
-  status.textContent = useChinese ? "工作台启动失败" : "The workbench could not start";
+  statusLine.textContent = useChinese ? "工作台启动失败" : "The workbench could not start";
   detail.textContent = message;
   detail.hidden = false;
 }

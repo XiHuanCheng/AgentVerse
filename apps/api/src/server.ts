@@ -75,7 +75,7 @@ import { resolveCheckpointResumeSeed, type CheckpointResumeSeed } from "./run-ch
 import { resolveRunConfig } from "./run-config-resolver.js";
 import { resolveRunIdentity } from "./run-identity-orchestrator.js";
 import { createRunMemoryAssembly } from "./run-memory-assembly.js";
-import { extractLastUserText } from "./run-input.js";
+import { extractLastUserText, newRunSessionKind } from "./run-input.js";
 import {
   buildHitlSuspendBridgeEvents,
   extractInteractionResume,
@@ -127,7 +127,8 @@ const persistEarlyFailedUserMessage = (input: {
   try {
     input.metadataStore.sessions.create({
       user_id: input.userId,
-      id: input.sessionId
+      id: input.sessionId,
+      session_kind: newRunSessionKind(input.runInput)
     });
     input.metadataStore.runs.claim({
       user_id: input.userId,
@@ -587,8 +588,10 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           return;
         }
 
+        const generalChat = effectiveRunConfig.sessionKind === "general";
         const memoryAssembly = await createRunMemoryAssembly({
-          conversationMemoryMode: this.input.conversationMemoryMode,
+          conversationMemoryMode: generalChat ? "off" : this.input.conversationMemoryMode,
+          generalChat,
           isResume,
           metadataStore: this.input.metadataStore,
           model: modelProvider.model,
@@ -830,7 +833,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
         });
         subscriber.add(() => unregisterCancel());
 
-        if (this.input.conversationMemoryMode === "working-memory-readonly") {
+        if (!generalChat && this.input.conversationMemoryMode === "working-memory-readonly") {
           await ensureConversationWorkingMemoryThread({
             resourceId: this.input.user.id,
             taskStateRuntime: this.input.taskStateRuntime,
@@ -840,6 +843,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
 
         subscription = agentAssembly.mastraAgent.run({
           ...normalizedRunInput,
+          ...(generalChat ? { context: [], tools: [], state: {}, forwardedProps: {} } : {}),
           runId,
           messages: agentAssembly.governedMessages
         }).subscribe({

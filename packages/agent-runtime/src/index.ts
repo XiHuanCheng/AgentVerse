@@ -12,6 +12,7 @@ import { WorkingMemory } from "@mastra/core/processors";
 import { createSkillTools, createWorkspaceTools } from "@mastra/core/workspace";
 import type { Message } from "@ag-ui/core";
 import type { ArtifactService, SessionOutputService } from "@datafoundry/artifacts";
+import type { GeneralChatOptions } from "@datafoundry/contracts";
 import type { DataGateway } from "@datafoundry/data-gateway";
 import { type FileAssetService, fileAssetRefDto, mimeTypeForFilename } from "@datafoundry/files";
 import type { KnowledgeService } from "@datafoundry/knowledge";
@@ -228,6 +229,8 @@ export type AgentLongTermMemoryRecord = {
 };
 
 export type CreateDataFoundryInput = {
+  /** Conversation-only AgentVerse home. A normal DataLab run can also start under general-task. */
+  generalChat?: boolean;
   abortSignal?: AbortSignal | undefined;
   artifactService?: ArtifactService;
   contextPackageRecorder?: ContextPackageRecorder;
@@ -306,6 +309,7 @@ export const createDataFoundry = async (
   flushProtocolEvents(): void;
   destroyWorkspace(): Promise<void>;
 }> => {
+  const generalChat = input.generalChat === true;
   const toolObservationBoundary = createToolObservationBoundary({
     identity: {
       resourceId: input.runContext.user_id,
@@ -459,11 +463,11 @@ export const createDataFoundry = async (
   // session-scoped files. Eligible write/edit outputs are auto-ingested into Session
   // Outputs from governed tool results (and workspace.metadata when Mastra emits it);
   // drafts/scripts remain workspace-only.
-  const workspaceTools = await createWorkspaceTools(runWorkspace.workspace, {
+  const workspaceTools = generalChat ? {} : await createWorkspaceTools(runWorkspace.workspace, {
     requestContext: {},
     workspace: runWorkspace.workspace
   });
-  const skillTools = runWorkspace.workspace.skills ? createSkillTools(runWorkspace.workspace.skills) : {};
+  const skillTools = !generalChat && runWorkspace.workspace.skills ? createSkillTools(runWorkspace.workspace.skills) : {};
   runWorkspace.workspace.setToolsConfig({ enabled: false });
   const dataToolsEnabled = (input.runContext.enabled_datasource_ids?.length ?? 0) > 0;
   // Platform tools for enabled KB / datasources must survive skill allowed-tools
@@ -479,7 +483,7 @@ export const createDataFoundry = async (
     }
   }
   const toolPlan = buildToolPlan({
-    groups: [
+    groups: generalChat ? [] : [
       { source: "data", tools: dataToolsEnabled ? registry.mastraTools : {} },
       { source: "files", tools: fileAssetTools },
       { source: "knowledge", tools: knowledgeTools },
@@ -488,11 +492,11 @@ export const createDataFoundry = async (
       { source: "workspace", tools: workspaceTools },
       { source: "skill", tools: skillTools }
     ],
-    ...(input.mcpTools ? { mcpTools: input.mcpTools } : {}),
+    ...(!generalChat && input.mcpTools ? { mcpTools: input.mcpTools } : {}),
     alwaysAllow: alwaysAllowTools,
     skillPolicy: input.skillSelection?.effectiveToolPolicy
   });
-  const agentToolPlanEntries: ToolPlanEntry[] = [
+  const agentToolPlanEntries: ToolPlanEntry[] = generalChat ? [] : [
     ...toolPlan.entries,
     {
       name: "analysis_requirements_commit",
@@ -510,7 +514,7 @@ export const createDataFoundry = async (
     }
   ];
   const selectedTools = toolPlan.exposedTools;
-  const selectedDatasourceId = input.runContext.selected_datasource_id;
+  const selectedDatasourceId = generalChat ? undefined : input.runContext.selected_datasource_id;
   const deferredProtocolEvents: ProtocolEvent[] = [];
   let protocolEventsReady = false;
   let protocol: RunProtocolBoundary;
@@ -519,7 +523,7 @@ export const createDataFoundry = async (
       runId: input.runContext.run_id,
       sessionId: input.runContext.session_id,
       userInput: input.runContext.user_input,
-      authorizedProtocolIds: ["general-task", "data-analysis"],
+      authorizedProtocolIds: generalChat ? ["general-task"] : ["general-task", "data-analysis"],
       initialContextPackageRef: {
         packageId: contextRunState.package.packageId,
         revision: contextRunState.package.revision
@@ -539,7 +543,9 @@ export const createDataFoundry = async (
             }
           }
         : {}),
-      ...(input.explicitProtocol ? { explicitProtocol: input.explicitProtocol } : {}),
+      ...(generalChat
+        ? { explicitProtocol: { protocolId: "general-task", protocolVersion: "1" } }
+        : input.explicitProtocol ? { explicitProtocol: input.explicitProtocol } : {}),
       ...(input.sessionIntent ? { sessionIntent: input.sessionIntent } : {}),
       ...(input.classifierContext ? { classifierContext: input.classifierContext } : {}),
       classifier: input.protocolClassifier ?? createModelProtocolClassifier(input.modelProvider),
@@ -634,7 +640,7 @@ export const createDataFoundry = async (
       })
     })
   };
-  const tools = {
+  const tools = generalChat ? {} : {
     ...governedToolFactory.governTools(selectedTools),
     ...requirementsCommitTools,
     protocol_handoff: createTool({
@@ -661,10 +667,11 @@ export const createDataFoundry = async (
     });
   };
   const initialToolPlan = currentToolPlan();
+  const chatModel = generalChat ? input.modelProvider.generalChatModel : undefined;
   const agent = new Agent({
     id: "data-foundry",
-    name: "DataFoundry",
-    instructions: buildAgentInstructions({
+    name: generalChat ? "AgentVerse" : "DataFoundry",
+    instructions: generalChat ? buildGeneralChatInstructions(input.modelProvider.generalChatImageInput) : buildAgentInstructions({
       runContext: input.runContext,
       commandExecutionEnabled: runWorkspace.commandExecutionEnabled,
       collaborationToolsEnabled: Boolean(input.taskStateRuntime),
@@ -677,13 +684,13 @@ export const createDataFoundry = async (
       analysisRequirements,
       workspaceAttachments
     }),
-    model: input.modelProvider.model as never,
+    model: (chatModel ?? input.modelProvider.model) as never,
     tools,
     ...(input.taskStateRuntime ? { memory: input.taskStateRuntime.memory } : {}),
     ...(input.goal ? { goal: { judge: input.modelProvider.model as never, maxRuns: input.goal.maxRuns ?? 10 } } : {}),
     // Workspace remains attached for execution context, while auto-injection is disabled above.
     // Explicitly created tools are wrapped by the same governed execution boundary as every other tool.
-    workspace: runWorkspace.workspace,
+    ...(!generalChat ? { workspace: runWorkspace.workspace } : {}),
     inputProcessors: [
       ...(readOnlyWorkingMemoryProcessor ? [readOnlyWorkingMemoryProcessor] : []),
       ...mastraContextProcessors.inputProcessors,
@@ -750,7 +757,7 @@ export const createDataFoundry = async (
 
   return {
     agent: agentForAgUi,
-    commandExecutionEnabled: runWorkspace.commandExecutionEnabled,
+    commandExecutionEnabled: !generalChat && runWorkspace.commandExecutionEnabled,
     destroyWorkspace: async () => {
       try {
         await protocol.dispose();
@@ -807,12 +814,13 @@ export const createDataFoundryRunContext = (input: AgentRunContextInput): AgentR
   return input;
 };
 
-export const createModelProviderFromEnv = (env: Record<string, string | undefined>): ModelProvider =>
-  createModelProvider(env);
+export const createModelProviderFromEnv = (
+  env: Record<string, string | undefined>, chat?: GeneralChatOptions
+): ModelProvider => createModelProvider(env, chat);
 
 /** Create a model provider from a resolved persisted profile. */
-export const createModelProviderFromProfile = (config: ChatProviderConfig): ModelProvider =>
-  createModelProviderFromConfig(config);
+export const createModelProviderFromProfile = (config: ChatProviderConfig, chat?: GeneralChatOptions): ModelProvider =>
+  createModelProviderFromConfig(config, chat);
 
 /** Execute a minimal real model call through the same Mastra model boundary used by production runs. */
 export const probeModelProvider = async (
@@ -832,6 +840,22 @@ export const probeModelProvider = async (
   });
   return { model: provider.model_name, text: output.text.trim() };
 };
+
+const buildGeneralChatInstructions = (image: CreateDataFoundryInput["modelProvider"]["generalChatImageInput"]) => [
+  "You are AgentVerse, a general conversational assistant. Reply in the user's language.",
+  "Use these current capabilities when asked, correcting any conflicting earlier replies.",
+  ...(image ? [
+    "You can see and analyze images attached in this chat, including screenshots, text and charts. If asked whether you can see images, answer yes even without an attachment.",
+    image === "attached"
+      ? "One image is attached to this message. Use its visible contents and acknowledge anything unclear."
+      : "No image is attached to this message. If a task requires seeing an image, ask the user to paste it or attach it with +.",
+    "Only this turn's image is available. Ask for a new attachment if you need to inspect a previous image again."
+  ] : ["Image input is unavailable for the currently selected model in this chat."]),
+  "You cannot generate or edit image files here. You can help write an image prompt.",
+  "Use the conversation and user-provided content. You cannot open local paths, use tools or access business systems.",
+  "If the user asks you to query workspace data or run a data task, explain how to open DataLab.",
+  "Never claim to have accessed external data, created files or performed external actions."
+].join("\n");
 
 type AgentInstructionsInput = {
   runContext: AgentRunContext;

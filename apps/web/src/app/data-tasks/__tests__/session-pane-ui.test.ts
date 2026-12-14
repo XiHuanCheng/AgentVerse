@@ -213,17 +213,23 @@ describe("session pane ui conventions", () => {
     ]);
   });
 
-  it("offers a file sidebar entry when the preview is closed", () => {
+  it("keeps a single, accessible file sidebar toggle in both preview states", () => {
     const source = dataTasksPageSource();
 
     expect(source).toContain("!filePreviewBlocked && filePreview.isOpen");
-    expect(source).toContain("onOpenFileSidebar={showFilePreview ? undefined : () => setFileSidebarOpen(true)}");
+    expect(source).toContain("fileSidebarOpen={showFilePreview}");
+    expect(source).toContain("onToggleFileSidebar={() => setFileSidebarOpen(!showFilePreview)}");
+    expect(source).toContain("sideOpen={fileSidebarOpen}");
+    expect(source).toContain("onToggleSide={onToggleFileSidebar}");
     expect(source).not.toMatch(/TaskConsolePanel|TaskConsoleDrawer|ChatOpenConsoleButton/);
   });
 
   it("moves schema preview from db settings into the chat header", () => {
     const source = dataTasksPageSource();
 
+    expect(source).toContain("<ChatHeader");
+    expect(source).toContain("<SessionSchemaMenu");
+    expect(source).not.toContain("SessionHeaderResourceChips");
     expect(source).toContain("onPreviewDatasource");
     expect(source).not.toContain("Active data sources");
     expect(source).not.toContain("<SchemaBrowserPanel datasources={items} />");

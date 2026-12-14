@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./data-tasks/agentverse/workbench.css";
+import "./data-tasks/agentverse/resources.css";
 import "@copilotkit/react-core/v2/styles.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "DataLab",
-    template: "%s · DataLab",
+    default: "AgentVerse",
+    template: "%s · AgentVerse",
   },
-  description: "Agent-driven data task workspace",
+  description: "AgentVerse · Enterprise AI workspace",
 };
 
 export default function RootLayout({

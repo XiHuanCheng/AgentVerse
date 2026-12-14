@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <!-- The original per-user package and Tauri's per-machine MSI have separate upgrade families. -->
+    <Product Id="*" Name="$(var.ProductName)" Language="1033" Version="$(var.ProductVersion)"
+             Manufacturer="AgentVerse" UpgradeCode="4D873DFA-F1E5-43F7-A3A9-4139739E6915">
+        <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" />
+        <MajorUpgrade DowngradeErrorMessage="A newer version of $(var.ProductName) is already installed." Schedule="afterInstallInitialize" />
+        <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
+        <Icon Id="AppIcon" SourceFile="$(var.AppIcon)" />
+        <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+        <Property Id="ARPNOMODIFY" Value="1" />
+        <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+
+        <Directory Id="TARGETDIR" Name="SourceDir">
+            <Directory Id="LocalAppDataFolder">
+                <Directory Id="UserProgramsFolder" Name="Programs">
+                    <!-- Keep the existing executable path, component identity and pinned shortcuts valid. -->
+                    <Directory Id="INSTALLFOLDER" Name="DataLab">
+                        <Component Id="ProgramFiles" Guid="BB205588-F4CF-4E90-A014-75BCE5AA628B" Win64="yes">
+                            <File Id="DataLabExe" Name="datalab-desktop.exe" Source="$(var.AppExe)" />
+                            <File Id="RuntimeTar" Name="runtime.tar.gz" Source="$(var.RuntimeTar)" />
+                            <File Id="RuntimeId" Name="runtime-id.txt" Source="$(var.RuntimeId)" />
+                            <RegistryValue Root="HKCU" Key="Software\DataLab\Desktop" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+                            <RemoveFolder Id="RemoveAppFolder" On="uninstall" />
+                            <RemoveFolder Id="RemoveProgramsFolderIfEmpty" Directory="UserProgramsFolder" On="uninstall" />
+                        </Component>
+                    </Directory>
+                </Directory>
+            </Directory>
+            <Directory Id="ProgramMenuFolder">
+                <Directory Id="ApplicationProgramsFolder" Name="$(var.ProductName)">
+                    <Component Id="StartMenu" Guid="FDF88825-FE88-4676-9FD1-1342911CEA68" Win64="yes">
+                        <Shortcut Id="AgentVerseShortcut" Name="$(var.ProductName)" Description="$(var.ProductName) Windows workbench"
+                                  Target="[#DataLabExe]" WorkingDirectory="INSTALLFOLDER" Advertise="no" Icon="AppIcon" />
+                        <RegistryValue Root="HKCU" Key="Software\AgentVerse\Desktop" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+                        <RemoveFolder Id="RemoveStartMenuFolder" On="uninstall" />
+                    </Component>
+                </Directory>
+            </Directory>
+        </Directory>
+        <Feature Id="Application" Title="$(var.ProductName)" Level="1">
+            <ComponentRef Id="ProgramFiles" />
+            <ComponentRef Id="StartMenu" />
+        </Feature>
+    </Product>
+</Wix>

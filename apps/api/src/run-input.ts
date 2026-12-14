@@ -1,6 +1,6 @@
 import type { RunAgentInput } from "@ag-ui/client";
-import type { EvidenceKind, EvidenceRef, EvidenceSelection } from "@datafoundry/contracts";
-import type { ConfigResourceKind, MetadataStore } from "@datafoundry/metadata";
+import type { EvidenceKind, EvidenceRef, EvidenceSelection, ReasoningEffort } from "@datafoundry/contracts";
+import type { ConfigResourceKind, MetadataStore, SessionKind } from "@datafoundry/metadata";
 import type { SkillMode, SkillPolicyConfig } from "@datafoundry/skills";
 
 import { preferConnectedResourceId } from "./model-profile-connection-status.js";
@@ -16,6 +16,9 @@ export type RunConfigDefaults = {
 };
 
 export type EffectiveRunConfig = {
+  /** Absent on legacy DataLab runs so their replay fingerprints remain stable. */
+  sessionKind?: SessionKind;
+  reasoningEffort?: ReasoningEffort;
   activeDatasourceId?: string;
   activeLlmProfileId?: string;
   activeSkillId?: string;
@@ -68,13 +71,40 @@ export type EffectiveRunConfig = {
 
 export type PerRunMentionKind = "db" | "kb" | "mcp" | "skill";
 
+/** Only a creation hint. Persisted ownership always wins, including for legacy IDs. */
+export const newSessionKind = (id: string, requested: unknown): SessionKind =>
+  requested === "general" || requested === "datalab"
+    ? requested
+    : id.startsWith("av-general-") ? "general" : "datalab";
+
+export const newRunSessionKind = (input: RunAgentInput): SessionKind =>
+  newSessionKind(input.threadId, extractRunConfigRecord(input).sessionKind);
+
 /** Parse and validate the frontend run_config into the backend's effective run policy. */
 export const extractEffectiveRunConfig = (
   input: RunAgentInput,
   defaultDatasourceId?: string,
-  defaults?: RunConfigDefaults
+  defaults?: RunConfigDefaults,
+  sessionKind: SessionKind = newRunSessionKind(input)
 ): EffectiveRunConfig => {
   const runConfig = extractRunConfigRecord(input);
+  const activeLlmProfileId = stringFromAliases(runConfig, ["activeLlmProfileId", "active_llm_profile_id"])
+    ?? defaults?.activeLlmProfileId;
+  // General conversations share the model only. In particular, a client cannot
+  // re-enable an inherited datasource, tool, file or analysis protocol here.
+  if (sessionKind === "general") {
+    const { reasoningEffort } = runConfig;
+    return {
+      sessionKind,
+      ...(reasoningEffort === "off" || reasoningEffort === "high" || reasoningEffort === "max"
+        ? { reasoningEffort } : {}),
+      ...(activeLlmProfileId ? { activeLlmProfileId } : {}),
+      enabledDatasourceIds: [], enabledKnowledgeIds: [], enabledMcpServerIds: [],
+      enabledSkillIds: [], skillMode: "none", skillIds: [], skillTags: [], skillPolicy: extractSkillPolicy({}),
+      evidenceRefs: [], fileIds: [],
+      protocol: { protocolId: "general-task", protocolVersion: "1" }
+    };
+  }
   const legacyDatasourceId = extractDatasourceId(input);
   const configuredDatasourceId = stringFromAliases(runConfig, ["activeDatasourceId", "active_datasource_id"]);
   const datasourceOverride = stringArrayOptionFromAliases(
@@ -93,8 +123,6 @@ export const extractEffectiveRunConfig = (
     : (requestedActiveDatasourceId && effectiveDatasourceIds.includes(requestedActiveDatasourceId)
       ? requestedActiveDatasourceId
       : effectiveDatasourceIds[0]);
-  const activeLlmProfileId = stringFromAliases(runConfig, ["activeLlmProfileId", "active_llm_profile_id"])
-    ?? defaults?.activeLlmProfileId;
   const skillOverride = stringArrayOptionFromAliases(runConfig, ["enabledSkillIds", "enabled_skill_ids"]);
   const skillIdsOverride = stringArrayOptionFromAliases(runConfig, ["skillIds", "skill_ids"]);
   const configuredSkillId = stringFromAliases(runConfig, ["activeSkillId", "active_skill_id"]);
@@ -169,8 +197,10 @@ export const resolveEffectiveRunConfig = (
   defaultDatasourceId?: string,
   workspaceId = "default"
 ): EffectiveRunConfig => {
-  const defaults = loadWorkspaceRunDefaults(metadataStore, userId, workspaceId);
-  const config = extractEffectiveRunConfig(input, defaultDatasourceId, defaults);
+  const stored = metadataStore.sessions.find({ user_id: userId, session_id: input.threadId });
+  const kind = stored?.session_kind ?? newRunSessionKind(input);
+  const defaults = loadWorkspaceRunDefaults(metadataStore, userId, workspaceId, kind);
+  const config = extractEffectiveRunConfig(input, defaultDatasourceId, defaults, kind);
   return {
     ...config,
     resourceRevisions: resolveResourceRevisions(config, metadataStore, userId, workspaceId)
@@ -180,9 +210,11 @@ export const resolveEffectiveRunConfig = (
 const loadWorkspaceRunDefaults = (
   metadataStore: MetadataStore,
   userId: string,
-  workspaceId: string
+  workspaceId: string,
+  sessionKind: SessionKind
 ): RunConfigDefaults => {
-  const datasourceIds = metadataStore.dataSources.list({ user_id: userId })
+  const general = sessionKind === "general";
+  const datasourceIds = general ? [] : metadataStore.dataSources.list({ user_id: userId })
     .filter((item) => {
       const config = recordFromUnknown(item.config_json) ?? {};
       return item.status === "ready" && config.defaultEnabled !== false;
@@ -194,15 +226,15 @@ const loadWorkspaceRunDefaults = (
     kind
   }).filter((item) => item.default_enabled && item.status !== "disabled");
   const modelProfiles = enabled("model-profile");
-  const skillIds = enabled("skill").map((item) => item.id);
+  const skillIds = general ? [] : enabled("skill").map((item) => item.id);
   const activeLlmProfileId = preferConnectedResourceId(modelProfiles);
   return {
     ...(datasourceIds[0] ? { activeDatasourceId: datasourceIds[0] } : {}),
     ...(activeLlmProfileId ? { activeLlmProfileId } : {}),
     ...(skillIds[0] ? { activeSkillId: skillIds[0] } : {}),
     enabledDatasourceIds: datasourceIds,
-    enabledKnowledgeIds: enabled("knowledge-base").map((item) => item.id),
-    enabledMcpServerIds: enabled("mcp-server").map((item) => item.id),
+    enabledKnowledgeIds: general ? [] : enabled("knowledge-base").map((item) => item.id),
+    enabledMcpServerIds: general ? [] : enabled("mcp-server").map((item) => item.id),
     enabledSkillIds: skillIds
   };
 };

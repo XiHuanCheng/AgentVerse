@@ -2,13 +2,15 @@
 
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { LocaleProvider } from "../../i18n/locale-context";
+import { WindowBar } from "../../app/data-tasks/agentverse/WindowBar";
 import { configApi } from "../../lib/config-api/client";
 
 export type AuthMode = "login" | "register" | "forgot" | "verify" | "reset";
 
 const AUTH_MODE_META: Record<AuthMode, { title: string; subtitle: string; submit: string }> = {
-  login: { title: "Sign in", subtitle: "Welcome back to DataLab", submit: "Sign in" },
-  register: { title: "Create account", subtitle: "Get started with DataLab", submit: "Create account" },
+  login: { title: "Sign in", subtitle: "Welcome back to AgentVerse", submit: "Sign in" },
+  register: { title: "Create account", subtitle: "Get started with AgentVerse", submit: "Create account" },
   forgot: { title: "Forgot password", subtitle: "We'll send you a reset link", submit: "Send reset link" },
   verify: { title: "Verify email", subtitle: "Enter the code we sent you", submit: "Verify email" },
   reset: { title: "Reset password", subtitle: "Choose a new password", submit: "Reset password" },
@@ -231,7 +233,7 @@ function AuthModeSwitch({
     <div className="mt-5 border-t border-border pt-4 text-center text-xs text-muted">
       {mode === "login" ? (
         registrationEnabled ? (
-          <p>New to DataLab? {link("Create an account", onGoRegister)}</p>
+          <p>New to AgentVerse? {link("Create an account", onGoRegister)}</p>
         ) : (
           <p>Registration is closed. Contact your deployment administrator.</p>
         )
@@ -298,12 +300,13 @@ export function PasswordAuthShell({
 }) {
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface-subtle p-6 text-foreground">
+      <div className="fixed inset-x-0 top-0 z-50">
+        <LocaleProvider><WindowBar /></LocaleProvider>
+      </div>
       <section className="auth-card-in w-full max-w-sm">
         <div className="mb-6 flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-xs font-bold tracking-tight text-white">
-            DL
-          </span>
-          <span className="text-sm font-semibold text-foreground">DataLab</span>
+          <img src="/agentverse.svg" alt="" width={34} height={34}/>
+          <span className="text-sm font-semibold text-foreground">AgentVerse</span>
         </div>
         <div className="rounded-xl border border-border bg-surface p-6 shadow-[var(--shadow-card)]">
           <div className="mb-5">

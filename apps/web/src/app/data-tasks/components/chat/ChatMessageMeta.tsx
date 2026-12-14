@@ -56,6 +56,16 @@ export function ChatMessageAvatar({ role, className = "" }: {
 }) {
   const { currentUser } = useDataTaskIdentity();
   const name = role === "assistant" ? "DataLab" : currentUser.displayName || currentUser.userId;
+  if (role === "assistant") {
+    return (
+      <img
+        src="/agentverse.svg" width={27} height={27}
+        role="img" alt={name} aria-label={name} title={name}
+        className={`shrink-0 ${className}`}
+        data-testid="chat-assistant-avatar"
+      />
+    );
+  }
   return (
     <span
       role="img"
@@ -64,8 +74,25 @@ export function ChatMessageAvatar({ role, className = "" }: {
       className={`inline-grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-surface-subtle text-xs font-semibold text-foreground ${className}`}
       data-testid={`chat-${role}-avatar`}
     >
-      {role === "assistant" ? "D" : identityInitials(currentUser)}
+      {identityInitials(currentUser)}
     </span>
+  );
+}
+
+export function DataMessageHeader({ role, model, children }: {
+  role: "assistant" | "user";
+  model?: string;
+  children?: ReactNode;
+}) {
+  const { currentUser } = useDataTaskIdentity();
+  return (
+    <div className={`av-meta flex-wrap break-words ${role === "user" ? "justify-end" : ""}`}>
+      {role === "user" ? <strong>{currentUser.displayName || currentUser.userId}</strong> : null}
+      <ChatMessageAvatar role={role} />
+      {role === "assistant" ? <strong>DataLab</strong> : null}
+      {model ? <span>{model}</span> : null}
+      {children}
+    </div>
   );
 }
 

@@ -25,7 +25,10 @@ describe("session branch intent pinning", () => {
     });
   });
 
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  afterEach(() => {
+    metadata.close();
+    rmSync(root, { recursive: true, force: true });
+  });
 
   const seedRevisions = () => {
     const first = metadata.sessionIntents.upsert({
@@ -54,6 +57,7 @@ describe("session branch intent pinning", () => {
     });
 
     expect(created.branch.fork_intent_revision_id).toBe(first.id);
+    expect(created.session.session_kind).toBe("datalab");
     expect(metadata.sessionIntents.resolveForSession({
       user_id: userId, session_id: created.session.id
     })?.id).toBe(first.id);

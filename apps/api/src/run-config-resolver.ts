@@ -5,6 +5,7 @@ import {
   STATIC_AGENT_TOOL_NAMES,
   type AgentModelContextProfile
 } from "@datafoundry/agent-runtime";
+import type { GeneralChatOptions } from "@datafoundry/contracts";
 import type { MetadataStore } from "@datafoundry/metadata";
 import {
   selectSkillsForRun,
@@ -15,6 +16,7 @@ import {
 import type { PolicyMcpClientConfig, PolicyMcpToolConfig } from "./policy-mcp-middleware.js";
 
 import { resolveEffectiveRunConfig, type EffectiveRunConfig } from "./run-input.js";
+import { generalChatImage } from "./general-chat-image.js";
 import type { ServerModelEnv } from "./server-model-env.js";
 
 export type ResolvedRunConfig = {
@@ -79,12 +81,17 @@ export const resolveRunConfig = (input: ResolveRunConfigInput): ResolvedRunConfi
     ...resolveEffectiveResourceRevisions(effectiveRunConfig, input.metadataStore, input.userId, input.workspaceId),
     ...Object.fromEntries(skillSelection.selectedSkills.map((skill) => [`skill:${skill.id}`, skill.revision]))
   };
+  const image = effectiveRunConfig.sessionKind === "general" ? generalChatImage(input.runInput) : undefined;
   const modelProvider = resolveRunModelProvider(
     effectiveRunConfig.activeLlmProfileId,
     input.metadataStore,
     input.userId,
     input.workspaceId,
-    input.serverModelEnv ?? process.env
+    input.serverModelEnv ?? process.env,
+    effectiveRunConfig.sessionKind === "general" ? {
+      ...(effectiveRunConfig.reasoningEffort ? { reasoningEffort: effectiveRunConfig.reasoningEffort } : {}),
+      ...(image ? { image } : {})
+    } : undefined
   );
   const modelSettings = resolveModelSettings(
     effectiveRunConfig.activeLlmProfileId,
@@ -245,10 +252,11 @@ const resolveRunModelProvider = (
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string,
-  serverModelEnv: ServerModelEnv
+  serverModelEnv: ServerModelEnv,
+  chat?: GeneralChatOptions
 ): Exclude<ReturnType<typeof createModelProviderFromEnv>, { kind: "mock" }> => {
   if (!profileId || profileId === "server-default") {
-    const provider = createModelProviderFromEnv(serverModelEnv);
+    const provider = createModelProviderFromEnv(serverModelEnv, chat);
     if (provider.kind === "mock") {
       throw new Error("PROVIDER_CONFIG_MISSING:Configure a deployment model for server-default.");
     }
@@ -278,13 +286,14 @@ const resolveRunModelProvider = (
       model: stringRecordValue(profile.payload, "modelName") ?? stringRecordValue(profile.payload, "model") ?? "",
       base_url: stringRecordValue(profile.payload, "baseUrl") ?? stringRecordValue(profile.payload, "base_url") ?? "",
       ...(apiKey ? { api_key: apiKey } : {})
-    });
+    }, chat);
     if (provider.kind === "mock") {
       throw new Error(`PROVIDER_CONFIG_MISSING:${currentId}`);
     }
     providers.push(provider);
     profileIds.push(currentId);
-    currentId = stringRecordValue(profile.payload, "fallbackProfileId");
+    // Image approval covers the selected model only, never another provider on retry.
+    currentId = chat?.image ? undefined : stringRecordValue(profile.payload, "fallbackProfileId");
   }
   const primary = providers[0];
   if (!primary) {
@@ -293,15 +302,19 @@ const resolveRunModelProvider = (
   if (providers.length === 1) {
     return primary;
   }
+  const chain = (generalChat = false) => providers.map((provider, index) => ({
+    id: profileIds[index] as string,
+    model: generalChat ? provider.generalChatModel ?? provider.model : provider.model,
+    maxRetries: 1,
+    enabled: true
+  }));
   return {
     kind: primary.kind,
     model_name: profileIds.join(" -> "),
-    model: providers.map((provider, index) => ({
-      id: profileIds[index] as string,
-      model: provider.model,
-      maxRetries: 1,
-      enabled: true
-    }))
+    model: chain(),
+    // Only the selected profile can accept an image on the next turn.
+    ...(primary.generalChatImageInput ? { generalChatImageInput: primary.generalChatImageInput } : {}),
+    ...(chat?.reasoningEffort ? { generalChatModel: chain(true) } : {})
   };
 };
 

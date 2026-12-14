@@ -26,18 +26,26 @@ const runtimeRoot = join(resourceParent, "runtime");
 const archiveName = "runtime.tar.gz";
 const archiveIdName = "runtime-id.txt";
 const artifactMarker = ".datafoundry-runtime";
+const { productName, version } = JSON.parse(readFileSync(join(resourceParent, "tauri.conf.json"), "utf8"));
+// Model credentials and the user's local storage belong to the installed API only.
+const buildEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !/(?:_API_KEY|_TOKEN|_SECRET|SECRET_MASTER_KEY|WORKBUDDY_MODEL_CONFIG)$/iu.test(key)));
 
-function run(command, args, cwd, env = process.env) {
+function run(command, args, cwd, env = buildEnv) {
   const result = spawnSync(command, args, { cwd, env, stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${basename(command)} ${args[0]} failed (${result.status ?? result.signal}).`);
 }
 
-function runNode(args, cwd, env = process.env) {
+function runNode(args, cwd, env = buildEnv) {
   run(process.execPath, args, cwd, env);
 }
 
-const isRuntimeFile = (path) => !/(?:\.map|\.d\.[cm]?ts)$/iu.test(basename(path));
+const isRuntimeFile = (path) => {
+  const name = basename(path);
+  return !/(?:\.map|\.d\.[cm]?ts)$/iu.test(name)
+    && !/^(?:\.env(?:\..*)?|\.npmrc|\.workbuddy|runtime-secrets|(?:workbench|agent-state)\.sqlite(?:-.*)?)$/iu.test(name);
+};
 
 function copy(sourceRoot, destinationRoot, relativePath) {
   const destination = join(destinationRoot, relativePath);
@@ -82,8 +90,7 @@ function copyDependencies(stagingRoot) {
       filter: (entry) => {
         const name = basename(entry);
         // Copy nested packages separately according to the lockfile.
-        if (name === "node_modules" || name === ".npmrc" || /^\.env(?:\.|$)/iu.test(name)) return false;
-        if (!isRuntimeFile(entry)) return false;
+        if (name === "node_modules" || !isRuntimeFile(entry)) return false;
         // The native binary is in lib/binding. Sources and build fixtures are not loaded at runtime.
         const relativePath = relative(source, entry);
         return !duckdb || !["src", "vendor", "test", "examples"].includes(relativePath.split(sep)[0]);
@@ -105,7 +112,7 @@ function seedDemo(stagingRoot) {
     copy(repoRoot, seedRoot, "scripts/seed-dtc-growth-demo.mjs");
     copy(repoRoot, seedRoot, "scripts/lib/authenticated-test-client.mjs");
     runNode(["scripts/seed-dtc-growth-demo.mjs"], seedRoot, {
-      ...process.env,
+      ...buildEnv,
       SKIP_DTC_GROWTH_REGISTER: "1",
     });
     copy(seedRoot, stagingRoot, "storage/fixtures/dtc-growth-demo.sqlite");
@@ -165,7 +172,7 @@ await import(pathToFileURL(nextCli));
 
   copyDependencies(stagingRoot);
   seedDemo(stagingRoot);
-  writeFileSync(join(stagingRoot, artifactMarker), "DataFoundry Windows desktop runtime\n");
+  writeFileSync(join(stagingRoot, artifactMarker), `${productName} ${version}\n`);
 }
 
 async function archiveRuntime(buildRoot, stagingRoot) {
@@ -186,10 +193,10 @@ if (existsSync(runtimeRoot) && !existsSync(join(runtimeRoot, artifactMarker))) {
   throw new Error(`Refusing to overwrite an unrecognized runtime directory: ${runtimeRoot}`);
 }
 
-console.log("Building the DataLab API and Next.js workbench...");
+console.log("Building the AgentVerse API and Next.js workbench...");
 runNode(["node_modules/typescript/bin/tsc", "-b", "tsconfig.build.json"], repoRoot);
 runNode(["../../node_modules/next/dist/bin/next", "build"], join(repoRoot, "apps/web"), {
-  ...process.env,
+  ...buildEnv,
   NEXT_PUBLIC_CONFIG_API_URL: "",
   NEXT_PUBLIC_AGENT_RUNTIME_URL: "",
 });

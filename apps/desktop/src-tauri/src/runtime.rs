@@ -71,7 +71,7 @@ impl Services {
             });
 
         result
-            .map(|()| format!("{web_origin}/data-tasks"))
+            .map(|()| format!("{web_origin}/"))
             .map_err(|error| format!("{error}\nService logs: {}", logs.display()))
     }
 
@@ -95,7 +95,7 @@ impl Services {
         {
             let mut state = self.state();
             if state.stopping {
-                return Err("DataLab is closing.".into());
+                return Err("AgentVerse is closing.".into());
             }
             let child = command
                 .spawn()
@@ -105,7 +105,7 @@ impl Services {
         loop {
             {
                 let mut state = self.state();
-                let (child, _) = state.unpacking.as_mut().ok_or("DataLab is closing.")?;
+                let (child, _) = state.unpacking.as_mut().ok_or("AgentVerse is closing.")?;
                 if let Some(status) = child
                     .try_wait()
                     .map_err(|error| format!("Could not check the runtime extractor: {error}"))?
@@ -136,10 +136,10 @@ impl Services {
     ) -> Result<(u32, u32), String> {
         let mut state = self.state();
         if state.stopping {
-            return Err("DataLab is closing.".into());
+            return Err("AgentVerse is closing.".into());
         }
         if state.children.is_some() {
-            return Err("The DataLab services have already started.".into());
+            return Err("The AgentVerse services have already started.".into());
         }
 
         let node = runtime.join("node.exe");
@@ -148,15 +148,16 @@ impl Services {
         for file in [&node, &api_entry, &web_entry] {
             if !file.is_file() {
                 return Err(format!(
-                    "The DataLab runtime is missing {}.",
+                    "The AgentVerse runtime is missing {}.",
                     file.display()
                 ));
             }
         }
 
         for port in [API_PORT, WEB_PORT] {
-            TcpListener::bind(loopback(port))
-                .map_err(|error| format!("DataLab could not reserve local port {port}: {error}"))?;
+            TcpListener::bind(loopback(port)).map_err(|error| {
+                format!("AgentVerse could not reserve local port {port}: {error}")
+            })?;
         }
 
         let logs = data_dir.join("logs");
@@ -166,6 +167,18 @@ impl Services {
         let storage = data_dir.join("storage");
 
         let mut api_command = node_command(&node, &api_entry, data_dir);
+        // Opt-in is local to this Windows user. Only the API ever sees the model file.
+        if data_dir.join("use-workbuddy-model").is_file()
+            && std::env::var_os("WORKBUDDY_MODEL_CONFIG").is_none()
+            && std::env::var_os("LLM_API_KEY").is_none()
+        {
+            if let Some(path) = std::env::var_os("USERPROFILE")
+                .map(|home| Path::new(&home).join(".workbuddy").join("models.json"))
+                .filter(|path| path.is_file())
+            {
+                api_command.env("WORKBUDDY_MODEL_CONFIG", path);
+            }
+        }
         api_command
             .env("API_HOST", "127.0.0.1")
             .env("API_PORT", API_PORT.to_string())
@@ -225,7 +238,7 @@ impl Services {
             thread::sleep(PROBE_INTERVAL);
         }
         Err(format!(
-            "The DataLab services did not become ready within {} seconds.",
+            "The AgentVerse services did not become ready within {} seconds.",
             STARTUP_TIMEOUT.as_secs()
         ))
     }
@@ -236,15 +249,15 @@ impl Services {
             .children
             .as_mut()
             .filter(|children| children.ids() == ids)
-            .ok_or("DataLab is closing.")?;
+            .ok_or("AgentVerse is closing.")?;
 
         for (name, child) in [("API", &mut children.api), ("Web", &mut children.web)] {
-            let status = child
-                .try_wait()
-                .map_err(|error| format!("Could not check the DataLab {name} service: {error}"))?;
+            let status = child.try_wait().map_err(|error| {
+                format!("Could not check the AgentVerse {name} service: {error}")
+            })?;
             if let Some(status) = status {
                 return Err(format!(
-                    "The DataLab {name} service exited during startup ({status})."
+                    "The AgentVerse {name} service exited during startup ({status})."
                 ));
             }
         }
@@ -261,7 +274,7 @@ pub fn wait_for_web(port: u16) -> Result<(), String> {
         thread::sleep(PROBE_INTERVAL);
     }
     Err(format!(
-        "The local DataLab web service on port {port} did not become ready."
+        "The local AgentVerse web service on port {port} did not become ready."
     ))
 }
 
@@ -452,5 +465,5 @@ fn owns_listeners((api_id, web_id): (u32, u32)) -> Result<bool, String> {
 
 #[cfg(not(windows))]
 fn owns_listeners(_: (u32, u32)) -> Result<bool, String> {
-    Err("The bundled DataLab runtime requires Windows.".into())
+    Err("The bundled AgentVerse runtime requires Windows.".into())
 }

@@ -8,6 +8,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { Network } from "lucide-react";
 import { useT } from "../../../i18n/locale-context";
 import type {
   DatalinkEdgeDto,
@@ -280,7 +281,7 @@ export function DataLinkPanel({ onBack, onOpenMcpSettings }: DataLinkPanelProps)
   }, [rootNodeId, selectedItem]);
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface">
+    <div className="av-resource-page">
       <PanelHeader
         graph={graph}
         loadingGraph={loadingGraph}
@@ -289,7 +290,7 @@ export function DataLinkPanel({ onBack, onOpenMcpSettings }: DataLinkPanelProps)
         onRefresh={() => void loadGraph(serverId)}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div className="av-resource-body">
         <div className="flex flex-col gap-4">
           {error ? <ErrorBanner message={error} /> : null}
 
@@ -448,7 +449,7 @@ function PanelHeader({
 }) {
   const t = useT();
   return (
-    <div className="flex h-16 items-center gap-3 border-b border-border px-4">
+    <div className="av-resource-header">
       <button
         type="button"
         onClick={onBack}
@@ -458,6 +459,7 @@ function PanelHeader({
       >
         <BackIcon />
       </button>
+      <span className="av-resource-icon"><Network size={16} strokeWidth={1.7} aria-hidden /></span>
       <div className="min-w-0 flex-1">
         <h2 className={panelTitleClass}>{t("dataLink.title")}</h2>
         <p className="text-xs text-muted-light">
@@ -542,18 +544,13 @@ function RootEntryPanel({
   return (
     <aside className={sidePanelClass}>
       <div className={sectionLabelClass}>{t("dataLink.entry")}</div>
-      <div className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-border bg-surface-subtle p-1">
+      <div className="av-resource-tabs mt-3 w-full">
         {(["table", "entity"] as EntryMode[]).map((mode) => (
           <button
             key={mode}
             type="button"
             onClick={() => onEntryModeChange(mode)}
-            className={[
-              "h-8 rounded-md text-xs font-semibold capitalize transition",
-              entryMode === mode
-                ? "bg-white text-slate-900 shadow-[var(--shadow-card)]"
-                : "text-muted-light hover:text-foreground",
-            ].join(" ")}
+            aria-pressed={entryMode === mode}
           >
             {mode === "table" ? t("dataLink.tables") : t("dataLink.entities")}
           </button>
@@ -574,7 +571,7 @@ function RootEntryPanel({
             className={[
               "w-full rounded-lg border px-3 py-2 text-left transition",
               rootNodeId === node.id
-                ? "border-cyan-200 bg-cyan-50 text-cyan-950"
+                ? "av-resource-selected"
                 : "border-transparent bg-white text-slate-700 hover:border-border hover:bg-surface-subtle",
             ].join(" ")}
           >
@@ -619,7 +616,7 @@ function EdgeTypeToolbar({
               className={[
                 "h-7 rounded-full border px-2.5 text-[11px] font-semibold transition",
                 enabledEdgeTypes.has(edgeType.type)
-                  ? "border-cyan-200 bg-cyan-50 text-cyan-900"
+                  ? "av-resource-selected"
                   : "border-slate-200 bg-slate-50 text-slate-400",
               ].join(" ")}
             >
@@ -741,13 +738,13 @@ function DataLinkCanvas({
       >
         <defs>
           <pattern id="datalink-dot-grid" width="28" height="28" patternUnits="userSpaceOnUse">
-            <circle cx="1" cy="1" r="1" fill="#cbd5e1" opacity="0.58" />
+            <circle cx="1" cy="1" r="1" fill="var(--color-slate-300)" opacity="0.58" />
           </pattern>
           <filter id="datalink-node-shadow" x="-30%" y="-30%" width="160%" height="160%">
             <feDropShadow dx="0" dy="7" floodColor="#0f172a" floodOpacity="0.14" stdDeviation="8" />
           </filter>
         </defs>
-        <rect width={layout.width} height={layout.height} fill="#f8fafc" />
+        <rect width={layout.width} height={layout.height} fill="var(--surface-subtle)" />
         <rect width={layout.width} height={layout.height} fill="url(#datalink-dot-grid)" />
         <g>
           {layout.links.map((link) => (
@@ -880,7 +877,7 @@ function InspectorPanel({
 function LoadingServersState() {
   const t = useT();
   return (
-    <section className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
+    <section className="av-resource-empty">
       <p className="text-sm font-semibold text-slate-800">{t("dataLink.loading")}</p>
     </section>
   );
@@ -889,9 +886,9 @@ function LoadingServersState() {
 function EmptyGraphState({ onOpenMcpSettings }: { onOpenMcpSettings: () => void }) {
   const t = useT();
   return (
-    <section className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
+    <section className="av-resource-empty">
       <p className="text-sm font-semibold text-slate-800">{t("dataLink.emptyTitle")}</p>
-      <button type="button" onClick={onOpenMcpSettings} className={`mt-4 ${btnSecondaryClass}`}>
+      <button type="button" onClick={onOpenMcpSettings} className="av-resource-add mt-4">
         {t("dataLink.openMcpSettings")}
       </button>
     </section>
@@ -1356,7 +1353,7 @@ function CanvasLink({
       <path
         d={path}
         fill="none"
-        stroke={selected ? "#0f766e" : edgeColor(link.type, active)}
+        stroke={selected ? "var(--av-accent)" : edgeColor(link.type, active)}
         strokeLinecap="round"
         strokeWidth={selected ? 3.2 : active ? 2.1 : 1.2}
       />
@@ -1417,7 +1414,7 @@ function CanvasNode({
       <circle
         r={node.radius}
         fill={active ? palette.fill : "#cbd5e1"}
-        stroke={selected ? "#0f766e" : palette.stroke}
+        stroke={selected ? "var(--av-accent)" : palette.stroke}
         strokeWidth={selected ? 2.8 : node.root ? 2.2 : 1.6}
       />
       {node.expanded ? <circle r="3" cx={node.radius - 3} cy={-node.radius + 3} fill="#ffffff" /> : null}
@@ -1616,8 +1613,7 @@ const fieldClass =
   "h-9 rounded-lg border border-border bg-white px-3 text-sm text-slate-900 outline-none transition " +
   "focus:border-slate-400";
 const primaryButtonClass =
-  "h-9 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white transition hover:bg-teal-800 " +
-  "disabled:cursor-not-allowed disabled:opacity-40";
+  "av-resource-add disabled:cursor-not-allowed disabled:opacity-40";
 const dangerButtonClass =
   "h-9 rounded-lg border border-rose-200 bg-rose-50 px-4 text-sm font-semibold text-rose-800 transition " +
   "hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40";

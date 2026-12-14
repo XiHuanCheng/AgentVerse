@@ -1,4 +1,6 @@
-<h1 align="center">DataLab</h1>
+<h1 align="center">AgentVerse · DataLab 数据分析</h1>
+
+> DataLab 已集成到 AgentVerse 跨境电商一站式工作台。请从 [AgentVerse 项目首页](README.md) 查看新版界面、业务模块、演示和启动步骤。本文保留原有数据分析模块的技术资料，部分界面和命令对应早期版本。
 
 DataLab 基于 [DataFoundry](https://github.com/datagallery-lab/datafoundry)，增加了可选的 FastAPI 后端和 pandas 分析，并将网页工作台命名为 DataLab。[LICENSE](LICENSE) 保留 Apache 2.0 许可证和上游署名。
 

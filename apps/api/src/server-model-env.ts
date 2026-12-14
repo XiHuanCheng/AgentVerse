@@ -37,8 +37,9 @@ const readWorkBuddyModel = (path: string, env: Environment): ServerModelEnv | un
   try {
     const stats = statSync(path);
     if (!stats.isFile() || stats.size > 1024 * 1024) return undefined;
-    const parsed = record(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/u, "")));
-    for (const entry of Array.isArray(parsed?.models) ? parsed.models : []) {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/u, ""));
+    const entries = Array.isArray(parsed) ? parsed : record(parsed)?.models;
+    for (const entry of Array.isArray(entries) ? entries : []) {
       const model = record(entry);
       const id = typeof model?.id === "string" ? model.id.trim() : undefined;
       if (!id || !isDeepSeekFlashModel(id)) continue;

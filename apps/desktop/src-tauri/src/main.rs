@@ -2,6 +2,7 @@
 
 mod payload;
 mod runtime;
+mod window_controls;
 
 use std::{sync::Arc, thread};
 use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewWindow};
@@ -18,24 +19,27 @@ fn main() {
             }
         }))
         .setup(move |app| {
-            let window = app
-                .get_webview_window("main")
-                .ok_or("The DataLab window could not be created")?;
             let resources = app.path().resource_dir()?;
             let data_dir = app.path().app_local_data_dir()?;
+            let dev = cfg!(debug_assertions) && !resources.join(payload::ARCHIVE).is_file();
+            let port = if dev {
+                dev_web_port()
+            } else {
+                Ok(runtime::WEB_PORT)
+            };
+            let window = window_controls::create(app, port.as_ref().ok().copied())?;
             if let Err(error) = fit_workbench_window(&window) {
-                eprintln!("Could not fit the DataLab window: {error}");
+                eprintln!("Could not fit the AgentVerse window: {error}");
             }
             window.show()?;
 
             thread::spawn(move || {
-                let destination =
-                    if cfg!(debug_assertions) && !resources.join(payload::ARCHIVE).is_file() {
-                        dev_destination()
-                    } else {
-                        payload::prepare(&startup_services, &resources, &data_dir)
-                            .and_then(|runtime_dir| startup_services.start(&runtime_dir, &data_dir))
-                    };
+                let destination = if dev {
+                    port.and_then(dev_destination)
+                } else {
+                    payload::prepare(&startup_services, &resources, &data_dir)
+                        .and_then(|runtime_dir| startup_services.start(&runtime_dir, &data_dir))
+                };
                 if let Err(error) = destination.and_then(|url| navigate(&window, &url)) {
                     startup_services.stop();
                     show_startup_error(&window, &error);
@@ -44,7 +48,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("Could not initialize DataLab");
+        .expect("Could not initialize AgentVerse");
 
     app.run(move |_, event| {
         if matches!(event, RunEvent::Exit) {
@@ -65,7 +69,7 @@ fn fit_workbench_window(window: &WebviewWindow) -> tauri::Result<()> {
     let inner = window.inner_size()?;
     let outer = window.outer_size()?;
 
-    // Tauri resizes the client area, but the whole decorated window must fit.
+    // Account for any frame left by the OS at the current DPI.
     let frame_width = outer.width.saturating_sub(inner.width);
     let frame_height = outer.height.saturating_sub(inner.height);
     let max_inner_size = PhysicalSize::new(
@@ -107,19 +111,22 @@ fn fit_workbench_window(window: &WebviewWindow) -> tauri::Result<()> {
     ))
 }
 
-fn dev_destination() -> Result<String, String> {
-    let port = match std::env::var("DATAFOUNDRY_DESKTOP_WEB_PORT") {
+fn dev_web_port() -> Result<u16, String> {
+    match std::env::var("DATAFOUNDRY_DESKTOP_WEB_PORT") {
         Ok(value) => value
             .parse::<u16>()
             .ok()
             .filter(|port| *port > 0)
-            .ok_or_else(|| "DATAFOUNDRY_DESKTOP_WEB_PORT must be a valid port.".to_owned())?,
-        Err(_) => 3000,
-    };
+            .ok_or_else(|| "DATAFOUNDRY_DESKTOP_WEB_PORT must be a valid port.".to_owned()),
+        Err(_) => Ok(3000),
+    }
+}
+
+fn dev_destination(port: u16) -> Result<String, String> {
     runtime::wait_for_web(port).map_err(|error| {
         format!("{error}\nRun npm run dev in the project repository, then reopen the desktop app.")
     })?;
-    Ok(format!("http://127.0.0.1:{port}/data-tasks"))
+    Ok(format!("http://127.0.0.1:{port}/"))
 }
 
 fn navigate(window: &WebviewWindow, url: &str) -> Result<(), String> {
@@ -133,7 +140,7 @@ fn show_startup_error(window: &WebviewWindow, error: &str) {
     eprintln!("{error}");
     if let Ok(message) = serde_json::to_string(error) {
         let _ = window.eval(format!(
-            "window.dataLabStartupError = {message}; window.dispatchEvent(new Event('startup-error'));"
+            "window.agentVerseStartupError = {message}; window.dispatchEvent(new Event('startup-error'));"
         ));
     }
 }

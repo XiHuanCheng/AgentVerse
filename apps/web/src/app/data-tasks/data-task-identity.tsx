@@ -114,7 +114,7 @@ function PasswordIdentityProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!loading && (!currentUser || !value)) {
-      router.replace("/login");
+      router.replace(window.location.pathname === "/data-tasks" ? "/login?data=1" : "/login");
     }
   }, [loading, currentUser, value, router]);
 

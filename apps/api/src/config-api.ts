@@ -55,7 +55,7 @@ import type { IncomingMessage } from "node:http";
 import { basename, join, resolve, sep } from "node:path";
 import writeXlsxFile, { type SheetData } from "write-excel-file/node";
 
-import { resolveEffectiveRunConfig } from "./run-input.js";
+import { newSessionKind, resolveEffectiveRunConfig } from "./run-input.js";
 import { publicRunErrorMessage } from "./run-error-response.js";
 import {
   llmEnvFingerprint,
@@ -905,6 +905,18 @@ const handleDatasourceUpload = async (
   };
 };
 
+// Deleting a session cascades to its branches. Check the stored claim directly:
+// a just-started run may not have registered its cancellation handle yet.
+function hasActiveConversationRun(store: MetadataStore, userId: string, sessionId: string): boolean {
+  const pending = new Set([sessionId]);
+  for (const id of pending) {
+    if (store.runs.findActiveBySession({ user_id: userId, session_id: id })) return true;
+    const children = store.sessionBranches.listChildrenForParents({ user_id: userId, parent_session_ids: [id] });
+    for (const child of children) pending.add(child.child_session_id);
+  }
+  return false;
+}
+
 const handleSessionRequest = async (
   request: IncomingMessage,
   segments: string[],
@@ -916,12 +928,17 @@ const handleSessionRequest = async (
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
     const limit = clampInteger(Number.parseInt(requestUrl.searchParams.get("limit") ?? "", 10), 1, 200, 50);
     const cursor = requestUrl.searchParams.get("cursor");
+    const kind = requestUrl.searchParams.get("kind") ?? "datalab";
+    if (kind !== "general" && kind !== "datalab") {
+      return fail(400, "BAD_REQUEST", "Unknown session kind.");
+    }
     const records = context.metadataStore.sessions.list({
       user_id: context.userId,
+      session_kind: kind,
       limit,
       ...(cursor ? { cursor } : {})
     });
-    const demoSessions = new Set(context.metadataStore.configResources.list({
+    const demoSessions = new Set(kind === "general" ? [] : context.metadataStore.configResources.list({
       kind: SHOP_REVIEW_DEMO_KIND, user_id: context.userId, workspace_id: context.workspaceId
     }).map(({ id }) => id));
     return ok({
@@ -942,6 +959,12 @@ const handleSessionRequest = async (
   }
   if (!sessionId) {
     return fail(400, "BAD_REQUEST", "Session id is required.");
+  }
+  if (action === "shop-review-demo" || action === "shop-review" || action === "mock-operations") {
+    const existing = context.metadataStore.sessions.find({ user_id: context.userId, session_id: sessionId });
+    if ((existing?.session_kind ?? newSessionKind(sessionId, undefined)) === "general") {
+      return fail(409, "CONFLICT", "Open a DataLab session to use this workflow.");
+    }
   }
   if (action === "message-feedback" && segments.length === 2) {
     const scope = { sessionId, userId: context.userId, workspaceId: context.workspaceId };
@@ -1027,12 +1050,17 @@ const handleSessionRequest = async (
     const session = context.metadataStore.sessions.create({
       user_id: context.userId,
       id: sessionId,
+      session_kind: newSessionKind(sessionId, body.sessionKind),
       title: title.slice(0, 80),
       title_source: "user"
     });
     return ok(sessionTitleDto(session));
   }
   if (!action && request.method === "DELETE") {
+    const session = context.metadataStore.sessions.find({ user_id: context.userId, session_id: sessionId });
+    if (session?.session_kind === "general" && hasActiveConversationRun(context.metadataStore, context.userId, sessionId)) {
+      return fail(409, "CONFLICT", "Wait for the conversation or its branches to finish before deleting.");
+    }
     const result = context.metadataStore.sessions.delete({
       user_id: context.userId,
       session_id: sessionId
@@ -1183,6 +1211,7 @@ const handleSessionRequest = async (
 
   return ok({
     sessionId,
+    sessionKind: session.session_kind,
     title: session.title ?? "",
     titleSource: session.title_source ?? "fallback",
     updatedAt: session.updated_at,
@@ -3024,6 +3053,7 @@ const sessionListDto = (
 ): Record<string, unknown> => ({
   id: session.id,
   threadId: session.id,
+  sessionKind: session.session_kind,
   title: session.title ?? "",
   titleSource: session.title_source ?? "fallback",
   createdAt: session.created_at,

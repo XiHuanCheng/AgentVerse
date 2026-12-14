@@ -98,5 +98,5 @@ fn extract(
     _: tempfile::TempDir,
     _: &Path,
 ) -> Result<tempfile::TempDir, String> {
-    Err("The bundled DataLab runtime requires Windows.".into())
+    Err("The bundled AgentVerse runtime requires Windows.".into())
 }

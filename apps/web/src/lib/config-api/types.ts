@@ -580,6 +580,7 @@ export type SessionActiveRunDto = {
 };
 
 export type SessionConversationDto = {
+  sessionKind?: SessionKind;
   sessionId: string;
   title?: string;
   titleSource?: string;
@@ -596,7 +597,10 @@ export type SessionConversationDto = {
   activeRun?: SessionActiveRunDto | null;
 };
 
+export type SessionKind = "general" | "datalab";
+
 export type SessionListItemDto = {
+  sessionKind?: SessionKind;
   id: string;
   threadId: string;
   title?: string;

@@ -26,10 +26,10 @@ describe("DeepSeek chat transport", () => {
       model: modelName,
       base_url: baseUrl,
       api_key: "test-key"
-    });
+    }, { reasoningEffort: "high" });
     if (provider.kind !== "openai-compatible") throw new Error("Expected chat provider");
 
-    const response = await (provider.model as ChatModel).doGenerate({
+    const response = await ((provider.generalChatModel ?? provider.model) as ChatModel).doGenerate({
       prompt: [
         { role: "user", content: [{ type: "text", text: "How many orders?" }] },
         { role: "assistant", content: [{ type: "tool-call", toolCallId: "call_1", toolName: "count_orders", input: {} }] },
@@ -64,6 +64,37 @@ describe("DeepSeek chat transport", () => {
     } else {
       expect(body).not.toHaveProperty("thinking");
     }
+    expect(body).not.toHaveProperty("reasoning_effort");
     expect(response.content).toEqual([{ type: "text", text: "One order." }]);
+  });
+
+  it.each([
+    ["deepseek-flash", "off", "disabled", undefined],
+    ["deepseek-flash", "high", "enabled", "high"],
+    ["deepseek-ai/DeepSeek-V4.1-Flash-1017", "max", "enabled", "max"],
+    ["other-model", "max", undefined, undefined]
+  ] as const)("applies only supported reasoning settings to %s with %s", async (
+    model, effort, expectedThinking, expectedEffort
+  ) => {
+    const sent: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_input: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return Response.json({
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }]
+      });
+    });
+    const provider = createModelProviderFromConfig({
+      provider: "openai-compatible", model, base_url: "https://gateway.example.test/v1", api_key: "test-key"
+    }, { reasoningEffort: effort });
+    if (provider.kind !== "openai-compatible") throw new Error("Expected chat provider");
+    for (const chat of [provider.generalChatModel ?? provider.model, provider.model]) {
+      await (chat as ChatModel).doGenerate({
+        prompt: [{ role: "user", content: [{ type: "text", text: "hello" }] }]
+      });
+    }
+    expect(sent[0]?.thinking).toEqual(expectedThinking ? { type: expectedThinking } : undefined);
+    expect(sent[0]?.reasoning_effort).toBe(expectedEffort);
+    expect(sent[1]?.reasoning_effort).toBeUndefined();
+    expect(sent[1]?.thinking).toEqual(model === "deepseek-flash" ? { type: "disabled" } : undefined);
   });
 });

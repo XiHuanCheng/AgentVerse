@@ -1,145 +1,309 @@
 .viewport {
+  border: solid var(--border, #ede8e4);
+  border-width: 1px 0 0 1px;
+  border-radius: 11px 0 0;
   container: xhs-workbench / inline-size;
+  /* Keep the stage utilities on the same palette as the AgentVerse shell. */
+  --color-slate-50: #fcfaf8;
+  --color-slate-100: #f6f3ef;
+  --color-slate-200: #ede8e4;
+  --color-slate-300: #ded8d2;
+  --color-slate-500: #7c746d;
+  --color-slate-600: #726b65;
+  --color-slate-700: #57514c;
+  --color-slate-800: #403e3c;
+  --color-slate-900: #302d2b;
+  --color-slate-950: #292624;
+  --color-sky-50: #fff6ee;
+  --color-sky-100: #ffecde;
+  --color-sky-700: #df5017;
+  --color-sky-800: #a83709;
+  --color-sky-900: #a83709;
+  --color-sky-950: #89401c;
+  --text-sm: 13px;
+  --text-base: 15px;
+  --gutter: clamp(12px, 1.75vw, 22px);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-slate-800);
+  background: var(--color-slate-50);
+  accent-color: var(--color-sky-700);
+  scroll-padding-top: 90px;
 }
 
 .frame {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100%;
   align-content: start;
-  gap: 1rem;
-  padding: 1rem;
+}
+
+.header, .heading, .actions, .product, .navigation, .navigationButton, .phase {
+  display: flex;
+  align-items: center;
+}
+
+.header, .actions, .navigation {
+  flex-wrap: wrap;
+}
+
+.header {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px var(--gutter) 8px 12px;
+  background: white;
+}
+
+.heading, .actions, .product {
+  gap: 8px;
+  min-width: 0;
+}
+
+.heading h1 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-slate-950);
+}
+
+.back, .navigationButton {
+  border-radius: 8px;
+  min-height: 30px;
+  color: var(--color-slate-700);
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: 32px;
+}
+
+.product {
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--color-slate-600);
+}
+
+.product .field {
+  margin-top: 0;
+  width: min(220px, 38cqi);
+  text-overflow: ellipsis;
 }
 
 .navigation {
-  align-self: start;
-  display: grid;
-  gap: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  background: var(--surface);
-  padding: 0.75rem;
-}
-
-.navigationGroup {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-  gap: 0.25rem;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  gap: 4px;
+  padding: 2px var(--gutter) 10px;
+  background: white;
+  border-bottom: 1px solid var(--color-slate-200);
 }
 
 .navigationButton {
-  display: flex;
-  min-width: 0;
-  min-height: 2.5rem;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  border: 1px solid transparent;
-  border-radius: 0.625rem;
-  padding: 0.4rem 0.65rem;
-  color: var(--text-secondary);
-  text-align: left;
-  font-size: 0.875rem;
+  gap: 5px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  font-weight: 500;
 }
 
-.navigationButton:hover {
-  background: var(--surface-subtle);
+.back:hover, .navigationButton:hover {
+  background: var(--color-slate-100);
 }
 
 .navigationButton[aria-current="page"] {
-  border-color: #c9dbf1;
-  background: #edf5ff;
-  color: #142d59;
-  font-weight: 650;
+  background: var(--color-sky-100);
+  color: var(--color-sky-800);
+  font-weight: 600;
 }
 
-.navigationButton:focus-visible, .metricCard:focus-visible {
-  outline: 2px solid #3969aa;
+.count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-slate-500);
+}
+
+.navigationButton[aria-current="page"] .count {
+  color: inherit;
+}
+
+.viewport :focus-visible {
+  outline: 2px solid var(--color-sky-700);
   outline-offset: 2px;
 }
 
-.content, .stageMain {
+.viewport :disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.content {
   min-width: 0;
+  padding: 14px var(--gutter) 24px;
+}
+
+.stageMain, .card {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .stageGrid {
   display: grid;
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   align-items: start;
 }
 
-.metricGrid {
+.card {
+  border: 1px solid var(--color-slate-200);
+  border-radius: 12px;
+  background: white;
+  padding: 16px;
+}
+
+.primary, .secondary, .field {
+  border: 1px solid var(--color-slate-300);
+  border-radius: 8px;
+  min-height: 32px;
+  background: white;
+  color: var(--color-slate-800);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.primary, .secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 11px;
+  font-weight: 500;
+}
+
+.primary {
+  border-color: transparent;
+  background: var(--color-sky-700);
+  color: white;
+}
+
+.primary:hover:not(:disabled) { background: #c1430e; }
+.secondary:hover:not(:disabled) { background: var(--color-slate-50); }
+
+.field {
+  display: block;
+  margin-top: 4px;
+  min-width: 0;
+  width: 100%;
+  padding: 5px 10px;
+  font-weight: 400;
+  color: var(--color-slate-950);
+}
+
+.field:disabled { background: var(--color-slate-50); }
+.field:focus-visible {
+  outline: none;
+  border-color: var(--color-sky-700);
+  box-shadow: 0 0 0 3px var(--color-sky-100);
+}
+
+.metricGrid, .summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
-  gap: 0.6rem;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.summary {
+  margin-top: 12px;
+}
+
+.summary > div, .metricCard {
+  min-width: 0;
+  border-radius: 9px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.summary > div {
+  background: var(--color-slate-50);
+}
+
+.summary dd, .metricCard strong {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-slate-950);
 }
 
 .metricCard {
   display: grid;
-  min-width: 0;
   align-content: start;
-  gap: 0.3rem;
-  border: 1px solid #e3eaf2;
-  border-radius: 0.875rem;
-  background: #fff;
-  padding: 0.9rem;
-  text-align: left;
+  gap: 4px;
+  background: white;
+  border: 1px solid var(--color-slate-200);
 }
 
 .metricCard:hover {
-  border-color: #b8cce5;
-  background: #f8fbff;
+  border-color: #efbc9e;
+  background: #fffaf6;
+}
+
+.phase {
+  gap: 5px;
+  font-weight: 600;
+}
+
+.phase span {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--color-sky-800);
+  background: var(--color-sky-100);
+  font-size: 11px;
 }
 
 .capabilitiesTable {
   width: 100%;
-  min-width: 42rem;
+  min-width: 720px;
   border-collapse: collapse;
   text-align: left;
-  font-size: 0.82rem;
+  font-size: 13px;
   line-height: 1.5;
 }
 
 .capabilitiesTable td, .capabilitiesTable th {
-  border-bottom: 1px solid var(--border);
-  padding: 0.7rem 0.55rem;
+  border-bottom: 1px solid var(--color-slate-200);
+  padding: 9px;
   vertical-align: top;
 }
 
 .capabilitiesTable thead th {
-  color: var(--text-secondary);
-  font-weight: 550;
-  white-space: nowrap;
+  background: var(--color-slate-50);
+  color: var(--color-slate-600);
+  font-weight: 500;
 }
 
-.capabilitiesTable tbody th {
-  white-space: nowrap;
+.capabilitiesTable th { white-space: nowrap; }
+.capabilitiesTable tbody tr:last-child > * { border-bottom: 0; }
+
+@container xhs-workbench (max-width: 500px) {
+  .navigation { position: static; }
+  .navigationButton { padding-inline: 6px; }
+  .header, .card { padding: 12px; }
+  .product { flex: 1; }
+  .actions, .product .field { width: 100%; }
+  .metricCard { padding: 9px; }
 }
 
-@container xhs-workbench (min-width: 840px) {
-  .frame {
-    grid-template-columns: 10rem minmax(0, 1fr);
-    gap: 1.25rem;
-    padding: 1.25rem;
-  }
-
-  .navigation {
-    position: sticky;
-    top: 1rem;
-  }
-
-  .navigationGroup {
-    grid-template-columns: 1fr;
-  }
+@container xhs-workbench (min-width: 501px) {
+  .summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .metricGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
-@container xhs-workbench (min-width: 1120px) {
-  .frame {
-    grid-template-columns: 11rem minmax(0, 1fr);
-  }
+@container xhs-workbench (min-width: 860px) {
+  .metricGrid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 
 @container xhs-workbench (min-width: 970px) {
-  .stageGrid {
-    grid-template-columns: minmax(0, 1fr) minmax(12.5rem, 24%);
-  }
+  .stageGrid { grid-template-columns: minmax(0, 1fr) minmax(204px, 23%); }
 }

@@ -142,6 +142,7 @@ export const createRunAgentContext = (input: CreateRunAgentContextInput): AgentR
 export const createRunAgentAssembly = async (
   input: CreateRunAgentAssemblyInput
 ): Promise<RunAgentAssembly> => {
+  const generalChat = input.effectiveRunConfig.sessionKind === "general";
   const mcpTools = createPolicyMcpTools(input.mcpRuntime.servers);
   const {
     agent,
@@ -155,6 +156,7 @@ export const createRunAgentAssembly = async (
     workspaceDir,
     sessionDir
   } = await createDataFoundry({
+    generalChat,
     ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
     ...(input.analysisContractGrounder ? { analysisContractGrounder: input.analysisContractGrounder } : {}),
     artifactService: input.artifactService,
@@ -184,7 +186,7 @@ export const createRunAgentAssembly = async (
     ...(input.sessionIntent ? { sessionIntent: input.sessionIntent } : {}),
     ...(input.classifierContext ? { classifierContext: input.classifierContext } : {}),
     skillSelection: input.skillSelection,
-    taskStateRuntime: input.taskStateRuntime,
+    ...(!generalChat ? { taskStateRuntime: input.taskStateRuntime } : {}),
     ...(!input.interactionResume && input.goal ? { goal: input.goal } : {}),
     ...(input.effectiveRunConfig.fileIds.length > 0
       ? { workspaceAttachments: resolveWorkspaceAttachments(input) }

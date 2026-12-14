@@ -17,6 +17,7 @@ describe("SessionIntentRepository", () => {
   });
 
   afterEach(() => {
+    metadata.close();
     rmSync(root, { recursive: true, force: true });
   });
 

@@ -303,6 +303,16 @@ export type EnvVariableSpec = {
   description: string;
 };
 
+export type ReasoningEffort = "off" | "high" | "max";
+
+export type GeneralChatOptions = {
+  reasoningEffort?: ReasoningEffort;
+  image?: { mimeType: "image/png" | "image/jpeg" | "image/webp"; data: string };
+};
+
+export const isDeepSeekFlashModel = (model: string): boolean =>
+  /^(?:deepseek-ai\/)?(?:deepseek-flash|deepseek-v4\.1-flash(?:-1017)?)$/iu.test(model);
+
 export type EnvConfig = {
   api: {
     host: string;

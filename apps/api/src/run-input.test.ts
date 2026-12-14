@@ -4,6 +4,17 @@ import { describe, expect, it } from "vitest";
 import { extractEffectiveRunConfig } from "./run-input.js";
 
 describe("extractEffectiveRunConfig protocol selection", () => {
+  it("only accepts the known reasoning modes on general conversations", () => {
+    for (const reasoningEffort of ["off", "high", "max"]) {
+      const input = createInput({ sessionKind: "general", reasoningEffort });
+      expect(extractEffectiveRunConfig(input).reasoningEffort).toBe(reasoningEffort);
+      expect(extractEffectiveRunConfig(input, undefined, undefined, "datalab")).not.toHaveProperty("reasoningEffort");
+    }
+    expect(extractEffectiveRunConfig(createInput({
+      sessionKind: "general", reasoningEffort: "invalid"
+    }))).not.toHaveProperty("reasoningEffort");
+  });
+
   it("parses an explicit protocol identity from run_config", () => {
     const config = extractEffectiveRunConfig(createInput({
       protocol: { id: "data-analysis", version: "1" }

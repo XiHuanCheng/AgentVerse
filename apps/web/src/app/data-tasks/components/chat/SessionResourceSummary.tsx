@@ -1,5 +1,7 @@
 "use client";
 
+import { useT } from "../../../../i18n/locale-context";
+
 import {
   PER_RUN_MENTION_APPEARANCE,
   SESSION_HEADER_RESOURCE_KINDS,
@@ -10,7 +12,6 @@ import {
   type ChatSession,
   type PerRunMentionKind,
   type SessionStartedHints,
-  type WorkspaceConfigItem,
   type WorkspaceConfigStore,
 } from "../../data-task-state";
 
@@ -106,84 +107,29 @@ export function SessionResourceSummary({
   );
 }
 
-export function SessionHeaderResourceChips({
+export function SessionSchemaMenu({
   workspaceConfig,
   session,
   onPreviewDatasource,
 }: {
   workspaceConfig: WorkspaceConfigStore;
   session: ChatSession | null;
-  onPreviewDatasource?: (itemId: string) => void;
+  onPreviewDatasource: (itemId: string) => void;
 }) {
-  const resources = SESSION_HEADER_RESOURCE_KINDS.flatMap((kind) =>
-    sessionEnabledItems(workspaceConfig, kind, session).map((item) => ({
-      kind,
-      item,
-    })),
-  );
-
-  if (resources.length === 0) {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted shadow-[var(--shadow-card)]">
-        <ResourceKindIcon kind="db" className="h-3.5 w-3.5 shrink-0" />
-        <span>No db/kb selected</span>
-      </span>
-    );
-  }
-
+  const t = useT();
+  const sources = sessionEnabledItems(workspaceConfig, "db", session);
+  if (!sources.length) return null;
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {resources.map(({ kind, item }) => (
-        <HeaderResourceChip
-          key={`${kind}:${item.id}`}
-          kind={kind}
-          item={item}
-          onPreviewDatasource={onPreviewDatasource}
-        />
+    <div className="mt-1 border-t border-border pt-1">
+      <h4>{t("schema.viewTables")}</h4>
+      {sources.map(item => (
+        <button key={item.id} type="button" title={item.name || item.id}
+          onClick={() => onPreviewDatasource(item.id)}>
+          <ResourceKindIcon kind="db"/>
+          <span>{item.name || item.id}</span>
+        </button>
       ))}
     </div>
-  );
-}
-
-function HeaderResourceChip({
-  kind,
-  item,
-  onPreviewDatasource,
-}: {
-  kind: PerRunMentionKind;
-  item: WorkspaceConfigItem;
-  onPreviewDatasource?: (itemId: string) => void;
-}) {
-  const label = SESSION_RESOURCE_LABEL[kind];
-  const className =
-    "inline-flex max-w-[220px] items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted shadow-[var(--shadow-card)]";
-  const content = (
-    <>
-      <ResourceKindIcon kind={kind} className="h-3.5 w-3.5 shrink-0" />
-      <span className="truncate">{item.name || item.id}</span>
-    </>
-  );
-
-  if (kind === "db" && onPreviewDatasource) {
-    return (
-      <button
-        type="button"
-        onClick={() => onPreviewDatasource(item.id)}
-        className={`${className} cursor-pointer text-left transition-colors duration-200 hover:border-primary-light/40 hover:text-foreground`}
-        title={`Preview ${label}: ${item.name || item.id}`}
-      >
-        {content}
-      </button>
-    );
-  }
-
-  return (
-    <span
-      className={className}
-      title={`${label}: ${item.name || item.id}`}
-    >
-      {content}
-    </span>
   );
 }
 

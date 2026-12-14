@@ -1,5 +1,10 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { createEnvConfig } from "@datafoundry/contracts";
+import {
+  createEnvConfig,
+  isDeepSeekFlashModel,
+  type GeneralChatOptions,
+  type ReasoningEffort
+} from "@datafoundry/contracts";
 
 export type ChatProviderConfig = {
   provider: string;
@@ -22,6 +27,10 @@ export type ModelProvider =
       kind: "openai-compatible";
       model_name: string;
       model: unknown;
+      /** Run-scoped chat model only. Title generation and other callers keep using model. */
+      generalChatModel?: unknown;
+      /** Capability and attachment state for this turn. The image itself stays in chatTransport. */
+      generalChatImageInput?: "available" | "attached";
       prompt_compat?: ModelPromptCompatibility;
     }
   | {
@@ -33,18 +42,20 @@ export type ModelPromptCompatibility = {
   requires_non_empty_message_content?: boolean;
 };
 
-export const createModelProvider = (env: Record<string, string | undefined>): ModelProvider => {
+export const createModelProvider = (
+  env: Record<string, string | undefined>, chat?: GeneralChatOptions
+): ModelProvider => {
   const config = createEnvConfig(env);
   return createModelProviderFromConfig({
     provider: config.llm.provider,
     model: config.llm.model,
     base_url: config.llm.base_url,
     ...(config.llm.api_key ? { api_key: config.llm.api_key } : {})
-  });
+  }, chat);
 };
 
 /** Create one model provider from a persisted model-profile configuration. */
-export const createModelProviderFromConfig = (config: ChatProviderConfig): ModelProvider => {
+export const createModelProviderFromConfig = (config: ChatProviderConfig, chat?: GeneralChatOptions): ModelProvider => {
   const providerName = normalizeChatProviderName(config.provider);
   if (!providerName) {
     throw new Error(`PROVIDER_UNSUPPORTED:${config.provider}`);
@@ -57,17 +68,26 @@ export const createModelProviderFromConfig = (config: ChatProviderConfig): Model
     };
   }
 
-  const provider = createOpenAI({
-    apiKey: config.api_key,
+  const apiKey = config.api_key;
+  const createChat = (transport?: typeof fetch) => createOpenAI({
+    apiKey,
     baseURL: config.base_url,
-    ...(isDeepSeekChat(config, providerName) ? { fetch: fetchDeepSeekChat } : {})
-  });
+    ...(transport ? { fetch: transport } : {})
+  }).chat(config.model);
+  const legacyEffort = isDeepSeekChat(config, providerName) ? "off" : undefined;
+  const flash = providerName !== "bailian" && isDeepSeekFlashModel(config.model);
+  if (chat?.image && !flash) throw new Error("CHAT_IMAGE_MODEL_UNSUPPORTED");
+  const generalChatImageInput = chat && flash ? (chat.image ? "attached" : "available") : undefined;
   const promptCompat = resolvePromptCompatibility(config);
 
   return {
     kind: "openai-compatible",
     model_name: config.model,
-    model: provider.chat(config.model),
+    model: createChat(legacyEffort ? chatTransport(legacyEffort) : undefined),
+    ...(generalChatImageInput ? { generalChatImageInput } : {}),
+    ...(flash && (chat?.reasoningEffort || chat?.image) ? {
+      generalChatModel: createChat(chatTransport(chat.reasoningEffort ?? "off", chat.image))
+    } : {}),
     ...(promptCompat ? { prompt_compat: promptCompat } : {})
   };
 };
@@ -96,16 +116,33 @@ const isDeepSeekChat = (config: ChatProviderConfig, provider: ChatProviderName):
       && /^(?:deepseek-ai\/)?deepseek-(?:flash|v4(?:\.\d+)?-(?:flash|pro))$/iu.test(config.model.trim()));
 };
 
-// The OpenAI chat adapter does not replay the reasoning_content required on DeepSeek tool turns.
-const fetchDeepSeekChat: typeof fetch = (input, init) => {
+const chatTransport = (
+  effort: ReasoningEffort, image?: GeneralChatOptions["image"]
+): typeof fetch => (input, init) => {
   if (typeof init?.body !== "string") {
     return fetch(input, init);
   }
   const body = JSON.parse(init.body) as Record<string, unknown>;
-  return fetch(input, {
-    ...init,
-    body: JSON.stringify({ ...body, thinking: { type: "disabled" } })
-  });
+  // OpenAI chat does not replay reasoning_content on tool turns. Never enable
+  // thinking for a tool request or for history carrying a tool call/result.
+  const toolTurn = (Array.isArray(body.tools) && body.tools.length > 0)
+    || (Array.isArray(body.messages) && body.messages.some((message) =>
+      message?.role === "tool" || message?.tool_calls?.length));
+  const enabled = effort !== "off" && !toolTurn;
+  body.thinking = { type: enabled ? "enabled" : "disabled" };
+  if (enabled) body.reasoning_effort = effort;
+  else delete body.reasoning_effort;
+  // Attach only at the provider boundary: Mastra's persisted context snapshots
+  // and token budgeting must never receive the base64 payload.
+  if (image) {
+    const current = Array.isArray(body.messages) ? body.messages.at(-1) : undefined;
+    if (toolTurn || current?.role !== "user") throw new Error("CHAT_IMAGE_MISSING_USER");
+    current.content = [
+      ...(Array.isArray(current.content) ? current.content : [{ type: "text", text: current.content }]),
+      { type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.data}` } }
+    ];
+  }
+  return fetch(input, { ...init, body: JSON.stringify(body) });
 };
 
 const resolvePromptCompatibility = (config: ChatProviderConfig): ModelPromptCompatibility | undefined => {

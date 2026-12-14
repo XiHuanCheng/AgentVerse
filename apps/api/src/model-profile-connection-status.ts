@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
+import { isDeepSeekFlashModel } from "@datafoundry/contracts";
 import type { MetadataStore } from "@datafoundry/metadata";
 
-export const isDeepSeekFlashModel = (model: string): boolean =>
-  /^(?:deepseek-ai\/)?(?:deepseek-flash|deepseek-v4\.1-flash(?:-1017)?)$/iu.test(model);
+export { isDeepSeekFlashModel };
 
 export const MODEL_PROFILE_CONNECTIVITY_PAYLOAD_KEYS = [
   "provider",

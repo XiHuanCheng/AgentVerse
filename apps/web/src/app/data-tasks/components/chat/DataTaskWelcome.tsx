@@ -1,7 +1,7 @@
 "use client";
 
 import { useT } from "../../../../i18n/locale-context";
-import { chipClass } from "../../ui-tokens";
+import { ChartNoAxesColumn, ReceiptText, TrendingUp } from "lucide-react";
 
 function DatabaseIcon({ className }: { className?: string }) {
   return (
@@ -20,25 +20,6 @@ function DatabaseIcon({ className }: { className?: string }) {
   );
 }
 
-function SparkIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      className={className}
-      aria-hidden
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.847-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.847a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.847.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 0 0-2.455 2.456ZM16.894 20.567 16.5 21.75l-.394-1.183a2.25 2.25 0 0 0-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 0 0 1.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 0 0 1.423 1.423l1.183.394-1.183.394a2.25 2.25 0 0 0-1.423 1.423Z"
-      />
-    </svg>
-  );
-}
-
 export function DataTaskWelcomeScreen({
   onUsePrompt,
 }: {
@@ -48,69 +29,47 @@ export function DataTaskWelcomeScreen({
   const examplePrompts = [
     {
       title: t("welcome.channelSales"),
-      description: t("welcome.channelSalesDesc"),
+      icon: ChartNoAxesColumn,
       prompt: t("welcome.channelSalesPrompt"),
     },
     {
       title: t("welcome.analyzeTrends"),
-      description: t("welcome.analyzeTrendsDesc"),
+      icon: TrendingUp,
       prompt: t("welcome.analyzeTrendsPrompt"),
     },
     {
       title: t("welcome.productRefunds"),
-      description: t("welcome.productRefundsDesc"),
+      icon: ReceiptText,
       prompt: t("welcome.productRefundsPrompt"),
     },
-  ] as const;
+  ];
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
-      <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-surface-subtle text-foreground">
-        <DatabaseIcon className="h-7 w-7" />
+    <div className="av-blank flex min-w-0 flex-1 flex-col items-center px-5 pt-8 text-center">
+      <div className="av-welcome">
+        <div>
+          <img src="/agentverse.svg" alt="" width={44} height={44} />
+          <h1>DataLab</h1>
+        </div>
+        <p>{t("welcome.title")}</p>
       </div>
-      <h2 className="text-center text-lg font-semibold text-foreground">
-        {t("welcome.title")}
-      </h2>
-      <p className="mt-2 max-w-md text-center text-sm leading-6 text-muted">
-        {t("welcome.subtitle")}
-      </p>
-      <div className="mt-6 flex flex-wrap justify-center gap-2">
-        <span className={chipClass}>
-          <SparkIcon className="h-3.5 w-3.5 text-muted-light" />
-          {t("welcome.chipResult")}
-        </span>
-        <span className={chipClass}>{t("welcome.chipMethod")}</span>
-        <span className={chipClass}>{t("welcome.chipFollowUp")}</span>
-      </div>
-      <div className="mt-8 grid w-full max-w-lg gap-3">
-        {examplePrompts.map((item) => (
+      <div className="av-prompts" role="group" aria-label={t("welcome.useThisPrompt")}>
+        {examplePrompts.map(({ title, prompt, icon: Icon }) => (
           <button
-            key={item.title}
+            key={title}
             type="button"
-            onClick={() => onUsePrompt?.(item.prompt)}
+            title={prompt}
+            onClick={() => onUsePrompt?.(prompt)}
             disabled={!onUsePrompt}
-            className="rounded-xl border border-border bg-surface px-4 py-3 text-left shadow-[var(--shadow-card)] transition-colors duration-200 enabled:cursor-pointer enabled:hover:border-primary-light/50 enabled:hover:bg-surface-subtle disabled:cursor-default"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-foreground">{item.title}</div>
-                <p className="mt-0.5 text-xs text-muted-light">{item.description}</p>
-              </div>
-              {onUsePrompt ? (
-                <span className="shrink-0 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10px] font-semibold text-muted-light">
-                  {t("welcome.useThisPrompt")}
-                </span>
-              ) : null}
-            </div>
-            <p className="mt-2 text-xs leading-5 text-muted">
-              {item.prompt}
-            </p>
+            <Icon aria-hidden />
+            {title}
           </button>
         ))}
       </div>
-      <p className="mt-6 text-xs text-muted-light">
+      <p className="mt-5 mb-4 text-xs leading-5 text-muted">
         {t("welcome.footerBeforeAt")}{" "}
-        <kbd className="rounded border border-border bg-surface-subtle px-1 py-0.5 font-mono text-[10px]">
+        <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[11px]">
           @
         </kbd>{" "}
         {t("welcome.footerAfterAt")}

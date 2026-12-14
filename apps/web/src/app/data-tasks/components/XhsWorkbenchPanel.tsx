@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { ChevronLeft, Store } from "lucide-react";
 import { configApi, ConfigApiError } from "../../../lib/config-api";
 import type { XhsDiscoveryNoteDto, XhsProductDto, XhsRunDto, XhsSampleDto, XhsSampleStatus, XhsStage, XhsThresholdsDto, XhsWorkbenchDto } from "../../../lib/config-api";
 import { useDataTaskIdentity } from "../data-task-identity";
@@ -41,11 +42,7 @@ const metricFields: { id: keyof SampleMetrics; label: string }[] = [
   { id: "comments", label: "评论数" },
 ];
 
-const card = "rounded-2xl border border-slate-200 bg-white p-4 sm:p-5";
-const button = "inline-flex min-h-9 items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50";
-const primary = `${button} bg-slate-900 text-white hover:bg-slate-700`;
-const secondary = `${button} border border-slate-300 bg-white text-slate-800 hover:bg-slate-100`;
-const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-sky-700 focus:outline-1 focus:outline-sky-700";
+const { card, field, primary, secondary } = layout;
 const statusColor: Record<XhsSampleStatus, string> = {
   candidate: "bg-slate-100 text-slate-700",
   selected: "bg-emerald-100 text-emerald-900",
@@ -158,6 +155,10 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
   const { scopeKey } = useDataTaskIdentity();
   const viewPreferenceKey = `datalab.xhsWorkbench.view:${scopeKey}`;
   const [page, setPage] = useState<Page>(focusedRectificationId ? "rectifications" : "overview");
+  const viewport = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0;
+  }, [page]);
   const [focusedTaskId, setFocusedTaskId] = useState(focusedRectificationId);
   const [savedWorkbench, setWorkbench] = useState<XhsWorkbenchDto | null>(null);
   const [view, setView] = useState<WorkspaceView | null>(() => initialDemo ? "demo" : readWorkspaceView(viewPreferenceKey));
@@ -514,48 +515,43 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
   }
 
   return (
-    <section className={`${layout.viewport} min-h-0 min-w-0 flex-1 overflow-y-auto bg-slate-50 text-slate-950`} aria-labelledby="xhs-workbench-title">
+    <section ref={viewport} className={`${layout.viewport} min-h-0 min-w-0 flex-1 overflow-y-auto`} aria-labelledby="xhs-workbench-title">
       <div className={layout.frame}>
-        <nav className={layout.navigation} aria-label="小红书运营页面">
-          <button type="button" className={`${button} justify-start text-slate-700 hover:bg-slate-100`} onClick={onBack} disabled={saving}>
-            <span aria-hidden="true" className="mr-1.5">←</span> 返回数据任务
-          </button>
-          <button type="button" className={layout.navigationButton} aria-current={page === "overview" ? "page" : undefined} disabled={saving} onClick={() => navigate("overview")}>总览</button>
-          <div className={layout.navigationGroup}>
-            {xhsStages.map(({ id, label }) => (
-              <button key={id} type="button" className={layout.navigationButton} aria-current={page === id ? "page" : undefined} disabled={saving} onClick={() => browseStage(id)}>
-                <span>{label}</span>{state && <span className="text-xs tabular-nums" aria-hidden="true">{counts[id]}</span>}
-              </button>
-            ))}
+        <header className={layout.header}>
+          <div className={layout.heading}>
+            <button type="button" className={layout.back} onClick={onBack} disabled={saving} aria-label="返回数据任务" title="返回数据任务">
+              <ChevronLeft size={17} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <span className="av-resource-icon" aria-hidden="true"><Store size={17} strokeWidth={1.75} /></span>
+            <h1 id="xhs-workbench-title">小红书运营工作台</h1>
           </div>
+          {page !== "rectifications" && <div className={layout.actions}>
+            {state && state.products.length > 0 && <label className={layout.product}>
+              <span>当前产品</span>
+              <select className={field} value={activeProduct?.id ?? ""} disabled={saving} onChange={(event) => void selectProduct(event.target.value)}>
+                {!activeProduct && <option value="" disabled>选择产品</option>}
+                {state.products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
+              </select>
+            </label>}
+            <button type="button" className={secondary} disabled={saving} onClick={switchWorkspace}>{demoWorkbench ? "返回我的工作区" : "查看演练数据"}</button>
+          </div>}
+        </header>
+        <nav className={layout.navigation} aria-label="小红书运营页面">
+          <button type="button" className={layout.navigationButton} aria-current={page === "overview" ? "page" : undefined} disabled={saving} onClick={() => navigate("overview")}>总览</button>
+          {xhsStages.map(({ id, label }) => (
+            <button key={id} type="button" className={layout.navigationButton} aria-current={page === id ? "page" : undefined} disabled={saving} onClick={() => browseStage(id)}>
+              <span>{label}</span>{state && <span className={layout.count} aria-hidden="true">{counts[id]}</span>}
+            </button>
+          ))}
           <button type="button" className={layout.navigationButton} aria-current={page === "products" ? "page" : undefined} disabled={saving} onClick={() => navigate("products")}>
-            <span>产品档案</span>{state && <span className="text-xs tabular-nums" aria-hidden="true">{state.products.length}</span>}
+            <span>产品档案</span>{state && <span className={layout.count} aria-hidden="true">{state.products.length}</span>}
           </button>
           <button type="button" className={layout.navigationButton} aria-current={page === "rectifications" ? "page" : undefined} disabled={saving} onClick={() => { setFocusedTaskId(undefined); navigate("rectifications"); }}>
             商品整改
           </button>
         </nav>
-        <div className={`${layout.content} space-y-4`}>
-        <header className={card}>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h1 id="xhs-workbench-title" className="text-2xl font-semibold tracking-tight">小红书运营工作台</h1>
-              <p className="mt-1 text-sm text-slate-600">{page === "rectifications" ? "商品整改" : "从选题与样本拆解，到发布回填和复盘决策。"}</p>
-            </div>
-            {page !== "rectifications" && <div className="flex flex-wrap items-end gap-3">
-              {state && state.products.length > 0 && <div className="w-full sm:w-56">
-                <Field label="当前产品">
-                  <select className={field} value={activeProduct?.id ?? ""} disabled={saving} onChange={(event) => void selectProduct(event.target.value)}>
-                    {!activeProduct && <option value="" disabled>选择产品</option>}
-                    {state.products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
-                  </select>
-                </Field>
-              </div>}
-              <button type="button" className={secondary} disabled={saving} onClick={switchWorkspace}>{demoWorkbench ? "返回我的工作区" : "查看演练数据"}</button>
-            </div>}
-          </div>
-          {demoWorkbench && page !== "rectifications" && <p role="note" className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-950">当前使用演练数据。改动保留在本次打开中，刷新或退出后重置。</p>}
-        </header>
+        <div className={`${layout.content} space-y-3`}>
+        {demoWorkbench && page !== "rectifications" && <p role="note" className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-950">当前使用演练数据。改动保留在本次打开中，刷新或退出后重置。</p>}
 
         {page === "rectifications" && (
           <XhsRectificationPanel focusedTaskId={focusedTaskId} onFocusTask={focusRectification} onBackToReview={onBackToReview} />
@@ -582,11 +578,11 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
                 </button>
               </div>
               {activeProduct && (
-                <dl className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <dl className={layout.summary}>
                   {[["笔记样本", samples.length], ["候选", sampleCounts.candidate], ["入选", sampleCounts.selected], ["剔除", sampleCounts.discarded]].map(([label, count]) => (
-                    <div key={label} className="rounded-xl bg-slate-100 px-4 py-3">
+                    <div key={label}>
                       <dt className="text-xs font-medium text-slate-600">{label}</dt>
-                      <dd className="mt-1 text-2xl font-semibold tabular-nums">{count}</dd>
+                      <dd>{count}</dd>
                     </div>
                   ))}
                 </dl>
@@ -597,8 +593,8 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
               <div className={`${layout.metricGrid} mt-3`}>
                 {xhsStages.map((stage) => (
                   <button key={stage.id} type="button" className={layout.metricCard} onClick={() => browseStage(stage.id)}>
-                    <span className="text-sm font-semibold">{phaseDetails[stage.id].mark} · {stage.label}</span>
-                    <strong className="text-3xl font-semibold tabular-nums">{counts[stage.id]}</strong>
+                    <span className={layout.phase}><span>{phaseDetails[stage.id].mark}</span>{stage.label}</span>
+                    <strong>{counts[stage.id]}</strong>
                     <span className="text-xs text-slate-600">{phaseDetails[stage.id].queued}</span>
                   </button>
                 ))}
@@ -630,15 +626,15 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
             </div>
             {productForm && (
               <form key={productForm.id} aria-label={productForm.id ? "编辑产品档案" : "新建产品档案"} className="mt-4" onSubmit={(event) => void saveProduct(event)}>
-                <fieldset disabled={saving} className="grid min-w-0 gap-3 sm:grid-cols-2">
+                <fieldset disabled={saving} className="grid min-w-0 gap-3 @[520px]/xhs-workbench:grid-cols-2">
                   <Field label="产品名称"><input className={field} autoFocus required maxLength={120} value={productForm.name} onChange={(event) => setProductForm({ ...productForm, name: event.target.value })} /></Field>
                   <Field label="品类"><input className={field} maxLength={120} value={productForm.category} onChange={(event) => setProductForm({ ...productForm, category: event.target.value })} /></Field>
                   <Field label="价格带"><input className={field} maxLength={80} value={productForm.price} onChange={(event) => setProductForm({ ...productForm, price: event.target.value })} /></Field>
                   <Field label="目标受众"><input className={field} maxLength={500} value={productForm.audience} onChange={(event) => setProductForm({ ...productForm, audience: event.target.value })} /></Field>
-                  <div className="sm:col-span-2"><Field label="卖点与依据"><textarea className={field} rows={3} maxLength={2000} value={productForm.sellingPoints} onChange={(event) => setProductForm({ ...productForm, sellingPoints: event.target.value })} /></Field></div>
+                  <div className="@[520px]/xhs-workbench:col-span-2"><Field label="卖点与依据"><textarea className={field} rows={3} maxLength={2000} value={productForm.sellingPoints} onChange={(event) => setProductForm({ ...productForm, sellingPoints: event.target.value })} /></Field></div>
                   <Field label="适用场景"><textarea className={field} rows={2} maxLength={2000} value={productForm.scenes} onChange={(event) => setProductForm({ ...productForm, scenes: event.target.value })} /></Field>
                   <Field label="可视化证据"><textarea className={field} rows={2} maxLength={2000} value={productForm.evidence} onChange={(event) => setProductForm({ ...productForm, evidence: event.target.value })} /></Field>
-                  <div className="flex flex-wrap gap-2 sm:col-span-2">
+                  <div className="flex flex-wrap gap-2 @[520px]/xhs-workbench:col-span-2">
                     <button className={primary} type="submit">{saving ? "保存中…" : "保存档案"}</button>
                     <button className={secondary} type="button" onClick={() => { setProductForm(null); setError(""); }}>取消</button>
                   </div>
@@ -667,7 +663,7 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
         )}
 
         {state && phase && <div className={layout.stageGrid}>
-          <div className={`${layout.stageMain} space-y-4`}>
+          <div className={`${layout.stageMain} space-y-3`}>
         {page === "samples" && (
           <section className={card} aria-labelledby="xhs-samples">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -690,7 +686,7 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
               </div>
             )}
             {activeProduct && !sampleForm && (
-              <div className={`mt-4 grid gap-3 rounded-xl bg-slate-50 p-3 ${demoWorkbench ? "lg:grid-cols-2" : ""}`}>
+              <div className={`mt-4 grid gap-3 rounded-xl bg-slate-50 p-3 ${demoWorkbench ? "@[780px]/xhs-workbench:grid-cols-2" : ""}`}>
                 {demoWorkbench && <div>
                   <Field label="平台搜索关键词"><input className={field} maxLength={100} placeholder={activeProduct.category} value={keyword} onChange={(event) => setKeyword(event.target.value)} /></Field>
                   {keyword.trim() && <a className={`${secondary} mt-2`} target="_blank" rel="noreferrer" href={`https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(keyword.trim())}`}>打开小红书搜索</a>}
@@ -704,22 +700,22 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
             {activeProduct && sampleForm && (
               <form key={sampleForm.id} aria-label={sampleForm.id ? "编辑笔记样本" : "添加笔记样本"} className="mt-4 rounded-xl bg-slate-50 p-4" onSubmit={(event) => void saveSample(event)}>
                 {sampleForm.discoveryId && <p className="mb-3 text-sm text-slate-600">Qovia 未返回的指标保持空白。请核对实际数值再保存。</p>}
-                <fieldset disabled={saving} className="grid min-w-0 gap-3 sm:grid-cols-2">
+                <fieldset disabled={saving} className="grid min-w-0 gap-3 @[520px]/xhs-workbench:grid-cols-2">
                   <Field label="笔记标题"><input className={field} autoFocus required maxLength={120} value={sampleForm.title} onChange={(event) => setSampleForm({ ...sampleForm, title: event.target.value })} /></Field>
                   <Field label="笔记链接（选填）"><input className={field} type="url" maxLength={500} placeholder="https://www.xiaohongshu.com/…" value={sampleForm.url} onChange={(event) => setSampleForm({ ...sampleForm, url: event.target.value })} /></Field>
                   <Field label="作者"><input className={field} maxLength={120} value={sampleForm.author} onChange={(event) => setSampleForm({ ...sampleForm, author: event.target.value })} /></Field>
                   <Field label="发布日期"><input className={field} type="date" value={sampleForm.publishedOn} onChange={(event) => setSampleForm({ ...sampleForm, publishedOn: event.target.value })} /></Field>
                   <Field label="内容类型"><input className={field} maxLength={80} placeholder="例如 对比、测评或使用体验" value={sampleForm.contentType} onChange={(event) => setSampleForm({ ...sampleForm, contentType: event.target.value })} /></Field>
                   <Field label="封面文字"><input className={field} maxLength={240} value={sampleForm.coverText} onChange={(event) => setSampleForm({ ...sampleForm, coverText: event.target.value })} /></Field>
-                  <div className="grid min-w-0 grid-cols-2 gap-3 sm:col-span-2 lg:grid-cols-4">
+                  <div className="grid min-w-0 grid-cols-2 gap-3 @[520px]/xhs-workbench:col-span-2 @[780px]/xhs-workbench:grid-cols-4">
                     {metricFields.map(({ id, label }) => (
                       <Field key={id} label={label}><input className={field} type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1} required={Boolean(sampleForm.discoveryId)} placeholder={sampleForm.discoveryId ? "请核对" : "0"} value={sampleForm[id]} onChange={(event) => setSampleForm({ ...sampleForm, [id]: event.target.value })} /></Field>
                     ))}
                   </div>
-                  <div className="sm:col-span-2"><Field label="笔记原文"><textarea className={field} rows={4} maxLength={6000} value={sampleForm.sourceText} onChange={(event) => setSampleForm({ ...sampleForm, sourceText: event.target.value })} /></Field></div>
-                  <div className="sm:col-span-2"><Field label="评论与购买意向"><textarea className={field} rows={2} maxLength={500} placeholder="例如：询问价格、购买渠道或具体款式的评论" value={sampleForm.intentSignal} onChange={(event) => setSampleForm({ ...sampleForm, intentSignal: event.target.value })} /></Field></div>
-                  <div className="sm:col-span-2"><Field label="筛选备注"><textarea className={field} rows={2} maxLength={2000} value={sampleForm.notes} onChange={(event) => setSampleForm({ ...sampleForm, notes: event.target.value })} /></Field></div>
-                  <div className="flex flex-wrap gap-2 sm:col-span-2">
+                  <div className="@[520px]/xhs-workbench:col-span-2"><Field label="笔记原文"><textarea className={field} rows={4} maxLength={6000} value={sampleForm.sourceText} onChange={(event) => setSampleForm({ ...sampleForm, sourceText: event.target.value })} /></Field></div>
+                  <div className="@[520px]/xhs-workbench:col-span-2"><Field label="评论与购买意向"><textarea className={field} rows={2} maxLength={500} placeholder="例如：询问价格、购买渠道或具体款式的评论" value={sampleForm.intentSignal} onChange={(event) => setSampleForm({ ...sampleForm, intentSignal: event.target.value })} /></Field></div>
+                  <div className="@[520px]/xhs-workbench:col-span-2"><Field label="筛选备注"><textarea className={field} rows={2} maxLength={2000} value={sampleForm.notes} onChange={(event) => setSampleForm({ ...sampleForm, notes: event.target.value })} /></Field></div>
+                  <div className="flex flex-wrap gap-2 @[520px]/xhs-workbench:col-span-2">
                     <button className={primary} type="submit">{saving ? "保存中…" : "保存样本"}</button>
                     <button className={secondary} type="button" onClick={() => { setSampleForm(null); setError(""); }}>取消</button>
                   </div>
@@ -728,7 +724,7 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
             )}
             {activeProduct && (
               <>
-                <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem_9rem]">
+                <div className="mt-4 grid gap-3 @[520px]/xhs-workbench:grid-cols-[minmax(0,1fr)_9rem_9rem]">
                   <Field label="搜索样本"><input className={field} type="search" placeholder="标题、作者或备注" value={search} onChange={(event) => setSearch(event.target.value)} /></Field>
                   <Field label="筛选状态">
                     <select className={field} value={filter} onChange={(event) => setFilter(event.target.value as SampleFilter)}>
@@ -789,7 +785,7 @@ export default function XhsWorkbenchPanel({ onBack, focusedRectificationId, onBa
               <h2 id="xhs-stage-title" className="text-base font-semibold">{phase.label}</h2>
               <p className="mt-1 text-sm text-slate-600">{simulatedSource ? "比较同一产品的模拟 7 日曝光、互动与询单。" : historicalSource ? "核对各轮历史曝光、点击和点击率。" : `${phase.handoff}。`}</p>
               {stageSample ? (
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="mt-4 grid gap-3 @[520px]/xhs-workbench:grid-cols-2">
                   <Field label="来源样本">
                     <select className={field} disabled={saving} value={stageSample.id} onChange={(event) => { setStageSampleId(event.target.value); setStageRunId(""); }}>
                       {eligibleSamples.map((sample) => <option key={sample.id} value={sample.id}>{sample.title}</option>)}

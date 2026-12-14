@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { configApi, type XhsProductDto, type XhsRunDto, type XhsSampleDto } from "../../../lib/config-api";
 import { hasXhsBreakdown, hasXhsDraft } from "./xhs-workflow";
+import layout from "./XhsWorkbenchPanel.module.css";
 
 type Breakdown = XhsRunDto["breakdown"];
 type BreakdownKey = keyof Breakdown;
@@ -42,11 +43,7 @@ const noteLimit = 2_000;
 const titleLimit = 120;
 const coverLimit = 240;
 const bodyLimit = 8_000;
-const panel = "rounded-2xl border border-slate-200 bg-white p-4 sm:p-5";
-const button = "inline-flex min-h-9 items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50";
-const primary = `${button} bg-slate-900 text-white hover:bg-slate-700`;
-const secondary = `${button} border border-slate-300 bg-white text-slate-800 hover:bg-slate-100`;
-const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-sky-700 focus:outline-1 focus:outline-sky-700 disabled:bg-slate-50";
+const { card: panel, field, primary, secondary } = layout;
 
 function compact(value: string, limit: number): string {
   return value.trim().slice(0, limit);
@@ -103,12 +100,12 @@ function SourceContext({ sample, product, rules, ruleHistory }: Pick<Props, "sam
   return (
     <details className={panel}>
       <summary className="cursor-pointer text-sm font-semibold text-slate-800">样本、产品和已保存的规则</summary>
-      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+      <dl className="mt-3 grid gap-3 text-sm @[520px]/xhs-workbench:grid-cols-2">
         <div className="min-w-0"><dt className="text-slate-600">来源样本</dt><dd className="mt-1 break-words text-slate-900">{sample.title}{sample.author ? ` · ${sample.author}` : ""}</dd></div>
         <div className="min-w-0"><dt className="text-slate-600">当前产品</dt><dd className="mt-1 break-words text-slate-900">{product.name}{product.audience ? ` · ${product.audience}` : ""}</dd></div>
         {sample.coverText.trim() && <div><dt className="text-slate-600">已录入的封面字</dt><dd className="mt-1 whitespace-pre-wrap break-words">{sample.coverText}</dd></div>}
         {sample.intentSignal.trim() && <div><dt className="text-slate-600">已录入的意向信号</dt><dd className="mt-1 whitespace-pre-wrap break-words">{sample.intentSignal}</dd></div>}
-        {sample.sourceText.trim() && <div className="sm:col-span-2"><dt className="text-slate-600">已录入的样本正文</dt><dd className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words">{sample.sourceText}</dd></div>}
+        {sample.sourceText.trim() && <div className="@[520px]/xhs-workbench:col-span-2"><dt className="text-slate-600">已录入的样本正文</dt><dd className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words">{sample.sourceText}</dd></div>}
       </dl>
       {!!rules?.length && (
         <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
@@ -209,7 +206,7 @@ function BreakdownStage({ sample, product, run, saving, onSave, onNext, rules, r
         {locked && <p className="mt-3 text-sm text-slate-600">此变体已定稿，拆解记录可查看。</p>}
         {error && <p className="mt-3 text-sm text-rose-700" role="alert">{error}</p>}
         {message && <p className="mt-3 text-sm text-slate-600" role="status">{message}</p>}
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <div className="mt-4 grid gap-4 @[780px]/xhs-workbench:grid-cols-2">
           {breakdownFields.map(({ key, label, placeholder }) => (
             <div key={key} className="min-w-0 rounded-xl border border-slate-200 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

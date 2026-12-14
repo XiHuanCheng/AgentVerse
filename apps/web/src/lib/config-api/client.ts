@@ -427,17 +427,18 @@ export const configApi = {
     });
   },
 
-  listSessions(options: { limit?: number; cursor?: string } = {}): Promise<SessionListResponseDto> {
+  listSessions(options: { limit?: number; cursor?: string; kind?: "general" | "datalab" } = {}): Promise<SessionListResponseDto> {
     const params = new URLSearchParams();
+    if (options.kind) params.set("kind", options.kind);
     if (options.limit !== undefined) params.set("limit", String(options.limit));
     if (options.cursor) params.set("cursor", options.cursor);
     return requestEnvelope<SessionListResponseDto>(`/api/v1/sessions${queryString(params)}`);
   },
 
-  patchSessionTitle(sessionId: string, title: string): Promise<SessionTitleDto> {
+  patchSessionTitle(sessionId: string, title: string, sessionKind?: "general" | "datalab"): Promise<SessionTitleDto> {
     return requestEnvelope<SessionTitleDto>(`/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
       method: "PATCH",
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, sessionKind }),
     });
   },
 

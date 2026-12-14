@@ -18,7 +18,7 @@ export function RegisterClient() {
     ]).then(([signedIn, canRegister]) => {
       if (cancelled) return;
       if (signedIn) {
-        router.replace("/data-tasks");
+        router.replace("/");
         return;
       }
       setRegistrationEnabled(canRegister);
@@ -54,7 +54,7 @@ export function RegisterClient() {
     <AuthFlow
       initialMode="register"
       registrationEnabled={registrationEnabled}
-      onAuthenticated={() => router.replace("/data-tasks")}
+      onAuthenticated={() => router.replace("/")}
     />
   );
 }

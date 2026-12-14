@@ -226,7 +226,7 @@ export function DatasourceExplorerPanel({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t("explorer.searchPlaceholder")}
-                className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-white px-3 text-xs text-slate-900 outline-none focus:border-primary-light"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-white px-3 text-xs text-slate-900 outline-none focus:border-primary-light"
             />
             <button
               type="button"
@@ -263,7 +263,7 @@ export function DatasourceExplorerPanel({
                     className={[
                       "w-full cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors duration-150",
                             active
-                              ? "border-primary-light/30 bg-primary-light/10 text-primary"
+                              ? "av-resource-selected"
                         : "border-transparent bg-white text-slate-700 hover:border-border hover:bg-slate-50",
                     ].join(" ")}
                   >

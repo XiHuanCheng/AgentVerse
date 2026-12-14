@@ -1,106 +1,176 @@
-# DataLab
-
-DataLab 是一个可自托管的 AI 数据分析工作台。用自然语言提出业务问题后，系统会读取表结构和可用的指标口径，执行多表、多步骤的只读查询，并把结果整理成表格、图表或报告。每次分析都保留 SQL、工具调用和执行记录，便于复核。
-
-[业务演示](#业务演示) · [快速开始](#快速开始) · [技术栈](#技术栈) · [支持的数据源](docs/zh/reference/supported-datasources.md) · [项目文档](#项目文档)
-
 <p align="center">
-  <img alt="Next.js 15" height="24" src="https://img.shields.io/badge/Next.js-15-171717?style=flat&amp;logo=nextdotjs&amp;logoColor=white" />
-  <img alt="React 19" height="24" src="https://img.shields.io/badge/React-19-087E9B?style=flat&amp;logo=react&amp;logoColor=61DAFB" />
-  <img alt="TypeScript 5" height="24" src="https://img.shields.io/badge/TypeScript-5-3178C6?style=flat&amp;logo=typescript&amp;logoColor=white" />
-  <img alt="Node.js 22 或以上" height="24" src="https://img.shields.io/badge/Node.js-22%2B-43853D?style=flat&amp;logo=nodedotjs&amp;logoColor=8CC84B" />
-  <img alt="Tailwind CSS 4" height="24" src="https://img.shields.io/badge/Tailwind%20CSS-4-007D9C?style=flat&amp;logo=tailwindcss&amp;logoColor=38BDF8" />
-  <br />
-  <img alt="SQLite" height="24" src="https://img.shields.io/badge/SQLite-176794?style=flat&amp;logo=sqlite&amp;logoColor=white" />
-  <img alt="DuckDB" height="24" src="https://img.shields.io/badge/DuckDB-FFF000?style=flat&amp;logo=duckdb&amp;logoColor=black" />
-  <img alt="Python" height="24" src="https://img.shields.io/badge/Python-3776AB?style=flat&amp;logo=python&amp;logoColor=white" />
-  <img alt="FastAPI 0.115" height="24" src="https://img.shields.io/badge/FastAPI-0.115-007C70?style=flat&amp;logo=fastapi&amp;logoColor=white" />
-  <img alt="pandas 2.2" height="24" src="https://img.shields.io/badge/pandas-2.2-150458?style=flat&amp;logo=pandas&amp;logoColor=white" />
+  <img src="apps/web/public/agentverse.svg" width="72" height="72" alt="AgentVerse" />
 </p>
 
-## 业务演示
+<h1 align="center">AgentVerse · 跨境电商一站式工作台</h1>
 
-### 小红书店铺复盘与模拟整改
+<p align="center">
+  <a href="#工作台导览">模块导览</a> · <a href="#小红书店铺复盘与模拟整改">观看演示</a> · <a href="#快速开始">快速开始</a> · <a href="#技术栈">技术栈</a> · <a href="apps/desktop/README.md">Windows 桌面端</a>
+</p>
 
-在 DataLab 桌面端选择「新建数据任务 → 小红书店铺复盘（演练）」，提问「帮我看看这家小红书店铺最近有什么问题」。Agent 调用实际配置的模型和诊断工具，对比内置模拟店铺两周的支付订单和访客数，生成复盘报告和整改建议。
+AgentVerse 把跨境电商团队的日常问答、内容准备和经营分析放在同一个工作区。运营人员可以用模板起草日语询盘回复，在 DataLab 里查清哪些渠道退款最多，再把店铺复盘结论、处理建议和执行记录保存在同一条数据对话里。
 
-![DataLab 桌面端演示，展示店铺诊断、报告确认与模拟整改结果](docs/assets/readme/datalab-shop-review.gif)
+**当前可用**的功能包括通用对话、DataLab 数据分析、小红书运营和店铺复盘演练。AgentPlane、智能导购助手、内容营销 Agent、BizPilot 提供可交互的业务预览，使用示例数据，尚未连接生产系统。
 
-视频从「主要产物」打开复盘报告，演示如何修改并确认报告、执行模拟整改，再通过「查看整改任务」前往「小红书运营」，核对模拟推广计划中的素材变更。模型等待时间已剪短。 [下载带配乐的 MP4](https://raw.githubusercontent.com/XiHuanCheng/DataLab/main/docs/assets/readme/datalab-shop-review.mp4)
+![AgentVerse 首页，左侧是业务模块和 DataLab 数据对话记录，中间可直接提问或选择模板](docs/assets/readme/agentverse-home.png)
 
-配乐由 Ahjay Stelino 创作。 [Break Away（Mixkit）](https://mixkit.co/free-stock-music/corporate-music/)
+## 工作台导览
 
-## 核心能力
+首次打开进入「新对话」。左侧有五个业务模块，另有一套在后台运行的 Agent Runtime。通用对话和数据任务分别保存，原有 DataLab 会话可以从「DataLab 数据对话记录」文件夹继续打开。
 
-- **接入已有数据源**。支持 PostgreSQL、MySQL、Snowflake、BigQuery、ClickHouse 等数据库和数仓，也可读取 CSV、Excel 等本地文件。内置直营电商增长复盘案例可用于试用。
-- **分析多表业务问题**。结合表结构、指标定义和字段关系，分步骤查询与验证。可选接入 DataLink，补充业务实体、表关联路径和关系置信度。
-- **控制数据访问**。主运行路径通过数据网关执行只读查询，提供凭据隔离、行数限制、超时、字段脱敏和 SQL 审计。
-- **保留分析证据**。支持并行会话、从历史步骤创建分支，以及引用已有的表格或文本片段继续提问。分析产出可以预览、导出和复用。
-- **自托管并配置模型**。提供 Windows 桌面工作台、网页工作台、终端界面和 API。可配置兼容 OpenAI 接口的模型服务，例如通义千问、DeepSeek 或 GPT。
+| 模块 | 可以做什么 | 当前状态 |
+| --- | --- | --- |
+| 01 · Agent Runtime | 组织模型请求、上下文、工具调用和运行事件，保存任务记录 | 后台运行，无独立页面 |
+| 02 · AgentPlane | 比较模型线路的请求量与成功率，查看评测样例和服务异常 | 交互预览 |
+| 03 · 智能导购助手 | 阅读多语言买家咨询，对照商品档案查看建议回复和物流进度 | 交互预览 |
+| 04 · 内容营销 Agent | 按商品和渠道浏览素材，核对本地化上架文案和直播片段 | 交互预览 |
+| 05 · BizPilot | 对比不同市场的销售表现，按数量试算报价，跟进订单和销售素材 | 交互预览 |
+| 06 · DataLab | 连接数据源，提问查数，预览分析结果，管理小红书内容和店铺复盘 | 已接入，整改执行使用模拟计划 |
+
+### 四个业务预览
+
+点开截图可查看大图。页面内的查询、筛选和试算只作用于示例数据，不会向买家发消息、上架商品或更改真实订单。
+
+| AgentPlane · 模型网关 | 智能导购助手 · 买家会话 |
+| --- | --- |
+| ![模型线路、成功率和每小时请求量](docs/assets/readme/agentverse-plane.png) | ![日语买家咨询、建议回复和相关商品](docs/assets/readme/agentverse-guide.png) |
+| **内容营销 Agent · 素材库** | **BizPilot · 经营概览** |
+| ![选中商品素材查看渠道、规格与文案](docs/assets/readme/agentverse-marketing.png) | ![对比各市场的销售额和订单](docs/assets/readme/agentverse-bizpilot.png) |
+
+## 从一句问题开始
+
+### 通用对话
+
+首页提供 **18 个模板**，涵盖商品、客户沟通、翻译、营销、履约和经营分析。点击「换一组」浏览，或在「全部模板」里搜索。模板先填入输入框，补充业务信息并发送后才会调用模型。
+
+| 工作场景 | 可以直接试问 |
+| --- | --- |
+| 日本站上新 | 把这款通勤包的卖点改写成两个日语标题，保留容量和尺寸，并附中文回译。 |
+| 海外询盘 | 买家想订 500 件，先列出报价前需要确认的规格和交期，再起草一封英文邮件。 |
+| 物流延误 | 根据以下物流轨迹写一条给买家的通知，区分已经确认的进度和仍待承运商确认的日期。 |
+
+- **模型与思考强度**　配置 DeepSeek V4.1 Flash 后，可以选择快速模式，并在关闭、高、最高三档之间切换。图片理解取决于所接模型服务的能力。
+- **图片输入**　可通过加号、粘贴或拖放加入一张 PNG、JPEG 或 WebP 图片，最大 1 MiB。图片仅随本轮请求发送，后续追问图片内容时需重新附加。
+- **操作审批**　默认在发送图片、打开外链和导出文件前询问。「帮我批准」可直接发送已选图片。「完全访问权限」经确认后仅免除本次对话里这三类操作的询问，切换对话或离开首页即恢复默认。该选项不会开放任意文件读取或后台联网。
+- **记录与产物**　右上角可分享或导出对话、查看主要产物、打开右侧栏。通用对话的右栏用于定位消息，DataLab 的右栏用于预览文件和报告。
+
+### DataLab 数据分析
+
+从「DataLab → 新建数据任务 → 空白任务」进入。第一次体验可以直接使用内置的 **DTC Growth Review** 示例数据源。
+
+> 对比示例订单中退款金额最高的两个渠道，分别列出退款金额、订单总数和有退款的订单数。给出优先排查建议，并指出哪些原因还需要售后记录才能确认。
+
+1. 在输入框下方选择本次任务可用的数据源、知识库和工具。需要核对字段时，点击左上角会话标题，选择「查看表结构」下的数据源。
+2. 发送后，Agent 结合表结构和业务口径生成查询。展开「工作过程」可核对工具调用、执行状态和查询证据。
+3. 从右上角「主要产物」按业务标题打开结果，在右栏查看表格、图表或报告。可以继续追问、引用结果，或从历史步骤创建分支。
+4. 回到首页后，展开「DataLab 数据对话记录」就能接着分析。数据对话和通用对话各自保留上下文。
+
+| DataLab 子菜单 | 用途 |
+| --- | --- |
+| 小红书运营 | 管理产品、笔记样本、内容版本、发布回填、诊断和商品整改 |
+| 数据源 | 接入数据库、数仓及 CSV、Excel 等文件，测试连接并预览数据表 |
+| Data Link | 接入可选的语义服务，查询业务实体和表之间的关联路径 |
+| 知识库 | 上传文档、管理索引，为分析补充商品信息与指标定义 |
+| Agent 工具 | 管理 MCP 服务和技能包，检查连接与可用工具 |
+| 模型 | 配置模型服务，测试连接并选择默认模型 |
+| 资源文件 | 管理可以跨任务复用的文件，通过 `@file` 引用 |
+
+## 小红书店铺复盘与模拟整改
+
+**演练无需上传报表。** 在「DataLab → 新建数据任务」选择「小红书店铺复盘（演练）」，发出预填问题「帮我看看这家小红书店铺最近有什么问题」。演练需要配置支持工具调用的模型。
+
+1. **查数据**　模型调用工具读取本地两周样例。支付订单从 200 单降至 160 单，降幅 20%，两周访客数均为 7,000。先核对支付转化，再查具体商品和同期变更。
+2. **改报告**　从「主要产物」打开右侧报告。复盘结论下方紧接「建议行动」，可以修改诊断、整改说明和替换素材，原始指标和来源保留。
+3. **确认版本**　保存并确认当前版本，再执行模拟整改。改版后需要重新确认，重复提交同一版本会返回已有结果。
+4. **查回执**　点击「查看整改任务」进入「小红书运营 → 商品整改」，核对修改前后的素材、确认记录与复验指标。工具只更新本会话的模拟推广计划，不会操作真实店铺或消耗广告预算。
+
+![DataLab 店铺复盘演示，修改报告、确认版本、执行模拟整改并查看回执](docs/assets/readme/datalab-shop-review.gif)
+
+上方为早期 DataLab 桌面端录制的自动播放演示，省略部分模型等待时间。新版的入口和导航见下图。[下载带配乐的 MP4](https://raw.githubusercontent.com/XiHuanCheng/DataLab/main/docs/assets/readme/datalab-shop-review.mp4) · 配乐 [Break Away，Ahjay Stelino / Mixkit](https://mixkit.co/free-stock-music/corporate-music/)
+
+### 小红书运营工作台
+
+选择产品后，从顶部切换找爆款、拆解、改写生成、定稿与发布、回填与评级、诊断与决策。总览展示待办数量，产品档案和商品整改可以直接打开。演练工作区提供示例笔记和历史指标，切换回自己的工作区即可管理自己的数据。
+
+![小红书运营工作台，产品选择、九个页面入口、笔记进度和运营流程](docs/assets/readme/agentverse-xhs.png)
+
+已有千帆报表时，可在普通数据任务的**会话标题菜单**打开「店铺复盘」，导入包含两个完整周的 CSV 或 XLSX。要体验内置预警和下一周回放，可在同一菜单选择「运行模拟监控」。
 
 ## 技术栈
 
-| 模块 | 技术 | 用途 |
+| 层级 | 技术与目录 | 职责 |
 | --- | --- | --- |
-| 网页工作台 | Next.js 15、React 19、TypeScript 5、Tailwind CSS 4、Recharts 3 | 网页界面、同源 API 代理和数据可视化 |
-| Windows 桌面工作台 | Tauri 2、WebView2 | 在桌面窗口中运行工作台，随安装包启动本机网页和 API 服务 |
-| 主后端 | Node.js 22 或以上、TypeScript 5、npm 工作区 | 提供认证、工作区配置、数据访问和任务 API |
-| 分析智能体 | Mastra、CopilotKit、AG-UI、MCP | 组织模型和工具调用，通过事件流同步执行进度 |
-| 数据网关与存储 | SQLite、libSQL、DuckDB | 保存工作区元数据和智能体状态，并按需查询本地分析数据 |
-| 终端界面 | React、Ink 7 | 在终端中提问、查看运行过程和导出结果 |
-| 可选 Python 服务 | FastAPI 0.115、Uvicorn、pandas 2.2、NumPy 2.2、SQLGlot | 提供独立的只读 SQL 和表格分析接口 |
-| 可选语义服务 | DataLink、Python、MCP | 通过独立部署的服务提供表、字段与业务概念的关系 |
-| 测试 | Vitest、Node.js 测试运行器、pytest | 验证前端、接口、数据网关和 Python 服务 |
+| Windows 桌面 | [Tauri 2、Rust、WebView2](apps/desktop) | 创建桌面窗口，启动和管理本机 Web 与 API 服务 |
+| 交互界面 | [Next.js 15、React 19、TypeScript、Tailwind CSS 4、Recharts](apps/web) | 模块导航、流式对话、图表、工作过程和文件预览 |
+| 主后端 | [Node.js、TypeScript](apps/api) | 账号、工作区、模型配置、数据任务、小红书业务与工具接口 |
+| Agent 运行时 | [Mastra、AG-UI、CopilotKit、MCP](packages/agent-runtime) | 编排模型与工具调用，通过事件流更新前端 |
+| 数据访问 | [数据网关](packages/data-gateway)、DuckDB | 连接数据源，执行只读查询，处理行数限制、超时、字段脱敏和审计 |
+| 状态与产物 | [SQLite、libSQL](packages/metadata)、[文件](packages/files)、[产物](packages/artifacts) | 保存会话、工作区配置、执行记录和输出文件 |
+| 知识与扩展 | [知识库](packages/knowledge)、[技能](packages/skills)、[模型适配](packages/providers) | 检索业务文档，加载技能，接入模型服务 |
+| 可选服务 | [FastAPI、Uvicorn、pandas、NumPy、SQLGlot](services/api-python) · [DataLink](services/datalink/README_zh.md) | 分别提供 Python 表格分析和业务语义关联 |
+| 终端与测试 | [React、Ink](apps/tui)、Vitest、Node.js Test Runner、pytest | 终端数据任务与自动化测试 |
 
-默认启动的是 Node.js 后端和网页工作台。Python 服务与 DataLink 都可按需接入，配置见 [Python 服务说明](services/api-python/README.md) 和 [DataLink 中文说明](services/datalink/README_zh.md)。
+默认启动 Web 和 Node.js API。Python 服务与 DataLink 按需部署。通用对话和数据任务共用账号与模型配置，首页对话不会自动调用 DataLab 的数据工具。
 
-## 分析流程
-
-1. 在工作区选择数据源和模型，用自然语言提出问题。
-2. 智能体检查表结构，结合可用的指标定义和字段关系确定查询步骤。
-3. 数据网关执行只读查询，并保存 SQL 和审计信息。
-4. 在工作台查看表格、图表或报告，按需导出，或引用结果继续提问。
+```mermaid
+flowchart LR
+    UI["AgentVerse · Windows / Web"] --> Chat["新对话"]
+    UI --> Data["DataLab 数据任务"]
+    UI --> Demo["四个业务预览"]
+    Demo --> Sample["前端示例数据"]
+    Chat --> Runtime["Agent Runtime"]
+    Data --> Runtime
+    Runtime <--> Model["工作区模型"]
+    Runtime --> Store["会话与产物"]
+    Data --> Gateway["数据网关"]
+    Gateway --> DB["数据库 · 数仓 · 文件"]
+    Data --> Review["店铺复盘"]
+    Review --> Confirm["用户确认版本"]
+    Confirm --> Plan["模拟推广计划与回执"]
+```
 
 ## 快速开始
 
-先克隆代码并进入仓库根目录。
+### 在本机运行 Web 和 API
+
+需要 Git、npm 和 Node.js 22 或更新版本。桌面端构建使用 Windows x64 和 Node.js 24。
 
 ```bash
 git clone https://github.com/XiHuanCheng/DataLab.git
 cd DataLab
-```
-
-### Ubuntu 或 Debian 一键部署
-
-```bash
-./deploy.sh
-```
-
-脚本安装依赖、生成配置、构建项目，并在后台启动网页和 API。需要终端界面时，在另一个终端运行 `./deploy.sh tui`。
-
-### Windows、macOS 或 Linux 手动启动
-
-请安装 Node.js 22 或以上版本，然后安装依赖。
-
-```bash
 npm install
 ```
 
-macOS 或 Linux 用户可复制配置样例。
+首次运行时，复制配置样例。已有本地配置的工作区请保留原文件和密钥。
+
+**macOS / Linux**
 
 ```bash
-cp .env.example .env
-cp apps/web/.env.example apps/web/.env.local
+cp -n .env.example .env
+cp -n apps/web/.env.example apps/web/.env.local
 ```
 
-Windows PowerShell 对应命令如下。
+**Windows PowerShell**
 
 ```powershell
-Copy-Item .env.example .env
-Copy-Item apps/web/.env.example apps/web/.env.local
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+if (!(Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps/web/.env.local }
 ```
 
-在 `.env` 中设置至少 32 个字符的随机 `AUTH_SESSION_SECRET`，并将 `AUTH_PUBLIC_BASE_URL` 设为实际访问地址。本地试用可使用样例中的测试邮件模式，正式部署的邮件与反向代理配置见[快速开始指南](docs/zh/quick-start.md)。
+编辑根目录的 `.env`。下面的命令每次生成一个随机值，分别运行两次，给两个密钥使用不同的值。
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+| 配置项 | 本机体验 |
+| --- | --- |
+| `AUTH_SESSION_SECRET` | 会话密钥，至少 32 个随机字符 |
+| `SECRET_MASTER_KEY` | 用于保护已保存凭据。首次设置后妥善备份，升级时保留 |
+| `AUTH_PUBLIC_BASE_URL` | 默认 `http://127.0.0.1:3000`，在浏览器使用相同地址访问 |
+| `AUTH_EMAIL_DELIVERY` | 本机可用 `test`，注册验证信息见 API 控制台。公开部署请配置 SMTP |
+| `LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY` | 可配置服务端默认模型，也可登录后进入「DataLab → 模型」添加 |
+| `API_PROXY_TARGET` | 位于 `apps/web/.env.local`，默认指向 `http://127.0.0.1:8787` |
 
 ```bash
 npm run build
@@ -108,30 +178,57 @@ npm run build:web
 npm run start
 ```
 
-网页默认监听 `3000` 端口，主 API 默认监听 `8787` 端口。打开 [本地登录页](http://127.0.0.1:3000/login)，注册或登录后配置模型，选择内置直营电商增长复盘数据源，再试问「请列出当前数据源中的数据表和主要字段」。
+打开 [本机登录页](http://127.0.0.1:3000/login)，注册并完成验证。登录后进入 [AgentVerse 首页](http://127.0.0.1:3000/) 或 [DataLab](http://127.0.0.1:3000/data-tasks)。旧的 `/data-tasks` 链接仍然可用。
+
+### Windows 桌面端
+
+已有 DataLab 桌面版时，按原安装范围升级，保留本机工作区、凭据和登录状态。应用名称为 AgentVerse，当前用户版沿用原有安装路径。桌面包在本机使用 `48786` 和 `48787` 两个回环端口。
+
+从源码启动时，先安装 Rust MSVC 工具链、Visual Studio C++ 生成工具和 WebView2。在仓库根目录运行 `npm run dev`，再打开一个终端执行下面的命令。
+
+```powershell
+Set-Location apps/desktop
+npx --yes @tauri-apps/cli@2.13.0 dev
+```
+
+构建 MSI、升级旧版，以及选择性复用本机 WorkBuddy 模型配置的步骤见 [Windows 桌面端指南](apps/desktop/README.md)。服务端配置的默认模型可供该服务上的账号使用，部署前请核对注册范围和模型用量。
+
+### Linux 部署
+
+Ubuntu 或 Debian 可在仓库根目录运行 `./deploy.sh`。脚本安装依赖、生成配置、构建并启动服务。需要终端界面时可在另一终端运行 `./deploy.sh tui`。公网部署请先阅读[部署与认证指南](docs/zh/quick-start.md)。
+
+### 数据与模型
+
+- 数据任务通过数据网关执行只读分析。建议为数据库配置只读账号，并按团队需要限定可查询的表和字段。
+- 本机运行时，选择外部模型仍会把相应的提示词、所选图片或任务所需的数据上下文发给模型服务。接入业务数据前，请核对服务地址与可发送的数据范围。
+- 请勿提交 `.env`、API 密钥、本地模型配置、工作区数据库或真实客户资料。店铺演练中的推广写入仅发生在本机模拟计划中。
+
+## 开发与测试
+
+仓库使用 npm workspaces。常用命令在根目录执行。
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run dev` | 启动前端与 API 开发服务 |
+| `npm run build` | 编译 TypeScript 后端和共享包 |
+| `npm run build:web` | 构建生产版网页 |
+| `npm run test:web` | 运行前端测试 |
+| `npx vitest run apps/api/src/agentverse-chat.test.mjs` | 检查通用对话与 DataLab 会话隔离 |
+| `node --test apps/desktop/window-controls.test.mjs` | 验证桌面窗口操作 |
+| `npm run smoke:data-gateway` | 检查数据网关 |
 
 ## 项目文档
 
-| 目标 | 文档 |
+| 想了解的内容 | 参考资料 |
 | --- | --- |
-| 了解功能和版本 | [产品概览](docs/zh/overview.md) · [能力全览](docs/zh/capabilities.md) · [v0.2.0 发布说明](docs/zh/releases/v0.2.0.md) |
-| 使用桌面、网页或终端 | [Windows 桌面工作台](apps/desktop/README.md) · [网页工作台](docs/zh/guides/web-workbench.md) · [终端界面](docs/zh/guides/tui.md) |
-| 配置数据源 | [数据源指南](docs/zh/guides/data-sources.md) · [支持的数据源](docs/zh/reference/supported-datasources.md) |
-| 集成接口 | [REST API](docs/zh/reference/rest-api.md) · [运行时与 AG-UI](docs/zh/reference/agent-runtime.md) |
-| 了解架构与安全 | [架构概览](docs/zh/architecture/overview.md) · [安全说明](docs/zh/security.md) |
+| 安装与使用 | [桌面端](apps/desktop/README.md) · [部署](docs/zh/quick-start.md) · [终端界面](docs/zh/guides/tui.md) |
+| DataLab | [功能概览](docs/zh/overview.md) · [能力全览](docs/zh/capabilities.md) · [网页数据任务](docs/zh/guides/web-workbench.md) |
+| 数据接入 | [数据源指南](docs/zh/guides/data-sources.md) · [支持的数据源](docs/zh/reference/supported-datasources.md) |
+| 工程与集成 | [架构概览](docs/zh/architecture/overview.md) · [REST API](docs/zh/reference/rest-api.md) · [运行时与 AG-UI](docs/zh/reference/agent-runtime.md) · [安全说明](docs/zh/security.md) |
+| 扩展服务 | [Python 服务](services/api-python/README.md) · [DataLink](services/datalink/README_zh.md) |
 
-## 路线图
+## 参与贡献与许可证
 
-- 完善统一语义层，支持持续维护指标、实体、关系、数据血缘和访问策略。
-- 扩充分析流程的评测，覆盖自然语言转 SQL、检索、工具调用和端到端任务。
-- 完善企业治理能力，包括角色权限、审批、审计导出和成本控制。
+欢迎通过 [Issues](https://github.com/XiHuanCheng/DataLab/issues) 提交问题和建议。请附复现步骤、运行环境与脱敏截图。提交代码时同步更新相关测试与文档，详见[贡献指南](CONTRIBUTING.md)。
 
-## 参与贡献
-
-欢迎在本仓库提交问题或改进建议。提交代码前请运行 `npm run build`，并执行改动所涉及的测试。网页测试可用 `npm run test:web`，数据网关可用 `npm run smoke:data-gateway`。涉及部署、接口或可见功能的改动，请同步更新文档。详见[贡献指南](CONTRIBUTING.md)。
-
-## 来源与许可证
-
-DataLab 基于[上游开源项目](https://github.com/datagallery-lab/datafoundry)继续开发，加入了可选的 Python 后端和 pandas 分析。上游贡献者署名保留在 Git 提交历史和 [Apache 2.0 许可证](LICENSE)中。
-
-感谢 LINUX DO 社区，以及 Mastra、AG-UI、CopilotKit、Ink 和 MCP 等开源项目。
+AgentVerse 在 DataLab 基础上演进，源自 [DataFoundry](https://github.com/datagallery-lab/datafoundry)。项目保留上游署名与提交历史，采用 [Apache License 2.0](LICENSE)。感谢 LINUX DO 社区和相关开源项目的贡献。

@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import type { ArtifactExportFormat, JobDto } from "../../lib/config-api";
 import { artifactExportClient } from "./artifact-export-client";
+import { artifactFilename } from "./artifact-presentation";
 import type { DataArtifact } from "./data-task-state";
 
 export type ArtifactExportBusy = "whole" | ArtifactExportFormat | "job" | null;
@@ -30,7 +31,7 @@ export function useArtifactExportActions(onExportJob?: (job: JobDto) => void) {
     setError(null);
     try {
       const { blob, filename } = await artifactExportClient.download(artifact.id);
-      triggerBlobDownload(blob, filename || artifact.title);
+      triggerBlobDownload(blob, artifactFilename(filename || artifact.title, artifact.title));
     } catch (err) {
       setError(err instanceof Error ? err.message : "DownloadFailed");
     } finally {
@@ -44,7 +45,7 @@ export function useArtifactExportActions(onExportJob?: (job: JobDto) => void) {
       setError(null);
       try {
         const { blob, filename } = await artifactExportClient.download(artifact.id, format);
-        triggerBlobDownload(blob, filename);
+        triggerBlobDownload(blob, artifactFilename(filename, artifact.title));
       } catch (err) {
         setError(err instanceof Error ? err.message : "DownloadFailed");
       } finally {

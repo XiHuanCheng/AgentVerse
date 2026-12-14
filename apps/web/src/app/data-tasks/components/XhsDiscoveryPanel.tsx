@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { configApi, ConfigApiError } from "../../../lib/config-api";
 import type { XhsDiscoveryConfigDto, XhsDiscoveryNoteDto, XhsDiscoverySearchDto } from "../../../lib/config-api";
+import layout from "./XhsWorkbenchPanel.module.css";
 
 type Props = {
   keyword: string;
@@ -14,10 +15,7 @@ type Props = {
   onSave: (note: XhsDiscoveryNoteDto) => Promise<void>;
 };
 
-const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-sky-700 focus:outline-1 focus:outline-sky-700";
-const button = "inline-flex min-h-9 items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50";
-const primary = `${button} bg-slate-900 text-white hover:bg-slate-700`;
-const secondary = `${button} border border-slate-300 bg-white text-slate-800 hover:bg-slate-100`;
+const { field, primary, secondary } = layout;
 const metricFields = [
   ["followers", "粉丝"], ["likes", "点赞"], ["collections", "收藏"], ["comments", "评论"],
 ] as const;
@@ -169,7 +167,7 @@ export default function XhsDiscoveryPanel({ keyword, category, saving, onKeyword
           </div>
           <p className="text-sm text-slate-600">低粉高赞标准为粉丝少于 5,000、点赞至少 1,000。两项都有数据时才判定。</p>
           {notes.length === 0 ? <p className="text-sm text-slate-600">{result.notes.length ? "当前结果没有符合低粉高赞的笔记。" : "未找到笔记。请尝试更换关键词。"}</p> : (
-            <ul className="grid gap-3 lg:grid-cols-2">
+            <ul className="grid gap-3 @[780px]/xhs-workbench:grid-cols-2">
               {notes.map((note) => {
                 const alreadySaved = isSaved(note);
                 const matches = isXhsLowFanHighLike(note.followers, note.likes);

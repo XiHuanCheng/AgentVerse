@@ -35,6 +35,7 @@ export type RunMemoryAssembly = {
 
 type CreateRunMemoryAssemblyInput = {
   conversationMemoryMode: AgentMemoryMode;
+  generalChat?: boolean;
   isResume: boolean;
   metadataStore: MetadataStore;
   model: unknown;
@@ -95,7 +96,7 @@ export const createRunMemoryAssembly = async (
     summaryRepository: input.metadataStore.conversationSummaries,
     userId: input.userId
   });
-  const longTermMemoryWriter = new LongTermMemoryService({
+  const longTermMemoryWriter = input.generalChat ? undefined : new LongTermMemoryService({
     extractor: createMastraLongTermMemoryExtractor({
       model: input.model,
       temperature: 0
@@ -134,7 +135,7 @@ export const createRunMemoryAssembly = async (
   }
 
   const conversationMemoryObserver = conversationMemory.createEventObserver({ runId: input.runId });
-  const longTermMemories = resolveLongTermMemories({
+  const longTermMemories = input.generalChat ? [] : resolveLongTermMemories({
     ...(input.selectedDatasourceId ? { datasourceId: input.selectedDatasourceId } : {}),
     metadataStore: input.metadataStore,
     sessionId: input.sessionId,
@@ -169,6 +170,7 @@ export const createRunMemoryAssembly = async (
         });
       }
       throwIfAborted(signal);
+      if (!longTermMemoryWriter) return;
       const extractedMemories = await longTermMemoryWriter.extractAndPersist({
         assistantRecords,
         currentUserRecord,

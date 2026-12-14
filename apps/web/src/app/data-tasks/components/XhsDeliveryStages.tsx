@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import { configApi, ConfigApiError } from "../../../lib/config-api";
 import type { XhsProductDto, XhsRunDto, XhsSampleDto, XhsThresholdsDto } from "../../../lib/config-api";
 import { isDemoXhsMetricSource } from "./xhs-demo-workbench";
+import layout from "./XhsWorkbenchPanel.module.css";
 
 type DeliveryPage = "publish" | "backfill" | "diagnose";
 type Publication = XhsRunDto["publication"];
@@ -30,14 +31,10 @@ type DeliveryProps = {
   onNavigate: (next: "rewrite" | DeliveryPage) => void;
 };
 
-const panel = "rounded-2xl border border-slate-200 bg-white p-4 sm:p-5";
+const { card: panel, field: input, primary, secondary } = layout;
 const heading = "text-base font-semibold text-slate-950";
 const muted = "text-sm text-slate-600";
-const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-sky-700 focus:outline-1 focus:outline-sky-700";
 const label = "block min-w-0 text-sm font-medium text-slate-800";
-const button = "inline-flex min-h-9 items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50";
-const primary = `${button} bg-slate-900 text-white hover:bg-slate-700`;
-const secondary = `${button} border border-slate-300 bg-white text-slate-800 hover:bg-slate-100`;
 
 const checkItems: { id: keyof Publication["checks"]; label: string }[] = [
   { id: "experience", label: "体验描述有事实依据，符合实际使用场景" },
@@ -305,7 +302,7 @@ function RatingThresholds({ thresholds, saving, onSaveThresholds }: Pick<Deliver
       <summary className={`${heading} cursor-pointer`}>评级标准</summary>
       <p className={`${muted} mt-3`}>点击率为阅读量除以曝光量。标准保存后应用到本工作台的所有笔记。</p>
       <form className="mt-3 space-y-3" onSubmit={(event) => void saveThresholds(event)}>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 @[520px]/xhs-workbench:grid-cols-2">
           {thresholdFields.map(({ id, label: fieldLabel, percentage }) => (
             <label key={id} className={label}>{fieldLabel}
               <input type="number" min="0" max={percentage ? 100 : Number.MAX_SAFE_INTEGER} step={percentage ? "any" : 1} className={input} required value={form[id]} onChange={(event) => setForm({ ...form, [id]: event.target.value })} />
@@ -330,7 +327,7 @@ function HistoricalEvidence({ run }: { run: XhsRunDto }) {
       {simulated
         ? <p className={muted}>{metricSource.title}，用于演示计算和复盘。</p>
         : <p className={muted}>公开历史日志 · <a className="text-sky-800 underline" href={metricSource.url} target="_blank" rel="noreferrer">{metricSource.title}</a></p>}
-      <dl className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 @[520px]/xhs-workbench:grid-cols-3">
         {fields.map(({ id, label: name }) => (
           <div key={id}><dt className={muted}>{!simulated && id === "views" ? "点击" : name}</dt><dd className="font-semibold text-slate-900">{counts.format(metrics[id])}</dd></div>
         ))}
@@ -408,7 +405,7 @@ function BackfillStage({ run, saving, thresholds, demo = false, onSave, onSaveTh
         <p className={muted}>{run.draft.title} · {publication.publishedOn} {demo ? "模拟发布" : "发布"}</p>
         <p className={muted}>{demo ? "填写用于演练的曝光、阅读及互动数据。没有发生的指标填 0。" : "打开发布账号的小红书创作后台，将这篇笔记的指标填到下方。没有发生的指标填 0。"}</p>
         {noteUrl(publication.url) && <a href={publication.url} target="_blank" rel="noreferrer" className="text-sm text-sky-800 underline">打开笔记核对数据</a>}
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 @[520px]/xhs-workbench:grid-cols-3">
           {metricFields.map(({ id, label: fieldLabel }) => (
             <label key={id} className={label}>{fieldLabel}
               <input type="number" min="0" max={Number.MAX_SAFE_INTEGER} step="1" inputMode="numeric" className={input} required value={form[id]} onChange={(event) => setForm({ ...form, [id]: event.target.value })} />
@@ -426,7 +423,7 @@ function BackfillStage({ run, saving, thresholds, demo = false, onSave, onSaveTh
         <h2 className={heading}>评级结果</h2>
         {metrics && rating ? (
           <>
-            <dl className="grid gap-3 sm:grid-cols-2">
+            <dl className="grid gap-3 @[520px]/xhs-workbench:grid-cols-2">
               <div><dt className={muted}>阅读</dt><dd className="mt-1 flex items-center gap-2 text-sm text-slate-900">{counts.format(metrics.views)} <GradeBadge grade={rating.viewsGrade} /></dd></div>
               <div><dt className={muted}>点击率</dt><dd className="mt-1 flex items-center gap-2 text-sm text-slate-900">{rating.clickThrough.toFixed(1)}% <GradeBadge grade={rating.clickGrade} /></dd></div>
               <div><dt className={muted}>点赞、收藏和评论</dt><dd className="mt-1 text-sm text-slate-900">{counts.format(rating.interactions)}</dd></div>

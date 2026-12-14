@@ -3,13 +3,26 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>DataLab</title>
+    <title>AgentVerse</title>
     <link rel="stylesheet" href="launcher.css">
     <script src="launcher.js" defer></script>
   </head>
   <body>
+    <header>
+      <div id="drag-handle"></div>
+      <button id="minimize" type="button" aria-label="Minimize">
+        <svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg>
+      </button>
+      <button id="maximize" type="button" aria-label="Maximize">
+        <svg viewBox="0 0 12 12"><path id="size-icon" d="M1.5 1.5h9v9h-9z"/></svg>
+      </button>
+      <button id="close" type="button" aria-label="Close">
+        <svg viewBox="0 0 12 12"><path d="m1 1 10 10M1 11 11 1"/></svg>
+      </button>
+    </header>
     <main>
-      <h1>DataLab</h1>
+      <img src="AppIcon.svg" width="64" height="64" alt="">
+      <h1>AgentVerse</h1>
       <p id="status" role="status">Starting the workbench…</p>
       <pre id="error" hidden></pre>
     </main>

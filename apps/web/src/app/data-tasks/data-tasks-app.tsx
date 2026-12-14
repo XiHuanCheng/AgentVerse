@@ -165,6 +165,14 @@ const DatasourceTypeGallery = nextDynamic(
   { ssr: false, loading: () => null },
 );
 import { DatasourceTypeIcon } from "./components/DatasourceTypeIcon";
+import { AgentVerseShell, DataLabGuide, ModuleLinks, SidebarSearch, useDataLabActive } from "./agentverse/Shell";
+import { DataHistoryFolder } from "./agentverse/DataHistoryFolder";
+import {
+  Activity, BookOpen, ChevronDown, Cpu, Database, FilePlus2, FolderOpen,
+  MessageSquare, Network, Plus, Store, Wrench,
+} from "lucide-react";
+import { ChatHeader } from "./agentverse/ChatHeader";
+import { presentArtifacts } from "./artifact-presentation";
 import { DataTaskChatInput } from "./components/chat/DataTaskChatInput";
 import { ChatArtifactsPopover } from "./components/chat/ChatArtifactsPopover";
 import {
@@ -174,7 +182,7 @@ import {
 import { ShopReviewConversation } from "./components/chat/ShopReviewConversation";
 import { ShopReviewDemoConversation } from "./components/chat/ShopReviewDemoConversation";
 import { ShopReviewDemoExport } from "./components/chat/ShopReviewDemoExport";
-import { ChatMessageAvatar, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback, CopyContentButton } from "./components/chat/ChatMessageMeta";
+import { DataMessageHeader, ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback, CopyContentButton } from "./components/chat/ChatMessageMeta";
 import type { WorkspacePreviewTab } from "./components/task-console/WorkspaceFilePreview";
 import { useFilePreviewTabs } from "./use-file-preview-tabs";
 import type { MockOperationsReportDto } from "../../lib/config-api/mock-operations";
@@ -275,7 +283,7 @@ import {
   ChatInitializingState,
   DataTaskWelcomeScreen,
 } from "./components/chat/DataTaskWelcome";
-import { SessionHeaderResourceChips } from "./components/chat/SessionResourceSummary";
+import { SessionSchemaMenu } from "./components/chat/SessionResourceSummary";
 import { SessionConversationRestore } from "./components/chat/SessionConversationRestore";
 import { SessionConversationScrollRestore } from "./components/chat/SessionConversationScrollRestore";
 import { SessionArtifactsRestore } from "./components/chat/SessionArtifactsRestore";
@@ -307,7 +315,7 @@ import {
   resolveStepAssistantFlags,
   shouldHideProcessStepForTimelineCollapse,
 } from "./step-assistant-state";
-import { btnSecondaryClass, panelTitleClass, sectionLabelClass } from "./ui-tokens";
+import { btnSecondaryClass, panelTitleClass } from "./ui-tokens";
 import {
   buildDatasourceSettingsForType,
   summarizeDatasourceConnection,
@@ -434,8 +442,7 @@ const NEW_CONFIG_ITEM_ID = "__new__";
 const DATASOURCE_CARD_GRID_CLASS =
   "grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),360px))]";
 
-const CONFIG_CARD_PRIMARY_BUTTON_CLASS =
-  "cursor-pointer rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300";
+const CONFIG_CARD_PRIMARY_BUTTON_CLASS = "av-resource-action";
 
 const CONFIG_DETAIL_MAX_WIDTH_CLASS = "max-w-3xl";
 
@@ -1418,6 +1425,17 @@ function DataTaskWorkspace({
   );
 
   const { liveRun, sessionUsage, runningThreadIds } = useLiveRun(activeThreadId);
+  const sessionLabel = activeSession?.titleSource === "default" || activeSession?.title === t("session.defaultTitle")
+    ? undefined
+    : activeSession?.title;
+  const visibleArtifacts = useMemo(
+    () => presentArtifacts(liveRun.artifacts, sessionLabel, t("filePreview.queryResult")),
+    [liveRun.artifacts, sessionLabel, t],
+  );
+  const displayRun = useMemo(
+    () => visibleArtifacts === liveRun.artifacts ? liveRun : { ...liveRun, artifacts: visibleArtifacts },
+    [liveRun, visibleArtifacts],
+  );
   const { isThreadRestored, setThreadRestoring } = useConversationRestoreGate();
   const agentRenderSnapshot = useAgentMessageRenderSnapshot();
   const sessionStartedHints = useMemo<SessionStartedHints>(
@@ -1496,8 +1514,8 @@ function DataTaskWorkspace({
     };
   }, [capabilitiesReady, refreshWorkspaceFileAssets]);
   const sessionArtifactFileMentionResources = useMemo(
-    () => liveRun.artifacts.map(fileMentionFromArtifact).filter((file): file is FileMentionResource => Boolean(file)),
-    [liveRun.artifacts],
+    () => visibleArtifacts.map(fileMentionFromArtifact).filter((file): file is FileMentionResource => Boolean(file)),
+    [visibleArtifacts],
   );
   const fileMentionResources = useMemo(
     () => [...sessionArtifactFileMentionResources, ...workspaceFileMentionResources],
@@ -1547,15 +1565,15 @@ function DataTaskWorkspace({
     });
   }, [cancelCurrentRun]);
 
+  const orderedSessions = useMemo(() => sortChatSessions(sessions), [sessions]);
   const filteredSessions = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    const matched = normalizedQuery
-      ? sessions.filter((session) =>
+    return normalizedQuery
+      ? orderedSessions.filter((session) =>
           session.title.toLowerCase().includes(normalizedQuery),
         )
-      : sessions;
-    return sortChatSessions(matched);
-  }, [query, sessions]);
+      : orderedSessions;
+  }, [query, orderedSessions]);
 
   useEffect(() => {
     if (pendingBranchRun && activeThreadId && pendingBranchRun.sessionId !== activeThreadId) {
@@ -1785,7 +1803,6 @@ function DataTaskWorkspace({
     [activeSession, activeDatasourceId, activeLlmId, liveRun, selection, workspaceConfig],
   );
 
-  const visibleArtifacts = liveRun.artifacts;
 
   const runConfigPayload = useMemo(
     () =>
@@ -2101,14 +2118,45 @@ function DataTaskWorkspace({
     switchConversationBranch(session.id);
   };
 
+  const leaveData = useCallback(() => setIsTraceOpen(false), []);
+  const dataSearch = () => {
+    setUserSidebarCollapsed(false);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".av-datalab .av-find-data")?.click());
+  };
+  const selectDataSession = (sessionId: string) => {
+    setActiveSessionId(sessionId);
+    if (!isThreadRestored(sessionId)) setThreadRestoring(sessionId, true);
+    setConversationScrollIntent({ kind: "bottom" });
+    setSelection(null);
+    setIsTraceOpen(false);
+    setConfigPanel(null);
+    setWorkspaceFilesPanelOpen(false);
+    setDataLinkPanelOpen(false);
+    setXhsWorkbenchOpen(false);
+    clearDraftPromptRequest();
+  };
   return (
+    <AgentVerseShell models={getEnabledLlmItems(workspaceConfig)} modelId={activeLlmId}
+      onModel={setActiveLlmId} loading={workspaceLoading}
+      sidebarWidth={leftPanelWidth} toggleData={toggleSidebar} dataSearch={dataSearch} leaveData={leaveData}
+      dataSessions={orderedSessions} onDataSession={(id) => {
+        setUserSidebarCollapsed(false);
+        setQuery("");
+        selectDataSession(id);
+      }}
+      configure={() => {
+        setWorkspaceFilesPanelOpen(false);
+        setDataLinkPanelOpen(false);
+        setXhsWorkbenchOpen(false);
+        setConfigPanel("llm");
+      }}>
     <BackendToolRuntimeProvider runtime={backendToolRuntime}>
       <DataTaskToolRenderers onSelectToolAction={handleSelectToolAction} />
       <div
         data-guide-id="workspace-layout"
         ref={gridRef}
         className={[
-          "grid h-screen min-h-0 grid-rows-1 overflow-hidden bg-surface-subtle text-foreground supports-[height:100dvh]:h-dvh",
+          "grid h-full min-h-0 grid-rows-1 overflow-hidden text-foreground",
           isRightPanelResizing ||
           isLeftPanelResizing ||
           isAutoLayout ||
@@ -2150,43 +2198,30 @@ function DataTaskWorkspace({
         onOpenXhsWorkbench={openXhsWorkbench}
         onQueryChange={setQuery}
         onToggleCollapse={toggleSidebar}
-        onSelectSession={(sessionId) => {
-          // Apply session id first so a single click always wins over slower panel teardown.
-          setActiveSessionId(sessionId);
-          // Eager loading gate for threads that have never restored in this tab.
-          if (!isThreadRestored(sessionId)) {
-            setThreadRestoring(sessionId, true);
-          }
-          setConversationScrollIntent({ kind: "bottom" });
-          setSelection(null);
-          setIsTraceOpen(false);
-          setConfigPanel(null);
-          setWorkspaceFilesPanelOpen(false);
-          setDataLinkPanelOpen(false);
-          setXhsWorkbenchOpen(false);
-          clearDraftPromptRequest();
-        }}
+        onSelectSession={selectDataSession}
         onRenameSession={renameSession}
         onDeleteSession={deleteSession}
         onTogglePinSession={togglePinSession}
         workspaceConfig={workspaceConfig}
         quickStartGuide={
-          <QuickStartGuide
-            workspaceConfig={workspaceConfig}
-            liveRun={liveRun}
-            hasSubmittedTask={
-              agentRenderSnapshot.messageCount > 0 ||
-              liveRun.runStatus !== "idle" ||
-              sessionUsage.runCount > 0
-            }
-            onOpenConfigPanel={openConfigPanel}
-            onUseExampleQuery={(text) =>
-              setDraftPromptRequest((current) => ({
-                id: (current?.id ?? 0) + 1,
-                text,
-              }))
-            }
-          />
+          <DataLabGuide>
+            <QuickStartGuide
+              workspaceConfig={workspaceConfig}
+              liveRun={liveRun}
+              hasSubmittedTask={
+                agentRenderSnapshot.messageCount > 0 ||
+                liveRun.runStatus !== "idle" ||
+                sessionUsage.runCount > 0
+              }
+              onOpenConfigPanel={openConfigPanel}
+              onUseExampleQuery={(text) =>
+                setDraftPromptRequest((current) => ({
+                  id: (current?.id ?? 0) + 1,
+                  text,
+                }))
+              }
+            />
+          </DataLabGuide>
         }
       />
 
@@ -2306,11 +2341,12 @@ function DataTaskWorkspace({
         workspaceConfig={workspaceConfig}
         activeSession={activeSession}
         liveRunStatus={liveRun.runStatus}
-        liveRun={liveRun}
+        liveRun={displayRun}
         runningThreadIds={runningThreadIds}
         chatInput={chatInput}
         onOpenLocalFiles={openLocalFilePicker}
-        onOpenFileSidebar={showFilePreview ? undefined : () => setFileSidebarOpen(true)}
+        fileSidebarOpen={showFilePreview}
+        onToggleFileSidebar={() => setFileSidebarOpen(!showFilePreview)}
         localFileError={localFileError?.sessionId === activeThreadId ? localFileError?.message : undefined}
         onViewMockReport={openMockReport}
         onViewShopReviewReport={openShopReviewReport}
@@ -2384,7 +2420,7 @@ function DataTaskWorkspace({
 
       <TraceOverlay
         artifacts={visibleArtifacts}
-        liveRun={liveRun}
+        liveRun={displayRun}
         sessionId={activeThreadId ?? undefined}
         isOpen={isTraceOpen}
         focusedEventId={selection?.type === "action" ? selection.id : undefined}
@@ -2399,6 +2435,7 @@ function DataTaskWorkspace({
       />
     </div>
     </BackendToolRuntimeProvider>
+    </AgentVerseShell>
   );
 }
 
@@ -2929,40 +2966,6 @@ const ToolActionSelectionContext = createContext<
 >(null);
 const ChatArtifactOpenContext = createContext<((artifact: DataArtifact) => void) | null>(null);
 
-function ChatArtifactFiles() {
-  const t = useT();
-  const artifacts = useContext(ChatLiveRunContext)?.artifacts;
-  const openArtifact = useContext(ChatArtifactOpenContext);
-  if (!openArtifact || !artifacts?.length) return null;
-  return (
-    <div
-      role="group"
-      aria-label={t("filePreview.outputs")}
-      className="mx-auto flex w-full max-w-[760px] shrink-0 gap-2 overflow-x-auto px-4 py-2 [scrollbar-width:thin]"
-    >
-      {artifacts.map((artifact) => {
-        const filename = artifact.detail?.type === "file" ? artifact.detail.path : artifact.sourcePath;
-        const badge = filename?.match(/\.([a-z\d]{1,8})$/iu)?.[1].toUpperCase();
-        return (
-          <button
-            key={artifact.id}
-            type="button"
-            title={filename ?? artifact.title}
-            className="flex min-h-9 max-w-[16rem] shrink-0 items-center gap-2 rounded-lg border border-border bg-surface-subtle px-2.5 text-left text-xs font-medium text-foreground hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
-            onClick={() => openArtifact(artifact)}
-          >
-            {badge ? <span aria-hidden="true" className="text-[10px] font-semibold text-muted">{badge}</span> : (
-              <svg aria-hidden="true" viewBox="0 0 20 20" className="size-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.4">
-                <path strokeLinejoin="round" d="M5 2.5h7l3 3v12H5z M12 2.5v3h3 M7.5 9.5h5m-5 3h5" />
-              </svg>
-            )}
-            <span className="truncate">{artifact.title}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 const ConversationBranchActionsContext = createContext<ConversationBranchActions | null>(null);
 const ProcessTimelineCollapseContext = createContext<{
   collapsed: boolean;
@@ -3019,7 +3022,19 @@ function AssistantReplyFooter({ messageId, content, dateTime }: {
     <div role="group" aria-label={t("chat.replyActions")} className="mt-2 flex flex-wrap items-center gap-1 text-muted" data-testid="chat-reply-footer">
       <CopyContentButton content={content} className="grid size-7 place-items-center hover:bg-surface-subtle" />
       <ChatReplyFeedback messageId={messageId} />
-      {dateTime ? <span className="ml-1"><ChatMessageTime dateTime={dateTime} /></span> : null}
+      {dateTime ? <span className="ml-1"><ChatMessageTime dateTime={dateTime} timeOnly /></span> : null}
+    </div>
+  );
+}
+
+function AssistantAnswerStatus({ active }: { active: boolean }) {
+  const t = useT();
+  if (!active) return <span className="sr-only">{t("chat.answer")}</span>;
+  return (
+    <div className="mb-2 inline-flex items-center gap-1.5 text-xs text-muted" role="status">
+      <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
+      {t("chat.answering")}
+      <span className="sr-only">{t("chat.generating")}</span>
     </div>
   );
 }
@@ -3156,9 +3171,10 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
   if (editing) {
     return (
       <>
-        <div className="copilotKitMessage copilotKitUserMessage flex items-start justify-end gap-3 px-1 pt-1">
+        <div className="copilotKitMessage copilotKitUserMessage av-user mb-7 min-w-0">
+          <DataMessageHeader role="user" />
           <form
-            className="flex w-[min(520px,calc(100%-44px))] min-w-0 flex-col gap-2 rounded-[1.35rem] bg-surface-subtle px-4 py-3 text-left text-foreground"
+            className="ml-auto flex w-[87%] min-w-0 flex-col gap-2 rounded-2xl border border-border bg-surface-subtle px-4 py-3 text-left text-foreground"
             onSubmit={(event) => {
               event.preventDefault();
               void submitRewrite();
@@ -3170,7 +3186,7 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
               onKeyDown={createChatTextareaKeyDownHandler(() => {
                 void submitRewrite();
               })}
-              className="min-h-16 w-full resize-none rounded-xl border border-transparent bg-transparent p-0 text-base leading-7 text-foreground outline-none transition-colors placeholder:text-muted-light"
+              className="min-h-16 w-full resize-none rounded-xl border border-transparent bg-transparent p-0 text-sm leading-6 text-foreground outline-none transition-colors placeholder:text-muted-light"
               disabled={busy}
             />
             <div className="flex justify-end gap-2 pt-0.5">
@@ -3191,7 +3207,6 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
               </button>
             </div>
           </form>
-          <ChatMessageAvatar role="user" />
         </div>
         <CollaborationPendingInterruptSlot message={props.message} />
       </>
@@ -3200,24 +3215,21 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
 
   return (
     <>
-      <div className="copilotKitMessage copilotKitUserMessage flex items-start justify-end gap-3 px-1 pt-1">
+      <div className="copilotKitMessage copilotKitUserMessage av-user mb-7 min-w-0">
+        <DataMessageHeader role="user" />
         <div
           className={[
-            "group w-fit min-w-0 max-w-[min(520px,calc(100%-44px))] rounded-[1.35rem] bg-surface-subtle px-4 py-3 text-left text-base leading-7 text-foreground",
-            canRewrite ? "cursor-text transition-colors hover:bg-surface-subtle/80" : "",
+            "av-bubble min-w-0 break-words text-sm text-foreground",
+            canRewrite ? "cursor-text transition-colors hover:bg-surface-subtle" : "",
           ].filter(Boolean).join(" ")}
           onClick={() => {
             if (canRewrite) setEditing(true);
           }}
           title={canRewrite ? "Click to rewrite this question" : undefined}
         >
-          <div className="whitespace-pre-wrap break-words">{content}</div>
+          {content}
         </div>
-        <ChatMessageAvatar role="user" />
-      </div>
-      <div className="copilotKitMessage flex justify-end pl-1 pr-12 pt-1">
-        <div className="flex items-center gap-1 text-muted-light">
-          <ChatMessageTime dateTime={sentAt} />
+        <div className="mt-1.5 flex items-center justify-end gap-1 text-muted">
           {branchState && branchState.total > 1 ? (
             <div className="mr-1 flex items-center gap-1">
               <button
@@ -3255,11 +3267,11 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
               </button>
             </div>
           ) : null}
-          <CopyContentButton content={content} />
+          <CopyContentButton content={content} className="grid size-7 place-items-center hover:bg-surface-subtle" />
           {branchState ? (
             <button
               type="button"
-              className="cursor-pointer rounded-md p-0.5 transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+              className="grid size-7 cursor-pointer place-items-center rounded-md transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
               title={branchState.branchable ? "Rewrite from here" : "Refresh this question"}
               aria-label={branchState.branchable ? "Rewrite from here" : "Refresh this question"}
               onClick={() => setEditing(true)}
@@ -3267,6 +3279,7 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
               <PencilMenuIcon />
             </button>
           ) : null}
+          <ChatMessageTime dateTime={sentAt} timeOnly />
         </div>
       </div>
       <CollaborationPendingInterruptSlot message={props.message} />
@@ -3622,19 +3635,10 @@ function StepAssistantMessage({
     return (
       <div
         data-copilotkit
-        className="copilotKitMessage copilotKitAssistantMessage step-enter relative mb-6 min-w-0 pl-11 pr-1"
+        className="copilotKitMessage copilotKitAssistantMessage av-assistant step-enter relative mb-7 min-w-0 break-words text-sm"
       >
-        {processStepCount === 0 ? <ChatMessageAvatar role="assistant" className="absolute left-0 top-0" /> : null}
-        <div className="mb-2 flex min-h-8 items-center gap-2 text-xs font-medium text-muted-light">
-          <span className="h-1.5 w-1.5 rounded-full bg-muted-light" />
-          <span>{isActive ? t("chat.answering") : t("chat.answer")}</span>
-          {isActive ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10px] text-muted">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted" />
-              {t("chat.generating")}
-            </span>
-          ) : null}
-        </div>
+        {processStepCount === 0 ? <DataMessageHeader role="assistant" /> : null}
+        <AssistantAnswerStatus active={isActive} />
         {content ? (
           <div className="max-w-none">
             <RichMarkdown content={content} density="chat" />
@@ -3652,40 +3656,20 @@ function StepAssistantMessage({
     );
   }
 
-  if (hideProcessStepForTimelineCollapse) {
-    return isFirstProcessStep ? (
-      <div className="copilotKitMessage copilotKitAssistantMessage relative mb-1 mt-4 flex min-h-8 items-center gap-2 pl-11 pr-1 text-xs text-muted-light">
-        <ChatMessageAvatar role="assistant" className="absolute left-0 top-0" />
-        <button
-          type="button"
-          onClick={processTimelineCollapse.toggle}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 font-medium transition-colors duration-150 hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-          aria-expanded={false}
-        >
-          <span>{t("chat.workProcess")}</span>
-          <span className="tabular">
-            {t(processStepCount === 1 ? "chat.stepCount" : "chat.stepCountPlural", {
-              count: processStepCount,
-            })}
-          </span>
-          <StepChevron expanded={false} />
-        </button>
-      </div>
-    ) : null;
-  }
+  const showInterrupt = hostsPendingSlot || isCollaborationStep || (isWaitingForUser && !isCollaborationComplete);
+  if (hideProcessStepForTimelineCollapse && !isFirstProcessStep && !showInterrupt && !showSplitAnswerBlock && !matchingRecaps.length) return null;
 
   return (
-    <div className="copilotKitMessage relative min-w-0 pl-11">
+    <div className="copilotKitMessage av-assistant relative min-w-0 text-sm">
     {showSplitAnswerBlock && processStepCount === 0 ? (
-      <ChatMessageAvatar role="assistant" className="absolute left-0 top-0" />
+      <DataMessageHeader role="assistant" />
     ) : null}
     {isFirstProcessStep ? (
-      <div className="copilotKitMessage copilotKitAssistantMessage relative mb-1 mt-4 flex min-h-8 items-center gap-2 px-1 text-xs text-muted-light">
-        <ChatMessageAvatar role="assistant" className="absolute -left-11 top-0" />
+      <DataMessageHeader role="assistant">
         <button
           type="button"
           onClick={processTimelineCollapse.toggle}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 font-medium transition-colors duration-150 hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-2.5 py-1 text-xs text-muted transition-colors hover:bg-[#ffecde] hover:text-[#a83709] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
           aria-expanded={!processTimelineCollapse.collapsed}
         >
           <span>{t("chat.workProcess")}</span>
@@ -3696,9 +3680,9 @@ function StepAssistantMessage({
           </span>
           <StepChevron expanded={!processTimelineCollapse.collapsed} />
         </button>
-      </div>
+      </DataMessageHeader>
     ) : null}
-    <div
+    {!hideProcessStepForTimelineCollapse && <div
       data-copilotkit
       style={theme.glowVar}
       className={[
@@ -3928,8 +3912,8 @@ function StepAssistantMessage({
           ) : null}
         </>
       )}
-    </div>
-    {(hostsPendingSlot || isCollaborationStep || (isWaitingForUser && !isCollaborationComplete)) ? (
+    </div>}
+    {showInterrupt ? (
       <CollaborationPendingInterruptSlot message={message} />
     ) : null}
     {matchingRecaps.map((response) => (
@@ -3939,20 +3923,11 @@ function StepAssistantMessage({
       <div
         data-copilotkit
         className={[
-          "copilotKitMessage copilotKitAssistantMessage step-enter px-1",
-          isLastAssistantInRun ? "mb-6" : "mb-4",
+          "copilotKitMessage copilotKitAssistantMessage step-enter break-words",
+          isLastAssistantInRun ? "mb-7" : "mb-4",
         ].join(" ")}
       >
-        <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-light">
-          <span className="h-1.5 w-1.5 rounded-full bg-muted-light" />
-          <span>{isFollowUpAnswerActive ? t("chat.answering") : t("chat.answer")}</span>
-          {isFollowUpAnswerActive ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[10px] text-muted">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted" />
-              {t("chat.generating")}
-            </span>
-          ) : null}
-        </div>
+        <AssistantAnswerStatus active={isFollowUpAnswerActive} />
         <div className="max-w-none">
           <RichMarkdown content={content} density="chat" />
           {isFollowUpAnswerActive ? (
@@ -4329,10 +4304,10 @@ function StepBadge({
   if (presentation.kind === "number") {
     return (
       <span
-        className={`relative flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+        className={`relative flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-medium ${
           isActive
-            ? "bg-foreground text-white"
-            : "border border-border bg-surface text-muted"
+            ? "bg-[#c74512] text-white"
+            : "border border-border bg-surface-subtle text-muted"
         }`}
       >
         {isActive && (
@@ -4419,25 +4394,6 @@ function WorkspaceFilesGlyph() {
     >
       <path d="M11 2.75H5.5A1.75 1.75 0 0 0 3.75 4.5v11A1.75 1.75 0 0 0 5.5 17.25h9a1.75 1.75 0 0 0 1.75-1.75V8z" />
       <path d="M11 2.75V8h5.25" />
-    </svg>
-  );
-}
-
-function SessionBubbleIcon() {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      className="h-4 w-4 shrink-0 text-muted-light"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      aria-hidden
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5A2.5 2.5 0 0 1 13.5 13H9l-3.5 2.5V13H6.5A2.5 2.5 0 0 1 4 10.5v-5Z"
-      />
     </svg>
   );
 }
@@ -4574,6 +4530,7 @@ function SessionActionMenu({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [openAbove, setOpenAbove] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -4611,12 +4568,18 @@ function SessionActionMenu({
         aria-haspopup="menu"
         onClick={(event) => {
           event.stopPropagation();
+          const trigger = event.currentTarget;
+          const bounds = trigger.closest(".av-data-scroll")?.getBoundingClientRect();
+          if (!open && bounds) {
+            const rect = trigger.getBoundingClientRect();
+            setOpenAbove(bounds.bottom - rect.bottom < 210 && rect.top - bounds.top > 210);
+          }
           setOpen((value) => !value);
         }}
         className={[
-          "flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-light transition-colors duration-150 hover:bg-surface-subtle hover:text-foreground",
+          "av-session-more flex items-center justify-center rounded-md",
           open || forceVisible
-            ? "bg-surface-subtle text-foreground opacity-100"
+            ? "opacity-100"
             : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
         ].join(" ")}
       >
@@ -4625,7 +4588,7 @@ function SessionActionMenu({
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 top-full z-20 mt-1 min-w-[148px] rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
+          className={`absolute right-0 z-20 min-w-[148px] rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-card-hover)] ${openAbove ? "bottom-full mb-1" : "top-full mt-1"}`}
         >
           <button
             type="button"
@@ -4763,30 +4726,25 @@ function SessionListItem({
       role="button"
       tabIndex={0}
       data-testid={`session-item-${session.id}`}
+      data-active={active}
+      aria-current={active ? "true" : undefined}
       onClick={onSelect}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onSelect();
         }
       }}
       title={session.title}
-      className={[
-        "group flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 transition-colors duration-150",
-        active ? "bg-surface shadow-[var(--shadow-card)]" : "hover:bg-surface",
-      ].join(" ")}
+      className="av-data-session group"
     >
       {iconSlots.leading === "running" ? (
         <SessionRunningIcon />
       ) : iconSlots.leading === "session" ? (
-        <SessionBubbleIcon />
+        <MessageSquare size={14} aria-hidden/>
       ) : null}
-      <span
-        className={[
-          "min-w-0 flex-1 truncate text-left text-sm transition",
-          active ? "font-medium text-foreground" : "text-muted group-hover:text-foreground",
-        ].join(" ")}
-      >
+      <span className="min-w-0 flex-1 truncate">
         {session.title}
       </span>
       {iconSlots.trailing === "pin" && (
@@ -4888,11 +4846,11 @@ function SessionPane({
             onClick={onToggleCollapse}
             title={collapsedRailCopy.expandLabel}
             aria-label={collapsedRailCopy.expandLabel}
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors duration-200 hover:bg-surface-subtle"
+            className="av-icon text-muted"
           >
             <SidebarToggleIcon />
           </button>
-          <div className={previewClassNames.panel} aria-label="Workspace sidebar preview">
+          <div className={"av-rail-preview " + previewClassNames.panel} aria-label="Workspace sidebar preview">
             <SessionPaneContent
               activeSessionId={activeSessionId}
               activeConfigPanel={activeConfigPanel}
@@ -4936,7 +4894,7 @@ function SessionPane({
 
   return (
     <aside
-      className="relative z-30 flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-border bg-surface-subtle"
+      className="relative z-30 flex h-full min-h-0 shrink-0 flex-col overflow-hidden"
       style={{
         width: leftPanelWidth,
         minWidth: leftPanelWidth,
@@ -5022,11 +4980,31 @@ function SessionPaneContent({
   preview = false,
 }: SessionPaneContentProps) {
   const t = useT();
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [searching, setSearching] = useState(Boolean(query));
+  const inData = useDataLabActive();
+  const visibleSessions = pinnedOnly ? filteredSessions.filter(session => session.pinned) : filteredSessions;
+  const findData = () => {
+    setHistoryOpen(true);
+    setSearching(true);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  };
+  useEffect(() => {
+    if (!inData) return;
+    setHistoryOpen(true);
+    setPinnedOnly(false);
+  }, [inData]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const templateOptionsId = useId();
   const newTaskButton = useRef<HTMLButtonElement>(null);
   const chooseTask = (taskTemplate?: ChatSession["taskTemplate"]) => {
     setTemplatesOpen(false);
+    setHistoryOpen(true);
+    setPinnedOnly(false);
+    setSearching(false);
+    onQueryChange("");
     onCreateSession(taskTemplate);
     newTaskButton.current?.focus();
   };
@@ -5044,7 +5022,7 @@ function SessionPaneContent({
     supportsKnowledge: isResourcePanelSupported("kb"),
     supportsMcp: isResourcePanelSupported("mcp"),
     supportsSkills: isResourcePanelSupported("skill"),
-  }).filter(({ id }) => id !== "models" && id !== "assets");
+  });
 
   const handleResourceAction = (action: WorkspaceResourceNavAction) => {
     if (action.type === "assets") {
@@ -5063,115 +5041,64 @@ function SessionPaneContent({
   };
 
   return (
-    <div
-      className={
-        preview
-          ? previewClassNames.content
-          : "flex h-full min-h-0 w-full flex-col overflow-hidden"
-      }
-    >
-      <div className="flex h-16 items-center gap-3 border-b border-border px-4">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface text-sm font-semibold text-foreground shadow-[var(--shadow-card)]">
-          D
-        </div>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold text-foreground">{t("sidebar.brand")}</h1>
-          <p className="text-xs text-muted-light">{t("sidebar.sessionCount", { count: sessionCount })}</p>
-        </div>
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          title={preview ? t("sidebar.expandToSidebar") : t("sidebar.collapseToRail")}
-          aria-label={preview ? t("sidebar.expandToSidebar") : t("sidebar.collapseToRail")}
-          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-light transition-colors duration-200 hover:bg-surface-subtle hover:text-foreground"
-        >
-          <SidebarToggleIcon />
-        </button>
-      </div>
-
-      <div
-        data-guide-id="workspace-resources"
-        className="border-b border-border px-2.5 pt-1.5 pb-1"
-      >
-        <div className="mb-0.5 px-0.5">
-          <span className={sectionLabelClass}>{t("sidebar.workspaceResources")}</span>
-        </div>
-        <div className="flex flex-col gap-px">
-          {sidebarResourceNavGroups.map((group) => (
-            <ResourceNavCard
-              key={group.id}
-              group={group}
-              onAction={handleResourceAction}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="border-b border-border px-2.5 py-2">
-        <div onKeyDown={(event) => {
-          if (event.key !== "Escape" || !templatesOpen) return;
-          event.stopPropagation();
-          setTemplatesOpen(false);
-          newTaskButton.current?.focus();
-        }}>
-          <button
-            ref={newTaskButton}
-            type="button"
-            aria-expanded={templatesOpen}
-            aria-controls={templateOptionsId}
-            onClick={() => setTemplatesOpen((open) => !open)}
-            className="h-9 w-full cursor-pointer rounded-lg bg-primary text-sm font-semibold text-white transition-colors duration-200 hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
-          >
-            {t("sidebar.newTask")}
-          </button>
-          <div id={templateOptionsId} hidden={!templatesOpen} className="mt-1 rounded-lg border border-border bg-surface p-1">
-            <button type="button" onClick={() => chooseTask()} className="w-full rounded-md px-2.5 py-2 text-start text-sm font-medium hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30">
-              {t("shopReviewDemo.blankTask")}
+    <div className={preview ? previewClassNames.content : "av-data-nav"}>
+      <div className="av-data-scroll">
+        <span className="sr-only">{t("sidebar.brand")} · {t("sidebar.sessionCount", { count: sessionCount })}</span>
+        {preview && <button type="button" className="av-expand-rail" onClick={onToggleCollapse}>{t("sidebar.expandToSidebar")}</button>}
+        <ModuleLinks dataSearch={findData} dataFilter={() => { setHistoryOpen(true); setPinnedOnly(p => !p); }} filtered={pinnedOnly}>
+          <div className="av-task-picker" onKeyDown={(event) => {
+            if (event.key !== "Escape" || !templatesOpen) return;
+            event.stopPropagation();
+            setTemplatesOpen(false);
+            newTaskButton.current?.focus();
+          }}>
+            <button
+              ref={newTaskButton}
+              type="button"
+              className="av-task-trigger"
+              aria-expanded={templatesOpen}
+              aria-controls={templateOptionsId}
+              onClick={() => setTemplatesOpen((open) => !open)}
+            >
+              <Plus aria-hidden/>{t("sidebar.newTask")}<ChevronDown aria-hidden/>
             </button>
-            <button type="button" onClick={() => chooseTask("shop-review-demo")} className="w-full rounded-md px-2.5 py-2 text-start text-sm font-medium hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30">
-              {t("shopReviewDemo.title")}
-            </button>
+            <div id={templateOptionsId} hidden={!templatesOpen} className="av-task-choices">
+              <button type="button" onClick={() => chooseTask()}>
+                <FilePlus2 aria-hidden/>{t("shopReviewDemo.blankTask")}
+              </button>
+              <button type="button" onClick={() => chooseTask("shop-review-demo")}>
+                <Store aria-hidden/>{t("shopReviewDemo.title")}
+              </button>
+            </div>
           </div>
-        </div>
-        <label className="mt-2 block">
-          <span className="sr-only">{t("sidebar.searchConversations")}</span>
-          <input
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground outline-none transition-colors duration-200 placeholder:text-muted-light focus:border-muted-light focus:bg-surface"
-            placeholder={t("sidebar.searchConversations")}
-          />
-        </label>
-      </div>
+          <nav className="av-nav-list av-resources" data-guide-id="workspace-resources" aria-label={t("sidebar.workspaceResources")}>
+            {sidebarResourceNavGroups.map((group) => (
+              <ResourceNavCard key={group.id} group={group} onAction={handleResourceAction} />
+            ))}
+          </nav>
+        </ModuleLinks>
 
-      <div
-        className={
-          preview
-            ? previewClassNames.sessionList
-            : "min-h-0 flex-1 overflow-y-auto p-2"
-        }
-      >
-        <div className="px-2 pb-2 text-xs font-semibold text-muted-light">
-          {preview ? t("sidebar.history") : t("sidebar.sessions")}
-        </div>
-        <div className="flex flex-col gap-0.5">
-          {filteredSessions.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-muted-light">{t("sidebar.noMatchingSessions")}</p>
-          ) : (
-            filteredSessions.map((session) => (
-              <SessionListItem
-                key={session.id}
-                session={session}
-                active={session.id === activeSessionId}
-                running={runningThreadIds.has(session.threadId)}
-                onSelect={() => onSelectSession(session.id)}
-                onRename={(title) => onRenameSession(session.id, title)}
-                onDelete={() => onDeleteSession(session.id)}
-                onTogglePin={() => onTogglePinSession(session.id)}
-              />
-            ))
-          )}
-        </div>
+        <DataHistoryFolder count={visibleSessions.length} open={historyOpen} onToggle={() => setHistoryOpen(v => !v)} onSearch={findData}>
+          {searching && <SidebarSearch inputRef={searchRef} query={query} onChange={onQueryChange} onClose={() => setSearching(false)}/>}
+          <div className={preview ? "av-session-tree " + previewClassNames.sessionList : "av-session-tree"}>
+            {!visibleSessions.length ? (
+              <p>{t("sidebar.noMatchingSessions")}</p>
+            ) : (
+              visibleSessions.map((session) => (
+                <SessionListItem
+                  key={session.id}
+                  session={session}
+                  active={session.id === activeSessionId && !activeConfigPanel && !activeDataLinkPanel && !activeFilesPanel && !activeXhsWorkbench}
+                  running={runningThreadIds.has(session.threadId)}
+                  onSelect={() => onSelectSession(session.id)}
+                  onRename={(title) => onRenameSession(session.id, title)}
+                  onDelete={() => onDeleteSession(session.id)}
+                  onTogglePin={() => onTogglePinSession(session.id)}
+                />
+              ))
+            )}
+          </div>
+        </DataHistoryFolder>
       </div>
       {!preview ? (
         <DataTaskUserBar
@@ -5196,8 +5123,8 @@ function WorkspaceFilesLibraryPanel({
 }) {
   const t = useT();
   return (
-    <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface">
-      <div className="flex h-16 items-center gap-3 border-b border-border px-4">
+    <div className="av-resource-page">
+      <div className="av-resource-header">
         <button
           type="button"
           onClick={onBack}
@@ -5207,12 +5134,13 @@ function WorkspaceFilesLibraryPanel({
         >
           <ChevronIcon direction="left" />
         </button>
+        <span className="av-resource-icon"><WorkspaceResourceIcon icon="assets" /></span>
         <div className="min-w-0">
           <h2 className={panelTitleClass}>{t("assets.title")}</h2>
           <p className="text-xs text-muted-light">{t("assets.description")}</p>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="av-resource-body">
         <WorkspaceFileAssetsPanel
           sessionId={sessionId}
           onFilesChange={onFilesChange}
@@ -5468,8 +5396,8 @@ function WorkspaceConfigPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-6">
+    <div className="av-resource-page flex-1">
+      <header className="av-resource-header">
         <button
           type="button"
           onClick={handleHeaderBack}
@@ -5478,7 +5406,7 @@ function WorkspaceConfigPanel({
         >
           <ChevronIcon direction="left" />
         </button>
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-muted-light">
+        <span className="av-resource-icon">
           <WorkspaceResourceIcon
             icon={
               panel === "kb"
@@ -5519,7 +5447,7 @@ function WorkspaceConfigPanel({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="av-resource-body">
         <div className="w-full space-y-4">
           {panelError ? (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -5940,7 +5868,7 @@ function AgentToolsTabs({
 }) {
   const t = useT();
   return (
-    <div className="inline-flex rounded-xl border border-border bg-slate-50 p-1">
+    <div className="av-resource-tabs">
       {([
         ["mcp", t("configPanel.tabMcp"), mcpCount],
         ["skill", t("configPanel.tabSkills"), skillCount],
@@ -5949,15 +5877,10 @@ function AgentToolsTabs({
           key={panel}
           type="button"
           onClick={() => onSelect(panel)}
-          className={[
-            "cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-200",
-            activePanel === panel
-              ? "bg-white text-slate-950 shadow-sm"
-              : "text-slate-500 hover:text-slate-800",
-          ].join(" ")}
+          aria-pressed={activePanel === panel}
         >
           {label}
-          <span className="ml-1.5 rounded-full border border-border bg-slate-50 px-1.5 py-px text-[10px] text-slate-500">
+          <span className="ml-1.5 text-xs tabular-nums">
             {count}
           </span>
         </button>
@@ -5988,7 +5911,7 @@ function DatasourceConfigList({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface-subtle px-4 py-3">
+      <div className="av-resource-toolbar">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">{t("configPanel.configuredDataSources")}</h3>
           <p className="mt-1 text-xs text-slate-600">
@@ -5998,14 +5921,15 @@ function DatasourceConfigList({
         <button
           type="button"
           onClick={onAdd}
-          className="h-9 cursor-pointer rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+          className="av-resource-add"
         >
+          <Plus size={15} strokeWidth={1.8} aria-hidden />
           {t("configPanel.addDataSource")}
         </button>
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+        <div className="av-resource-empty">
           <p className="text-sm font-medium text-slate-700">{t("configPanel.noDataSources")}</p>
           <p className="mt-1 text-xs text-slate-500">{t("configPanel.startFromGallery")}</p>
         </div>
@@ -6019,13 +5943,13 @@ function DatasourceConfigList({
             return (
               <article
                 key={item.id}
-                className="group rounded-2xl border border-border bg-white p-4 transition-colors duration-200 hover:border-primary-light/30 hover:bg-primary-light/5"
+                className="av-resource-card"
               >
                 <div className="flex items-start gap-3">
                   <DatasourceTypeIcon
                     typeName={type}
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border"
-                    iconClassName="h-8 w-8 object-contain"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
+                    iconClassName="h-6 w-6 object-contain"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -6056,7 +5980,7 @@ function DatasourceConfigList({
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <div className="av-resource-actions">
                   <button
                     type="button"
                     disabled={testBusy}
@@ -6118,7 +6042,7 @@ function KnowledgeConfigList({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface-subtle px-4 py-3">
+      <div className="av-resource-toolbar">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">{t("configPanel.configuredKnowledgeBases")}</h3>
           <p className="mt-1 text-xs text-slate-600">
@@ -6128,14 +6052,15 @@ function KnowledgeConfigList({
         <button
           type="button"
           onClick={onAdd}
-          className="h-9 cursor-pointer rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+          className="av-resource-add"
         >
+          <Plus size={15} strokeWidth={1.8} aria-hidden />
           {t("configPanel.addKnowledgeBase")}
         </button>
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+        <div className="av-resource-empty">
           <p className="text-sm font-medium text-slate-700">{t("configPanel.noKnowledgeBases")}</p>
           <p className="mt-1 text-xs text-slate-500">{t("configPanel.startKnowledgeBase")}</p>
         </div>
@@ -6150,10 +6075,10 @@ function KnowledgeConfigList({
             return (
               <article
                 key={item.id}
-                className="group rounded-2xl border border-border bg-white p-4 transition-colors duration-200 hover:border-primary-light/30 hover:bg-primary-light/5"
+                className="av-resource-card"
               >
                 <div className="flex items-start gap-3">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-surface-subtle text-muted-light">
+                  <span className="av-resource-icon">
                     <WorkspaceResourceIcon icon="book" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -6185,7 +6110,7 @@ function KnowledgeConfigList({
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <div className="av-resource-actions">
                   {onReindex ? (
                     <button
                       type="button"
@@ -6283,7 +6208,7 @@ function McpConfigList({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface-subtle px-4 py-3">
+      <div className="av-resource-toolbar">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">{t("configPanel.configuredMcpServers")}</h3>
           <p className="mt-1 text-xs text-slate-600">{t("configPanel.configuredMcpServersHelp")}</p>
@@ -6291,14 +6216,15 @@ function McpConfigList({
         <button
           type="button"
           onClick={onAdd}
-          className="h-9 cursor-pointer rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+          className="av-resource-add"
         >
+          <Plus size={15} strokeWidth={1.8} aria-hidden />
           {t("configPanel.addMcpServer")}
         </button>
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+        <div className="av-resource-empty">
           <p className="text-sm font-medium text-slate-700">{t("configPanel.noMcpServers")}</p>
           <p className="mt-1 text-xs text-slate-500">{t("configPanel.startMcpServer")}</p>
         </div>
@@ -6310,10 +6236,10 @@ function McpConfigList({
             return (
               <article
                 key={item.id}
-                className="group rounded-2xl border border-border bg-white p-4 transition-colors duration-200 hover:border-primary-light/30 hover:bg-primary-light/5"
+                className="av-resource-card"
               >
                 <div className="flex items-start gap-3">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-surface-subtle text-muted-light">
+                  <span className="av-resource-icon">
                     <WorkspaceResourceIcon icon="tools" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -6339,7 +6265,7 @@ function McpConfigList({
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <div className="av-resource-actions">
                   <button
                     type="button"
                     disabled={testBusy}
@@ -6379,7 +6305,7 @@ function SkillConfigList({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface-subtle px-4 py-3">
+      <div className="av-resource-toolbar">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">{t("configPanel.configuredSkills")}</h3>
           <p className="mt-1 text-xs text-slate-600">{t("configPanel.configuredSkillsHelp")}</p>
@@ -6387,14 +6313,15 @@ function SkillConfigList({
         <button
           type="button"
           onClick={onAdd}
-          className="h-9 cursor-pointer rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+          className="av-resource-add"
         >
+          <Plus size={15} strokeWidth={1.8} aria-hidden />
           {t("configPanel.addSkill")}
         </button>
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+        <div className="av-resource-empty">
           <p className="text-sm font-medium text-slate-700">{t("configPanel.noSkills")}</p>
           <p className="mt-1 text-xs text-slate-500">{t("configPanel.startSkill")}</p>
         </div>
@@ -6406,10 +6333,10 @@ function SkillConfigList({
             return (
               <article
                 key={item.id}
-                className="group rounded-2xl border border-border bg-white p-4 transition-colors duration-200 hover:border-primary-light/30 hover:bg-primary-light/5"
+                className="av-resource-card"
               >
                 <div className="flex items-start gap-3">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-surface-subtle text-muted-light">
+                  <span className="av-resource-icon">
                     <WorkspaceResourceIcon icon="tools" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -6435,7 +6362,7 @@ function SkillConfigList({
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <div className="av-resource-actions">
                   {onValidate ? (
                     <button
                       type="button"
@@ -6477,7 +6404,7 @@ function ModelConfigList({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface-subtle px-4 py-3">
+      <div className="av-resource-toolbar">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">{t("configPanel.configuredModels")}</h3>
           <p className="mt-1 text-xs text-slate-600">{t("configPanel.configuredModelsHelp")}</p>
@@ -6485,14 +6412,15 @@ function ModelConfigList({
         <button
           type="button"
           onClick={onAdd}
-          className="h-9 cursor-pointer rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+          className="av-resource-add"
         >
+          <Plus size={15} strokeWidth={1.8} aria-hidden />
           {t("configPanel.addModel")}
         </button>
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+        <div className="av-resource-empty">
           <p className="text-sm font-medium text-slate-700">{t("configPanel.noModels")}</p>
           <p className="mt-1 text-xs text-slate-500">{t("configPanel.startModel")}</p>
         </div>
@@ -6504,10 +6432,10 @@ function ModelConfigList({
             return (
               <article
                 key={item.id}
-                className="group rounded-2xl border border-border bg-white p-4 transition-colors duration-200 hover:border-primary-light/30 hover:bg-primary-light/5"
+                className="av-resource-card"
               >
                 <div className="flex items-start gap-3">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-surface-subtle text-muted-light">
+                  <span className="av-resource-icon">
                     <WorkspaceResourceIcon icon="models" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -6538,7 +6466,7 @@ function ModelConfigList({
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <div className="av-resource-actions">
                   <button
                     type="button"
                     disabled={testBusy}
@@ -6877,7 +6805,7 @@ function ConfigItemDetailView({
             type="button"
             disabled={createDisabledFinal}
             onClick={onCreate}
-            className="h-9 rounded-lg bg-code-bg px-4 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            className="av-resource-add disabled:cursor-not-allowed disabled:opacity-40"
           >
             {createLabel}
           </button>
@@ -6898,7 +6826,7 @@ function ConfigItemDetailView({
             type="button"
             disabled={saveDisabledFinal}
             onClick={onSave}
-            className="h-9 rounded-lg bg-code-bg px-4 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            className="av-resource-add disabled:cursor-not-allowed disabled:opacity-40"
           >
             {saveBusy ? t("common.saving") : t("common.save")}
           </button>
@@ -7198,9 +7126,9 @@ function SkillPackageUpload({
 function SkillConfigProtocolHint({ builtin }: { builtin: boolean }) {
   const t = useT();
   return (
-    <div className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2.5 text-xs leading-5 text-violet-900">
+    <div className="av-resource-note">
       <p className="font-medium">{t("configPanel.skillNotesTitle")}</p>
-      <ul className="mt-1 list-inside list-disc space-y-0.5 text-violet-800/90">
+      <ul className="mt-1 list-inside list-disc space-y-0.5">
         <li>{t("configPanel.skillNotesStructure")}</li>
         <li>{t("configPanel.skillNotesContract")}</li>
         {builtin ? (
@@ -7216,9 +7144,9 @@ function SkillConfigProtocolHint({ builtin }: { builtin: boolean }) {
 function McpConfigProtocolHint() {
   const t = useT();
   return (
-    <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs leading-5 text-rose-900">
+    <div className="av-resource-note">
       <p className="font-medium">{t("configPanel.mcpNotesTitle")}</p>
-      <ul className="mt-1 list-inside list-disc space-y-0.5 text-rose-800/90">
+      <ul className="mt-1 list-inside list-disc space-y-0.5">
         <li>{t("configPanel.mcpNotesRemote")}</li>
         <li>{t("configPanel.mcpNotesPersist")}</li>
         <li>{t("configPanel.mcpNotesRuns")}</li>
@@ -7230,9 +7158,9 @@ function McpConfigProtocolHint() {
 function LlmConfigProtocolHint({ builtin }: { builtin: boolean }) {
   const t = useT();
   return (
-    <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs leading-5 text-blue-900">
+    <div className="av-resource-note">
       <p className="font-medium">{t("configPanel.llmNotesTitle")}</p>
-      <ul className="mt-1 list-inside list-disc space-y-0.5 text-blue-800/90">
+      <ul className="mt-1 list-inside list-disc space-y-0.5">
         <li>{t("configPanel.llmNotesEnv")}</li>
         <li>{t("configPanel.llmNotesPersist")}</li>
         <li>{t("configPanel.llmNotesRuns")}</li>
@@ -7425,118 +7353,30 @@ function ResourceNavCard({
           : undefined
       }
       onClick={() => onAction(group.action)}
-      className={[
-        "group flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
-        group.active ? "bg-surface shadow-[var(--shadow-card)]" : "hover:bg-surface/80",
-      ].join(" ")}
       aria-current={group.active ? "page" : undefined}
+      title={group.title}
     >
-      <span
-        className={[
-          "flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors duration-200",
-          group.active
-            ? "border-primary-light/30 bg-primary-light/10 text-primary"
-            : "border-border bg-surface-subtle text-muted-light group-hover:text-foreground",
-        ].join(" ")}
-        aria-hidden
-      >
-        <WorkspaceResourceIcon icon={group.icon} />
-      </span>
-      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-foreground">
-        {group.title}
-      </span>
-      {group.statusLabel ? (
-        <span className="shrink-0 rounded-full border border-border bg-surface-subtle px-1 py-px text-[9px] font-medium leading-snug text-muted-light">
-          {group.statusLabel}
-        </span>
-      ) : null}
-      {group.summary ? (
-        <span className="min-w-12 shrink-0 text-right tabular text-[10px] leading-snug text-muted-light">
-          {group.summary}
-        </span>
-      ) : null}
-      <span className="shrink-0 text-muted-light transition-colors duration-200 group-hover:text-foreground">
-        <ChevronIcon direction="right" />
-      </span>
+      <WorkspaceResourceIcon icon={group.icon} />
+      <span className="min-w-0 flex-1 truncate">{group.title}</span>
+      {group.statusLabel && <span className="av-resource-status">{group.statusLabel}</span>}
+      {group.summary && <span className="av-resource-count">{group.summary}</span>}
     </button>
   );
 }
 
-function WorkspaceResourceIcon({
-  icon,
-}: {
-  icon: WorkspaceResourceNavGroup["icon"] | "models";
-}) {
-  if (icon === "xhs-workbench") {
-    return (
-      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="5" y="3" width="14" height="18" rx="2" />
-        <path d="M9 8h6M9 12h6m-6 4h3" />
-      </svg>
-    );
-  }
-  if (icon === "database") {
-    return (
-      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-        <ellipse cx="12" cy="5" rx="7" ry="3" />
-        <path d="M5 5v6c0 1.7 3.1 3 7 3s7-1.3 7-3V5" />
-        <path d="M5 11v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
-      </svg>
-    );
-  }
-  if (icon === "assets") {
-    return (
-      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-9Z" />
-        <path d="M8 10h8M8 14h5" />
-      </svg>
-    );
-  }
-  if (icon === "book") {
-    return (
-      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H7a3 3 0 0 0-3 3V5.5Z" />
-        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-      </svg>
-    );
-  }
-  if (icon === "graph") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        className="h-3.5 w-3.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <circle cx="6" cy="7" r="2.5" />
-        <circle cx="18" cy="6" r="2.5" />
-        <circle cx="16" cy="18" r="2.5" />
-        <path d="m8.4 6.8 7.2-.6M7.7 9.1l6.7 7.1M17.5 8.4 16.4 15.5" />
-      </svg>
-    );
-  }
-  if (icon === "tools") {
-    return (
-      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14.5 6.5 17 4l3 3-2.5 2.5" />
-        <path d="m3 21 8.5-8.5" />
-        <path d="M12 7a5 5 0 0 0 5 5" />
-        <path d="M4 4h5v5H4z" />
-        <path d="M16 16h4v4h-4z" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M5 7.5A3.5 3.5 0 0 1 8.5 4h7A3.5 3.5 0 0 1 19 7.5v9a3.5 3.5 0 0 1-3.5 3.5h-7A3.5 3.5 0 0 1 5 16.5v-9Z" />
-      <path d="M9 8h6" />
-      <path d="M9 12h6" />
-      <path d="M9 16h3" />
-    </svg>
-  );
+const workspaceResourceIcons = {
+  "xhs-workbench": Store,
+  database: Database,
+  graph: Network,
+  assets: FolderOpen,
+  book: BookOpen,
+  tools: Wrench,
+  models: Cpu,
+};
+
+function WorkspaceResourceIcon({ icon }: { icon: WorkspaceResourceNavGroup["icon"] }) {
+  const Icon = workspaceResourceIcons[icon];
+  return <Icon size={16} strokeWidth={1.7} aria-hidden/>;
 }
 
 function ChatWelcomeOverlay({
@@ -7573,7 +7413,7 @@ function ChatWelcomeOverlay({
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 bottom-32 z-10 overflow-y-auto">
-      <div className="pointer-events-auto min-h-full">
+      <div className="pointer-events-auto flex min-h-full">
         <DataTaskWelcomeScreen onUsePrompt={onUseExamplePrompt} />
       </div>
     </div>
@@ -7749,7 +7589,8 @@ function ChatPane({
   runningThreadIds,
   chatInput: ChatInput,
   onOpenLocalFiles,
-  onOpenFileSidebar,
+  fileSidebarOpen,
+  onToggleFileSidebar,
   localFileError,
   onViewMockReport,
   onViewShopReviewReport,
@@ -7773,7 +7614,8 @@ function ChatPane({
   runningThreadIds: ReadonlySet<string>;
   chatInput: ComponentType<ComponentProps<typeof DataTaskChatInput>>;
   onOpenLocalFiles: () => void;
-  onOpenFileSidebar?: () => void;
+  fileSidebarOpen: boolean;
+  onToggleFileSidebar: () => void;
   localFileError?: string;
   onViewMockReport: (report: MockOperationsReportDto) => void;
   onViewShopReviewReport: (report: ShopReviewReport) => void;
@@ -7809,7 +7651,7 @@ function ChatPane({
   const shopReviewOpen = Boolean(!shopReviewDemoOpen && activeThreadId && shopReviewThreadId === activeThreadId && !mock.visible);
   const hasSpecializedConversation = shopReviewDemoOpen || shopReviewOpen || mock.visible;
   const { containerRef, chatColumnWidth } = useChatColumnWidth();
-  const [processTimelineCollapsed, setProcessTimelineCollapsed] = useState(false);
+  const [processTimelineCollapsed, setProcessTimelineCollapsed] = useState(true);
   const [schemaPreviewDatasourceId, setSchemaPreviewDatasourceId] = useState<string | null>(null);
   const [mountedThreadIds, setMountedThreadIds] = useState<string[]>([]);
   const schemaPreviewRootRef = useRef<HTMLDivElement>(null);
@@ -7866,14 +7708,25 @@ function ChatPane({
   }, [sessionByThreadId]);
 
   useEffect(() => {
+    setSchemaPreviewDatasourceId(null);
+  }, [activeThreadId, hasSpecializedConversation]);
+
+  useEffect(() => {
     if (!schemaPreviewDatasourceId) return;
     const handlePointerDown = (event: globalThis.MouseEvent) => {
       if (!schemaPreviewRootRef.current?.contains(event.target as Node)) {
         setSchemaPreviewDatasourceId(null);
       }
     };
-    document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSchemaPreviewDatasourceId(null);
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, [schemaPreviewDatasourceId]);
 
   return (
@@ -7884,94 +7737,86 @@ function ChatPane({
       <ChatRunStatusContext.Provider value={liveRunStatus}>
       <ChatLiveRunContext.Provider value={liveRun}>
       <ProcessTimelineCollapseContext.Provider value={processTimelineCollapse}>
-      <header className="flex h-16 items-center justify-between gap-3 border-b border-border bg-surface px-5">
-        <div ref={schemaPreviewRootRef} className="relative min-w-0">
-          <h2 className="truncate text-base font-semibold text-foreground">
-            {shopReviewOpen ? t("shopReview.title") : mock.visible ? t("mockOperations.title") : title}
-          </h2>
-          {!shopReviewDemoOpen ? <div className="mt-0.5">
-            {shopReviewOpen ? (
-              <span className="text-xs text-muted">{t("shopReview.localReports")}</span>
-            ) : mock.visible ? (
-              <span className="text-xs text-muted">{t("mockOperations.badge")}</span>
-            ) : <SessionHeaderResourceChips
-              workspaceConfig={workspaceConfig}
-              session={activeSession}
-              onPreviewDatasource={(itemId) =>
-                setSchemaPreviewDatasourceId((current) => (current === itemId ? null : itemId))
-              }
-            />}
-          </div> : null}
-          {!hasSpecializedConversation && schemaPreviewDatasource ? (
-            <DatasourceSchemaPreviewPopover
-              datasourceId={schemaPreviewDatasource.id}
-              datasourceName={schemaPreviewDatasource.name || schemaPreviewDatasource.id}
-              onClose={() => setSchemaPreviewDatasourceId(null)}
-            />
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {activeThreadId && mock.current && !shopReviewOpen ? (
-            <button
-              type="button"
-              className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium hover:bg-surface-subtle"
-              onClick={() => {
+      <ChatHeader
+        key={activeThreadId}
+        title={shopReviewOpen ? t("shopReview.title") : mock.visible ? t("mockOperations.title") : title}
+        menu={activeThreadId && (!shopReviewDemoOpen || mock.current) ? (close) => (
+          <>
+            {shopReviewOpen && <p>{t("shopReview.localReports")}</p>}
+            {mock.visible && <p>{t("mockOperations.badge")}</p>}
+            {mock.current && !shopReviewOpen && (
+              <button type="button" onClick={() => {
+                close();
                 showShopReview(null);
                 if (mock.visible) mock.close();
                 else mock.open();
-              }}
-            >
-              {t(mock.visible ? "mockOperations.backToChat" : mock.current.value ? "mockOperations.open" : "mockOperations.start")}
-            </button>
-          ) : null}
-          {activeThreadId && capabilitiesReady && !shopReviewDemoOpen ? (
-            <button
-              type="button"
-              aria-expanded={shopReviewOpen}
-              aria-controls={shopReviewOpen ? "shop-review-conversation" : undefined}
-              className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium hover:bg-surface-subtle aria-expanded:bg-surface-subtle"
-              onClick={() => {
-                if (mock.visible) mock.close();
-                showShopReview(shopReviewOpen ? null : activeThreadId);
-              }}
-            >{t(shopReviewOpen ? "mockOperations.backToChat" : "shopReview.title")}</button>
-          ) : null}
-          {!shopReviewOpen && !shopReviewDemoOpen ? <RunStatusPill status={liveRunStatus} /> : null}
-          {activeThreadId && !shopReviewDemoOpen ? (
-            <button
-              type="button"
-              onClick={onOpenLocalFiles}
-              className="rounded-md px-2 py-1.5 text-xs font-medium text-muted hover:bg-surface-subtle hover:text-foreground"
-            >{t("filePreview.openFile")}</button>
-          ) : null}
-          {activeThreadId && openArtifact ? (
-            <ChatArtifactsPopover
-              key={activeThreadId}
-              threadId={activeThreadId}
-              artifacts={liveRun.artifacts}
-              mockReport={mock.current?.value?.report}
-              reviewReport={reviewsByThread[activeThreadId]}
-              lookupManualReport={capabilitiesReady && !shopReviewDemoOpen && !shopReviewOpen}
-              onViewArtifact={openArtifact}
-              onViewMockReport={onViewMockReport}
-              onViewShopReviewReport={onViewShopReviewReport}
-            />
-          ) : null}
-          {activeThreadId && onOpenFileSidebar ? (
-            <button
-              type="button"
-              aria-label={t("filePreview.openSidebar")}
-              title={t("filePreview.openSidebar")}
-              onClick={onOpenFileSidebar}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-            >
-              <SidebarToggleIcon side="right" />
-            </button>
-          ) : null}
+              }}>
+                <Activity />
+                {t(mock.visible ? "mockOperations.backToChat" : mock.current.value ? "mockOperations.open" : "mockOperations.start")}
+              </button>
+            )}
+            {capabilitiesReady && !shopReviewDemoOpen && (
+              <button
+                type="button"
+                aria-expanded={shopReviewOpen}
+                aria-controls={shopReviewOpen ? "shop-review-conversation" : undefined}
+                onClick={() => {
+                  close();
+                  if (mock.visible) mock.close();
+                  showShopReview(shopReviewOpen ? null : activeThreadId);
+                }}
+              >
+                <Store />
+                {t(shopReviewOpen ? "mockOperations.backToChat" : "shopReview.title")}
+              </button>
+            )}
+            {!shopReviewDemoOpen && (
+              <button type="button" onClick={() => { close(); onOpenLocalFiles(); }}>
+                <FolderOpen />{t("filePreview.openFile")}
+              </button>
+            )}
+            {!hasSpecializedConversation && (
+              <SessionSchemaMenu
+                workspaceConfig={workspaceConfig}
+                session={activeSession}
+                onPreviewDatasource={(itemId) => { close(); setSchemaPreviewDatasourceId(itemId); }}
+              />
+            )}
+            {!shopReviewOpen && !shopReviewDemoOpen && (
+              <div className="mt-1 border-t border-border px-2 pt-2 pb-1">
+                <RunStatusPill status={liveRunStatus} />
+              </div>
+            )}
+          </>
+        ) : undefined}
+        share={activeThreadId ? { name: title, threadId: activeThreadId, shop: shopReviewDemoOpen } : undefined}
+        outputs={activeThreadId && openArtifact ? (
+          <ChatArtifactsPopover
+            key={activeThreadId}
+            threadId={activeThreadId}
+            artifacts={liveRun.artifacts}
+            mockReport={mock.current?.value?.report}
+            reviewReport={reviewsByThread[activeThreadId]}
+            lookupManualReport={capabilitiesReady && !shopReviewDemoOpen && !shopReviewOpen}
+            onViewArtifact={openArtifact}
+            onViewMockReport={onViewMockReport}
+            onViewShopReviewReport={onViewShopReviewReport}
+          />
+        ) : null}
+        sideLabel={t(fileSidebarOpen ? "filePreview.collapsePanel" : "filePreview.openSidebar")}
+        sideOpen={fileSidebarOpen}
+        onToggleSide={onToggleFileSidebar}
+      />
+      {!hasSpecializedConversation && schemaPreviewDatasource && (
+        <div ref={schemaPreviewRootRef} className="relative mx-4 h-0">
+          <DatasourceSchemaPreviewPopover
+            datasourceId={schemaPreviewDatasource.id}
+            datasourceName={schemaPreviewDatasource.name || schemaPreviewDatasource.id}
+            onClose={() => setSchemaPreviewDatasourceId(null)}
+          />
         </div>
-      </header>
+      )}
       {localFileError ? <p role="alert" className="px-5 py-2 text-xs text-step-error">{localFileError}</p> : null}
-      {!hasSpecializedConversation ? <ChatArtifactFiles /> : null}
       <div
         ref={containerRef}
         data-guide-id="run-output"

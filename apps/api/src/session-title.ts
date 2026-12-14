@@ -34,7 +34,7 @@ const generateAndPersistSessionTitle = async (input: SessionTitleTaskInput): Pro
     return;
   }
 
-  const title = await generateLlmTitle(input).catch(() => fallbackTitle(input.userInput));
+  const title = await generateLlmTitle(input, current.session_kind).catch(() => fallbackTitle(input.userInput));
   const updated = input.metadataStore.sessions.updateAutoTitleIfAllowed({
     user_id: input.userId,
     session_id: input.sessionId,
@@ -48,13 +48,14 @@ const generateAndPersistSessionTitle = async (input: SessionTitleTaskInput): Pro
 };
 
 const generateLlmTitle = async (
-  input: SessionTitleTaskInput
+  input: SessionTitleTaskInput,
+  kind: SessionRecord["session_kind"]
 ): Promise<{ source: "llm"; title: string }> => {
   const agent = new Agent({
     id: "session-title-generator",
     name: "Session Title Generator",
     instructions: [
-      "你为数据分析 Agent 的新会话生成左侧会话列表标题。",
+      kind === "general" ? "你为 AgentVerse 的通用对话生成标题。" : "你为数据分析 Agent 的新会话生成左侧会话列表标题。",
       "只根据用户第一条请求生成 3 到 8 个中文字符或短词。",
       "不要使用标点、引号、Markdown、前后缀说明。",
       "不要包含用户隐私、凭证、环境变量或内部实现细节。",
@@ -106,6 +107,7 @@ const sanitizeTitle = (value: string): string => value
 
 export const sessionTitleDto = (session: SessionRecord): Record<string, unknown> => ({
   sessionId: session.id,
+  sessionKind: session.session_kind,
   title: session.title ?? "",
   titleSource: session.title_source ?? "fallback",
   updatedAt: session.updated_at

@@ -91,9 +91,12 @@ export type AuthAuditEventRecord = {
   created_at: string;
 };
 
+export type SessionKind = "general" | "datalab";
+
 export type SessionRecord = {
   id: string;
   user_id: string;
+  session_kind: SessionKind;
   title?: string;
   title_source?: "llm" | "fallback" | "user";
   last_message_at?: string;
@@ -430,6 +433,7 @@ export type MetadataStoreOptions = {
 export type CreateSessionInput = {
   user_id: string;
   id: string;
+  session_kind?: SessionKind;
   title?: string;
   title_source?: "llm" | "fallback" | "user";
   selected_datasource_id?: string;
@@ -1199,10 +1203,10 @@ export class SessionRepository {
       .prepare(
         `
         INSERT INTO sessions (
-          id, user_id, title, title_source, selected_datasource_id, selected_collection_id,
+          id, user_id, session_kind, title, title_source, selected_datasource_id, selected_collection_id,
           created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, id) DO UPDATE SET
           title = COALESCE(excluded.title, sessions.title),
           title_source = COALESCE(excluded.title_source, sessions.title_source),
@@ -1214,6 +1218,7 @@ export class SessionRepository {
       .run(
         input.id,
         input.user_id,
+        input.session_kind ?? "datalab",
         input.title ?? null,
         input.title_source ?? null,
         input.selected_datasource_id ?? null,
@@ -1239,15 +1244,16 @@ export class SessionRepository {
     );
   }
 
-  list(input: { cursor?: string; limit?: number; user_id: string }): SessionRecord[] {
+  list(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }): SessionRecord[] {
     const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
+    const kind = input.session_kind ?? "datalab";
     if (input.cursor) {
       const cursor = decodeSessionCursor(input.cursor);
       if (cursor) {
         return this.db
           .prepare(`
             SELECT * FROM sessions
-            WHERE user_id = ?
+            WHERE user_id = ? AND session_kind = ?
               AND (
                 COALESCE(last_message_at, updated_at) < ?
                 OR (COALESCE(last_message_at, updated_at) = ? AND id < ?)
@@ -1255,18 +1261,18 @@ export class SessionRepository {
             ORDER BY COALESCE(last_message_at, updated_at) DESC, id DESC
             LIMIT ?
           `)
-          .all(input.user_id, cursor.sort_at, cursor.sort_at, cursor.id, limit)
+          .all(input.user_id, kind, cursor.sort_at, cursor.sort_at, cursor.id, limit)
           .map(mapRequiredSessionRow);
       }
     }
     return this.db
       .prepare(`
         SELECT * FROM sessions
-        WHERE user_id = ?
+        WHERE user_id = ? AND session_kind = ?
         ORDER BY COALESCE(last_message_at, updated_at) DESC, id DESC
         LIMIT ?
       `)
-      .all(input.user_id, limit)
+      .all(input.user_id, kind, limit)
       .map(mapRequiredSessionRow);
   }
 
@@ -4121,6 +4127,15 @@ const runMigrations = (db: DatabaseSync): void => {
   runSchemaMigration(db, "0018_session_intents", "Ensure session intent schema", () => {
     initializeSessionIntentSchema(db);
   });
+  runSchemaMigration(db, "0019_session_kind", "Separate AgentVerse conversations from DataLab sessions", () => {
+    const columns = db.prepare("PRAGMA table_info(sessions)").all();
+    if (!columns.some((row) => isRecord(row) && row.name === "session_kind")) {
+      // Every session created before AgentVerse belongs to DataLab, regardless of its ID.
+      db.exec("ALTER TABLE sessions ADD COLUMN session_kind TEXT NOT NULL DEFAULT 'datalab' CHECK(session_kind IN ('datalab', 'general'))");
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_user_kind_recent
+      ON sessions(user_id, session_kind, COALESCE(last_message_at, updated_at) DESC, id DESC)`);
+  });
 };
 
 const initializeSchemaMigrationTable = (db: DatabaseSync): void => {
@@ -4947,6 +4962,7 @@ const mapSessionRow = (row: unknown): Optional<SessionRecord> => {
   return {
     id: requiredString(row, "id"),
     user_id: requiredString(row, "user_id"),
+    session_kind: row.session_kind === "general" ? "general" : "datalab",
     ...(title ? { title } : {}),
     ...(titleSource ? { title_source: titleSource } : {}),
     ...(lastMessageAt ? { last_message_at: lastMessageAt } : {}),

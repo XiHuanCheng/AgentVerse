@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useAttachments } from "@copilotkit/react-core/v2";
 import { useLocale, useT } from "../../../../i18n/locale-context";
 import { configApi, ConfigApiError } from "../../../../lib/config-api";
-import { identityInitials, useDataTaskIdentity } from "../../data-task-identity";
+import { DataMessageHeader } from "./ChatMessageMeta";
 import { resolveChatInputWidth } from "../../chat-input-layout";
 import { DataTaskChatInput } from "./DataTaskChatInput";
 import { useDataTaskChatInputBindings } from "./DataTaskChatInputBindingsContext";
@@ -20,10 +20,9 @@ import type {
 
 const fieldClass = "min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/30";
 const buttonClass = "inline-flex min-h-9 items-center rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-default disabled:opacity-50";
-const primaryClass = `${buttonClass} bg-foreground text-surface hover:opacity-85`;
+const primaryClass = `${buttonClass} bg-[#c74512] text-white hover:bg-[#a83709]`;
 const secondaryClass = `${buttonClass} border border-border bg-surface text-foreground hover:bg-surface-subtle`;
 const cardClass = "space-y-3 rounded-xl border border-border bg-surface px-4 py-3";
-const avatarClass = "grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-surface-subtle text-xs font-semibold";
 
 const sourceKinds = ["shop", "product", "note"] as const;
 const columnFields = {
@@ -157,7 +156,7 @@ export function ShopReviewConversation({
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface"
     >
       <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-      <div data-testid="shop-review-message-column" className="mx-auto max-w-full space-y-5 py-6" style={{ width: chatContentWidth }}>
+      <div data-testid="shop-review-message-column" className="mx-auto max-w-full space-y-7 py-6" style={{ width: chatContentWidth }}>
         {error !== undefined ? <p role="alert" className="rounded-lg border border-step-error/30 bg-surface px-3 py-2 text-sm text-step-error">{error ?? t("shopReview.requestFailed")}</p> : null}
         {state === undefined ? (
           error !== undefined ? (
@@ -320,7 +319,7 @@ export function ShopReviewConversation({
           </>
         ) : null}
         {followUps.map(({ text, reply }, index) => (
-          <div key={index} className="space-y-5">
+          <div key={index} className="space-y-7">
             <ReviewMessage user>{text}</ReviewMessage>
             <ReviewMessage><p>{reply}</p></ReviewMessage>
           </div>
@@ -357,19 +356,11 @@ export function ShopReviewConversation({
 }
 
 function ReviewMessage({ user, children }: { user?: boolean; children: ReactNode }) {
-  const { currentUser } = useDataTaskIdentity();
-  return user ? (
-    <div data-testid="shop-review-user-message" className="flex items-center justify-end gap-3">
-      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-surface-subtle px-4 py-2.5 text-sm leading-relaxed">{children}</div>
-      <span role="img" aria-label={currentUser.displayName} title={currentUser.displayName} className={avatarClass}>
-        {identityInitials(currentUser)}
-      </span>
-    </div>
-  ) : (
-    <article data-testid="shop-review-assistant-message" className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
-      <span aria-hidden="true" className={avatarClass}>D</span>
-      <p className="text-xs font-semibold text-muted">DataLab</p>
-      <div className="col-start-2 min-w-0 space-y-3 text-sm leading-relaxed">
+  const role = user ? "user" : "assistant";
+  return (
+    <article data-testid={`shop-review-${role}-message`} className={user ? "av-user" : "av-assistant"}>
+      <DataMessageHeader role={role} />
+      <div className={user ? "av-bubble break-words text-sm" : "min-w-0 space-y-3 text-sm leading-6"}>
         {children}
       </div>
     </article>
