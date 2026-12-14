@@ -2,6 +2,8 @@
 
 mod payload;
 mod runtime;
+#[cfg(windows)]
+mod tray;
 mod window_controls;
 
 use std::{sync::Arc, thread};
@@ -13,10 +15,7 @@ fn main() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            window_controls::restore(app);
         }))
         .setup(move |app| {
             let resources = app.path().resource_dir()?;
@@ -27,7 +26,17 @@ fn main() {
             } else {
                 Ok(runtime::WEB_PORT)
             };
-            let window = window_controls::create(app, port.as_ref().ok().copied())?;
+            #[cfg(windows)]
+            let close_to_tray = match tray::install(app) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("AgentVerse tray unavailable, closing the window will exit: {error}");
+                    false
+                }
+            };
+            #[cfg(not(windows))]
+            let close_to_tray = false;
+            let window = window_controls::create(app, port.as_ref().ok().copied(), close_to_tray)?;
             if let Err(error) = fit_workbench_window(&window) {
                 eprintln!("Could not fit the AgentVerse window: {error}");
             }

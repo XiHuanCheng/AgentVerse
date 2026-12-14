@@ -25,7 +25,9 @@ if (controls) {
   const minimize = document.querySelector("#minimize");
   const close = document.querySelector("#close");
   setButtonLabel(minimize, useChinese ? "最小化" : "Minimize");
-  setButtonLabel(close, useChinese ? "关闭" : "Close");
+  setButtonLabel(close, controls.closeToTray
+    ? (useChinese ? "关闭到系统托盘" : "Hide in system tray")
+    : (useChinese ? "关闭" : "Close"));
   minimize.addEventListener("click", controls.minimize);
   close.addEventListener("click", controls.close);
   document.querySelector("#maximize").addEventListener("click", controls.toggleMaximize);

@@ -6,6 +6,7 @@
   const invoke = (command) => window.__TAURI_INTERNALS__.invoke("plugin:window|" + command);
   Object.defineProperty(window, "agentVerseWindow", {
     value: Object.freeze({
+      closeToTray: __CLOSE_TO_TRAY__,
       minimize: () => invoke("minimize"),
       toggleMaximize: () => invoke("toggle_maximize"),
       isMaximized: () => invoke("is_maximized"),

@@ -1,8 +1,30 @@
-use tauri::{ipc::CapabilityBuilder, App, Manager, Url, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    ipc::CapabilityBuilder, App, AppHandle, Manager, Url, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
+
+pub fn restore(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let result = window.show().and_then(|()| {
+        if window.is_minimized()? {
+            window.unminimize()?;
+        }
+        window.set_focus()
+    });
+    if let Err(error) = result {
+        eprintln!("Could not restore the AgentVerse window: {error}");
+    }
+}
 
 // The launcher is bundled with Tauri. Only the Web server on the exact port
 // chosen for this run may also control the native window.
-pub fn create(app: &App, port: Option<u16>) -> Result<WebviewWindow, Box<dyn std::error::Error>> {
+pub fn create(
+    app: &App,
+    port: Option<u16>,
+    close_to_tray: bool,
+) -> Result<WebviewWindow, Box<dyn std::error::Error>> {
     let config = app
         .config()
         .app
@@ -26,11 +48,25 @@ pub fn create(app: &App, port: Option<u16>) -> Result<WebviewWindow, Box<dyn std
     }
     app.add_capability(controls)?;
     let script = include_str!("window-controls.js")
+        .replace("__CLOSE_TO_TRAY__", &close_to_tray.to_string())
         .replace("__WORKBENCH_ORIGIN__", &serde_json::to_string(&origin)?);
-    Ok(WebviewWindowBuilder::from_config(app, config)?
+    let window = WebviewWindowBuilder::from_config(app, config)?
         .initialization_script(script)
         .on_navigation(move |url| allow_navigation(url, origin.as_deref()))
-        .build()?)
+        .build()?;
+    if close_to_tray {
+        let main = window.clone();
+        window.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // The title bar and Alt+F4 both request a native close.
+                match main.hide() {
+                    Ok(()) => api.prevent_close(),
+                    Err(error) => eprintln!("Could not hide the AgentVerse window: {error}"),
+                }
+            }
+        });
+    }
+    Ok(window)
 }
 
 fn allow_navigation(url: &Url, workbench: Option<&str>) -> bool {

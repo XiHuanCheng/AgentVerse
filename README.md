@@ -144,10 +144,9 @@
 | 数据访问 | [数据网关](packages/data-gateway)、DuckDB | 连接数据源，执行只读查询，处理行数限制、超时、字段脱敏和审计 |
 | 状态与产物 | [SQLite、libSQL](packages/metadata)、[文件](packages/files)、[产物](packages/artifacts) | 保存会话、工作区配置、执行记录和输出文件 |
 | 知识与扩展 | [知识库](packages/knowledge)、[技能](packages/skills)、[模型适配](packages/providers) | 检索业务文档，加载技能，接入模型服务 |
-| 可选服务 | [FastAPI、Uvicorn、pandas、NumPy、SQLGlot](services/api-python) · [DataLink](services/datalink/README_zh.md) | 分别提供 Python 表格分析和业务语义关联 |
 | 终端与测试 | [React、Ink](apps/tui)、Vitest、Node.js Test Runner、pytest | 终端数据任务与自动化测试 |
 
-默认启动 Web 和 Node.js API。Python 服务与 DataLink 按需部署。通用对话和数据任务共用账号与模型配置，首页对话不会自动调用 DataLab 的数据工具。
+Windows 桌面版启动 Next.js 和 Node.js API。通用对话和数据任务共用账号与模型配置，首页对话不会自动调用 DataLab 的数据工具。
 
 ```mermaid
 flowchart LR
@@ -224,6 +223,8 @@ npm run start
 
 已有 DataLab 桌面版时，按原安装范围升级，保留本机工作区、凭据和登录状态。应用名称为 AgentVerse，当前用户版沿用原有安装路径。桌面包在本机使用 `48786` 和 `48787` 两个回环端口。
 
+点击 **×** 或按 **Alt+F4** 可将窗口收进 Windows 系统托盘。点击托盘图标或重新打开快捷方式即可恢复。要停止后台服务，右键点击托盘图标，选择「退出 AgentVerse」。
+
 从源码启动时，先安装 Rust MSVC 工具链、Visual Studio C++ 生成工具和 WebView2。在仓库根目录运行 `npm run dev`，再打开一个终端执行下面的命令。
 
 ```powershell
@@ -267,7 +268,7 @@ Ubuntu 或 Debian 可在仓库根目录运行 `./deploy.sh`。脚本安装依赖
 | DataLab | [功能概览](docs/zh/overview.md) · [能力全览](docs/zh/capabilities.md) · [网页数据任务](docs/zh/guides/web-workbench.md) |
 | 数据接入 | [数据源指南](docs/zh/guides/data-sources.md) · [支持的数据源](docs/zh/reference/supported-datasources.md) |
 | 工程与集成 | [架构概览](docs/zh/architecture/overview.md) · [REST API](docs/zh/reference/rest-api.md) · [运行时与 AG-UI](docs/zh/reference/agent-runtime.md) · [安全说明](docs/zh/security.md) |
-| 扩展服务 | [Python 服务](services/api-python/README.md) · [DataLink](services/datalink/README_zh.md) |
+| 独立服务开发文档 | [Python 分析 API](services/api-python/README.md) 默认关闭，工作台未调用其分析接口。[DataLink](services/datalink/README_zh.md) 需要另行部署并在「Agent 工具」中配置连接。 |
 
 ## 参与贡献与许可证
 

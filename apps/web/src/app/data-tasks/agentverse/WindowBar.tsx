@@ -7,6 +7,7 @@ import { useLocale } from "../../../i18n/locale-context";
 declare global {
   interface Window {
     agentVerseWindow?: {
+      readonly closeToTray?: boolean;
       minimize(): Promise<void>;
       close(): Promise<void>;
       toggleMaximize(): Promise<void>;
@@ -95,12 +96,12 @@ export function WindowBar({ actions }: { actions?: BarActions }) {
       {native && <div className="av-window-actions">
         <button title={tr("最小化","Minimize")} onClick={() => void native.minimize()}><Minus/></button>
         <button title={max ? tr("还原","Restore") : tr("最大化","Maximize")} onClick={() => void native.toggleMaximize()}>{max ? <svg viewBox="0 0 16 16"><rect x="2.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M5 3.6q0-1.1 1.4-1.1h5.7q1.4 0 1.4 1.4v5.7q0 1.4-1.3 1.4"/></svg> : <Square/>}</button>
-        <button title={tr("关闭","Close")} onClick={() => void native.close()}><X/></button>
+        <button title={native.closeToTray ? tr("关闭到系统托盘","Hide in system tray") : tr("关闭","Close")} onClick={() => void native.close()}><X/></button>
       </div>}
     </div>
     {about && <div className="av-backdrop" onClick={() => setAbout(false)}>
       <section role="dialog" className="av-about" onClick={e => e.stopPropagation()}>
-        <img src="/agentverse.svg" alt="" width="48" height="48"/><h2>AgentVerse 0.3.1</h2>
+        <img src="/agentverse.svg" alt="" width="48" height="48"/><h2>AgentVerse 0.3.2</h2>
         <p>{tr("Ctrl+N 新建对话 · Ctrl+K 搜索 · Ctrl+B 切换侧栏", "Ctrl+N New chat · Ctrl+K Search · Ctrl+B Sidebar")}</p>
         <button onClick={() => setAbout(false)}>{tr("关闭","Close")}</button>
       </section>
