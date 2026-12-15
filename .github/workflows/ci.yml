@@ -19,6 +19,48 @@ env:
   SKIP_POSTINSTALL_BUILD: "1"
 
 jobs:
+  platform:
+    name: Platform integration
+    if: github.repository == 'XiHuanCheng/AgentVerse'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Start isolated Compose stack
+        run: |
+          npm run platform:init
+          docker compose --profile python build
+          docker compose --profile python up -d --no-build --wait
+          curl --fail http://127.0.0.1:8787/healthz
+          curl --fail http://127.0.0.1:8787/ready
+          curl --fail http://127.0.0.1:3000/login -o /dev/null
+          curl --fail http://127.0.0.1:8790/health
+      - name: Run storage, worker and proxy tests
+        run: |
+          npm ci
+          npm run build
+          npm run build:web
+          python -m pip install -r services/worker-python/requirements.txt
+          python -m unittest discover -s services/worker-python/tests
+          source .env
+          export AV_TEST_POSTGRES_URL="postgres://agentverse:$AV_PG_PASSWORD@127.0.0.1:55437/agentverse"
+          export AV_TEST_REDIS_URL="redis://:$AV_REDIS_PASSWORD@127.0.0.1:56387"
+          export AV_TEST_WEB=1
+          export AV_TEST_COMPOSE=1
+          npm run test:platform
+          npm run smoke:copilotkit-run
+          npx vitest run apps/api/src/run-multi-instance.test.mjs
+      - name: Stop isolated stack
+        if: always()
+        run: docker compose --profile python down
+
   build-and-web-tests:
     name: Build and Web Tests
     if: github.repository == 'XiHuanCheng/AgentVerse'
@@ -42,6 +84,9 @@ jobs:
 
       - name: Run package unit tests
         run: npm run test:packages
+
+      - name: Check Web and API module boundaries
+        run: npm run check:boundaries
 
       - name: Run Web tests
         run: npm run test:web

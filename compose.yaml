@@ -1,0 +1,133 @@
+name: agentverse
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: agentverse
+      POSTGRES_DB: agentverse
+      POSTGRES_PASSWORD: ${AV_PG_PASSWORD:?Run npm run platform:init}
+    ports:
+      - "127.0.0.1:${AV_PG_PORT:-55437}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentverse -d agentverse"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  redis:
+    image: ${AV_REDIS_IMAGE:-redis:8-alpine}
+    entrypoint: ["sh", "-ec"]
+    command: ['exec redis-server --save "" --appendonly no --requirepass "$$REDISCLI_AUTH"']
+    environment:
+      REDISCLI_AUTH: ${AV_REDIS_PASSWORD:?Run npm run platform:init}
+    ports:
+      - "127.0.0.1:${AV_REDIS_PORT:-56387}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  api:
+    image: agentverse-api:local
+    build:
+      context: .
+      target: api
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: "8787"
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:?Set AUTH_SESSION_SECRET}
+      SECRET_MASTER_KEY: ${SECRET_MASTER_KEY:?Set SECRET_MASTER_KEY}
+      AUTH_PUBLIC_BASE_URL: ${AUTH_PUBLIC_BASE_URL:-http://127.0.0.1:3000}
+      AUTH_REGISTRATION_MODE: ${AUTH_REGISTRATION_MODE:-open}
+      AUTH_EMAIL_DELIVERY: ${AUTH_EMAIL_DELIVERY:-test}
+      AUTH_EMAIL_FROM: ${AUTH_EMAIL_FROM:-AgentVerse <no-reply@example.com>}
+      AUTH_SMTP_HOST: ${AUTH_SMTP_HOST:-}
+      AUTH_SMTP_PORT: ${AUTH_SMTP_PORT:-587}
+      AUTH_SMTP_USER: ${AUTH_SMTP_USER:-}
+      AUTH_SMTP_PASSWORD: ${AUTH_SMTP_PASSWORD:-}
+      AUTH_SMTP_SECURE: ${AUTH_SMTP_SECURE:-false}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      AV_POSTGRES_URL: postgres://agentverse:${AV_PG_PASSWORD}@postgres:5432/agentverse
+      AV_PG_SCHEMA: ${AV_PG_SCHEMA:-av_core}
+      OTEL_SERVICE_NAME: agentverse-api
+      AV_REDIS_URL: redis://:${AV_REDIS_PASSWORD}@redis:6379
+      AV_WORKER_TOKEN: ${AV_WORKER_TOKEN:?Set AV_WORKER_TOKEN}
+      AV_POSTER_ENABLED: ${AV_POSTER_ENABLED:-1}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      STORAGE_ROOT_DIR: /data
+      MASTRA_STORAGE_PATH: /data/mastra/agent-state.sqlite
+      FILE_ASSET_STORAGE_ROOT: /data/files
+      WORKSPACE_ROOT: /data/workspaces
+    ports:
+      - "127.0.0.1:${API_PORT:-8787}:8787"
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started, required: false}
+    volumes:
+      - ${AV_STORAGE_PATH:-workspace}:/data
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8787/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 8s
+      timeout: 5s
+      retries: 20
+    init: true
+    restart: unless-stopped
+  web:
+    image: agentverse-web:local
+    build:
+      context: .
+      target: web
+    environment:
+      API_PROXY_TARGET: http://api:8787
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    depends_on:
+      api: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    init: true
+    restart: unless-stopped
+  worker:
+    image: agentverse-worker:local
+    build:
+      context: .
+      dockerfile: services/worker-python/Dockerfile
+    environment:
+      AV_API_URL: http://api:8787
+      AV_WORKER_TOKEN: ${AV_WORKER_TOKEN:?Set AV_WORKER_TOKEN}
+    depends_on:
+      api: {condition: service_healthy}
+    init: true
+    restart: unless-stopped
+  python:
+    profiles: [python]
+    image: agentverse-python:local
+    build:
+      context: .
+      dockerfile: services/api-python/Dockerfile
+    environment:
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET}
+      SECRET_MASTER_KEY: ${SECRET_MASTER_KEY}
+      STORAGE_ROOT_DIR: /var/lib/agentverse-python
+      PY_METADATA_DB_PATH: /var/lib/agentverse-python/metadata/py-workbench.sqlite
+      METADATA_DB_PATH: /data/metadata/workbench.sqlite
+      PY_ANALYTICS_ENABLED: "0"
+    volumes:
+      - python-data:/var/lib/agentverse-python
+    ports:
+      - "127.0.0.1:${PY_API_PORT:-8790}:8790"
+volumes:
+  pg-data:
+  workspace:
+  python-data:

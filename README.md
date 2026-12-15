@@ -116,7 +116,7 @@
 - **筛选和提问**　支持近 7、14、30 或 90 天，可组合平台、国家、店铺、品类、商品、渠道和人群。例如选英国后问「近七天毛利最高的是哪个商品？」。自由提问只生成分析报告，需要模拟执行时从预警进入对应任务。
 - **统一口径**　经营明细固定为 2026 年 9 月 15 日至 12 月 13 日，复验模拟随后七天。单店按当地货币显示，多店按固定演练汇率折算美元。销售趋势与前一个等长周期对比，90 天视图不补造前期数据。商品预警统一核对近七天全渠道数据，避免把渠道切片误作整店异常。
 - **数据范围**　服务端按账号和工作区保存报告快照、对话、版本和回执。提问会把问题和相关模拟经营证据发给所选模型服务。演练不会连接真实广告账户、店铺、ERP 或物流系统。模型不可用或未完成工具调用时可重试。
-- **代码入口**　[前端与图表](apps/web/src/app/data-tasks/agentverse/operations) · [模拟明细与指标](apps/api/src/platform-ops-data.ts) · [工具调用和报告版本](apps/api/src/platform-ops.ts) · [共享类型](packages/contracts/src/platform-ops.ts)。看板调用 `POST /api/v1/platform-ops/query`，会话通过 `GET /api/v1/sessions/:id/platform-ops-demo` 恢复，通过同一路径的 `POST` 提交操作。
+- **代码入口**　[前端与图表](apps/web/src/features/datalab/operations) · [模拟明细与指标](apps/api/src/platform-ops-data.ts) · [工具调用和报告版本](apps/api/src/platform-ops.ts) · [共享类型](packages/contracts/src/platform-ops.ts)。看板调用 `POST /api/v1/platform-ops/query`，会话通过 `GET /api/v1/sessions/:id/platform-ops-demo` 恢复，通过同一路径的 `POST` 提交操作。
 
 ## 小红书店铺复盘与模拟整改
 
@@ -142,7 +142,7 @@
 | 主后端 | [Node.js、TypeScript](apps/api) | 账号、工作区、模型配置、数据任务、小红书业务与工具接口 |
 | Agent 运行时 | [Mastra、AG-UI、CopilotKit、MCP](packages/agent-runtime) | 编排模型与工具调用，通过事件流更新前端 |
 | 数据访问 | [数据网关](packages/data-gateway)、DuckDB | 连接数据源，执行只读查询，处理行数限制、超时、字段脱敏和审计 |
-| 状态与产物 | [SQLite、libSQL](packages/metadata)、[文件](packages/files)、[产物](packages/artifacts) | 保存会话、工作区配置、执行记录和输出文件 |
+| 状态与产物 | [PostgreSQL、SQLite、libSQL](packages/metadata)、[文件](packages/files)、[产物](packages/artifacts) | 保存会话、工作区配置、执行记录和输出文件 |
 | 知识与扩展 | [知识库](packages/knowledge)、[技能](packages/skills)、[模型适配](packages/providers) | 检索业务文档，加载技能，接入模型服务 |
 | 终端与测试 | [React、Ink](apps/tui)、Vitest、Node.js Test Runner、pytest | 终端数据任务与自动化测试 |
 
@@ -169,6 +169,15 @@ flowchart LR
 ```
 
 ## 快速开始
+
+**本地 Docker 环境**可同时运行 Web、Node API、PostgreSQL、Redis 和 Python 海报 Worker。新检出目录下使用 Node 24 生成本机密钥。已有 `.env` 时脚本会保留原文件，按[服务端部署指南](docs/zh/architecture/platform.md)补齐变量。
+
+```bash
+npm run platform:init
+docker compose up -d --build --wait
+```
+
+访问 [本机工作台](http://127.0.0.1:3000)。下方保留原生启动方式。六个业务模块见 [Web 模块说明](apps/web/README.md)，任务状态和审批恢复见[运行生命周期](docs/zh/architecture/runtime-lifecycle.md)。
 
 ### 在本机运行 Web 和 API
 

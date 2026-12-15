@@ -4,6 +4,8 @@ AgentVerse uses a local-first architecture. Users access it from the desktop app
 
 This page describes the current implementation. The [platform roadmap](roadmap.md) lists eight milestones, the first runtime tasks and their acceptance criteria.
 
+[Server deployment](platform.md) covers PostgreSQL, Redis and the poster worker. [Run lifecycle](runtime-lifecycle.md) explains leases, replay and approval recovery.
+
 ## High-level structure
 
 ```text

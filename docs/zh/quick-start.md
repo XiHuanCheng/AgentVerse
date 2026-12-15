@@ -1,13 +1,14 @@
 # 快速开始
 
-这篇文档面向第一次部署 AgentVerse 的用户。正式态有两条路径，**启动后都是** `password` 认证的 Web 工作台（不要跑 `npm run dev`）：
+以下三种启动方式都提供密码登录的 Web 工作台。
 
 | 路径 | 适用环境 | 入口 |
 | --- | --- | --- |
+| [Docker Compose](architecture/platform.md) | Docker Desktop 或 Linux 上的 Docker Compose | 新目录运行 `npm run platform:init`，再运行 `docker compose up -d --build --wait` |
 | **推荐：一键部署** | Ubuntu / Debian | `./deploy.sh`（配置、依赖、构建含 TUI、detached 后台启动 Web/API 与健康检查一次完成） |
 | **手动 npm** | Windows、macOS、其他 Linux，或需要手改环境变量时 | `npm install` → 配置 `.env` → `npm run build` / `build:web` → `npm run start` |
 
-部署完成后在 Web 中配置模型，再用内置 DTC Growth Review 数据源跑通一次分析。本版本**不提供** Docker / Compose。
+部署完成后在 Web 中配置模型，再用内置 DTC Growth Review 数据源跑通一次分析。
 
 ## 环境要求
 

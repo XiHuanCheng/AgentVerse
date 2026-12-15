@@ -1,8 +1,8 @@
 # Platform roadmap
 
-**Start P1 with RT-001 and RT-002.** Identify every component that can change a run, then reproduce the three failure cases below. The first release keeps a single Node API instance, Mastra, CopilotKit and AG-UI. Desktop users can continue to run locally.
+**This branch implements the main P1 through P7 work.** See [server deployment and migration](platform.md) and [run lifecycle](runtime-lifecycle.md). Desktop keeps native startup. The six business modules share one workbench. Rendering runs independently with durable database jobs.
 
-The baseline is `76572f2` (desktop 0.3.2). P0 establishes the documentation and verification baseline. P1–P7 are proposals, each with acceptance criteria. See the [architecture overview](overview.md) and [quick start](../quick-start.md) for what works today.
+The baseline is `76572f2` (desktop 0.3.2). The original acceptance criteria follow. Native Windows tray operation in RT-010 and a full P3 image rebuild require separate environment checks. Coverage includes PostgreSQL, Redis, Python rendering, the Web proxy, API restart, approval recovery and cross-instance cancellation.
 
 ## Eight milestones
 
@@ -21,7 +21,7 @@ Each phase builds on the preceding row's acceptance criteria. In P7, measured de
 
 ## From the current system to the target architecture
 
-Web currently forwards requests to the Node API by default. SQLite stores metadata and Mastra uses local libSQL. The data gateway can query external PostgreSQL and Redis sources. The optional FastAPI service has its own authentication, SQL and pandas endpoints. Enabling it leaves the workbench routed to Node.
+Web currently forwards requests to the Node API by default. Native mode stores metadata in SQLite and Compose uses PostgreSQL. Mastra uses local libSQL. The data gateway can query external PostgreSQL and Redis sources. The optional FastAPI service has its own authentication, SQL and pandas endpoints. Enabling it leaves the workbench routed to Node.
 
 The diagram shows the P6 server deployment target. Desktop keeps its native startup path.
 
@@ -63,15 +63,15 @@ Preserve the [Agent Runtime protocol](../reference/agent-runtime.md) and [REST A
 
 Use the same task IDs in both languages. Once a task passes, update both checklists in one change and include test evidence. API file names below are relative to `apps/api/src/`.
 
-- [ ] **RT-001 · Map state ownership.** Trace writes from `server.ts`, `run-identity-orchestrator.ts`, `run-finalizer.ts`, `config-api.ts` and `stale-active-runs.ts`. Record the command, valid prior states, emitted events and failure behavior for each entry point.
-- [ ] **RT-002 · Add regression cases.** Using RT-001, reproduce the three scenarios below in temporary SQLite databases. Control the order of calls explicitly so the tests need neither sleeps nor an external model.
-- [ ] **RT-003 · Centralize run transitions.** After RT-002, route claims, suspension, resumption and finalization through one service. On configuration failure, allow a request to write a failure only if that request claimed the run.
-- [ ] **RT-004 · Protect terminal states.** After RT-003, update `packages/metadata/src/index.ts` to condition writes on the user, run ID, prior state and version. Only one competing write succeeds. The losing writer emits no duplicate event.
-- [ ] **RT-005 · Separate reads from recovery.** After RT-004, make session lists, details and active-run checks read-only. Update the old assertions in `stale-active-runs.test.ts`. With exclusive single-instance access at startup, reclaim abandoned queued and running records and preserve suspended ones.
-- [ ] **RT-006 · Handle cancellation and timeouts consistently.** After RT-004, connect the cancellation endpoint, executor abort and timeout finalization. Cancel between claim and handle registration. Verify that no further tool executes and a late result cannot replace the terminal state.
-- [ ] **RT-007 · Resume human interactions.** After RT-005 and RT-006, exercise `interaction-runtime-adapter.ts`. An approval after restart resumes once. A mismatched interaction ID or a canceled interaction cannot resume the run.
-- [ ] **RT-008 · Commit events with state.** After RT-007, use the version checks in `protocol-state-store.ts` as a reference. Commit the transition and its events in one transaction, then deliver via `run-event-pipeline.ts`. Inject a failed write and a disconnect after commit to verify rollback and ordered replay respectively.
-- [ ] **RT-009 · Isolate Python metadata.** This can run alongside RT-002. Align `scripts/python-api-supervisor.mjs`, Python settings and the standalone launcher. Introduce `PY_METADATA_DB_PATH` with a proposed default of `storage/metadata/py-workbench.sqlite` under the repository root. Reject matching resolved database paths before initialization. Point existing deployments explicitly at their original separate database and never overwrite it automatically.
+- [x] **RT-001 · Map state ownership.** Trace writes from `server.ts`, `run-identity-orchestrator.ts`, `run-finalizer.ts`, `config-api.ts` and `stale-active-runs.ts`. Record the command, valid prior states, emitted events and failure behavior for each entry point.
+- [x] **RT-002 · Add regression cases.** Using RT-001, reproduce the three scenarios below in temporary SQLite databases. Control the order of calls explicitly so the tests need neither sleeps nor an external model.
+- [x] **RT-003 · Centralize run transitions.** After RT-002, route claims, suspension, resumption and finalization through one service. On configuration failure, allow a request to write a failure only if that request claimed the run.
+- [x] **RT-004 · Protect terminal states.** After RT-003, update `packages/metadata/src/index.ts` to condition writes on the user, run ID, prior state and version. Only one competing write succeeds. The losing writer emits no duplicate event.
+- [x] **RT-005 · Separate reads from recovery.** After RT-004, make session lists, details and active-run checks read-only. Update the old assertions in `stale-active-runs.test.ts`. With exclusive single-instance access at startup, reclaim abandoned queued and running records and preserve suspended ones.
+- [x] **RT-006 · Handle cancellation and timeouts consistently.** After RT-004, connect the cancellation endpoint, executor abort and timeout finalization. Cancel between claim and handle registration. Verify that no further tool executes and a late result cannot replace the terminal state.
+- [x] **RT-007 · Resume human interactions.** After RT-005 and RT-006, exercise `interaction-runtime-adapter.ts`. An approval after restart resumes once. A mismatched interaction ID or a canceled interaction cannot resume the run.
+- [x] **RT-008 · Commit events with state.** After RT-007, use the version checks in `protocol-state-store.ts` as a reference. Commit the transition and its events in one transaction, then deliver via `run-event-pipeline.ts`. Inject a failed write and a disconnect after commit to verify rollback and ordered replay respectively.
+- [x] **RT-009 · Isolate Python metadata.** This can run alongside RT-002. Align `scripts/python-api-supervisor.mjs`, Python settings and the standalone launcher. Use `PY_METADATA_DB_PATH` with a default of `storage/metadata/py-workbench.sqlite` under the repository root. Reject matching resolved database paths before initialization. Point existing deployments explicitly at their original separate database and never overwrite it automatically.
 - [ ] **RT-010 · Verify compatibility.** After RT-008 and RT-009, run the checks below. Record failure and recovery results, desktop test evidence and updates to the configuration and API guides.
 
 ### Three reproducible scenarios
@@ -82,7 +82,7 @@ Use the same task IDs in both languages. Once a task passes, update both checkli
 | Cancel first, then receive a success callback | A late write can replace cancellation with `completed`. | P1 retains `canceled` and a single terminal event. |
 | Use two connections to one temporary database. A registers its handle. B starts recovery with an empty registry. | B treats A's live run as abandoned. | P1 documents the single-instance limit. P6 verifies live leases and stale-writer rejection with two real instances. |
 
-P1 supports one API instance per metadata database. Capture the third scenario as a characterization test in P1. Make it a required multi-instance acceptance test in P6.
+Compose defaults to one API. Two independent HTTP servers passed the third scenario on both databases.
 
 ### Verification and rollback
 
@@ -111,7 +111,7 @@ Extract the shared shell from `data-tasks-app.tsx` and preserve `/`, `/data-task
 | `chat` | General chat, templates and preferences | Main API |
 | `plane` | AgentPlane gateway policies, evaluations and monitoring | Preview |
 | `guide` | Shopping assistance and recommendations | Local samples |
-| `marketing` | Content generation, asset versions and review | Browser-simulated progress |
+| `marketing` | Content generation, asset versions and review | Python poster rendering and local preview |
 | `bizpilot` | Customers, opportunities and quotes | Preview |
 | `datalab` | Analytics, evidence and review reports | Main API with simulated store exercises |
 
@@ -123,13 +123,13 @@ Run the same repository contract tests against PostgreSQL and SQLite. Freeze wri
 
 ### P5 · Marketing poster pilot
 
-The following endpoints are proposals. Node owns identity and job records. The Python worker executes bounded tasks and returns an `artifactId`.
+Node owns identity, jobs and artifact versions. The Python worker returns an image and Node assigns an `artifactId` after checking the claim token.
 
 | Operation | Expected behavior |
 | --- | --- |
 | `POST /api/v1/marketing/jobs` | Deduplicate by workspace and idempotency key. Return a `jobId`. |
 | `GET /api/v1/marketing/jobs/:id` | Check workspace ownership and restore progress, attempts and artifacts. |
-| `POST /api/v1/marketing/jobs/:id/cancel` | Record the request. Stop publishing results once the executor acknowledges cancellation. |
+| `POST /api/v1/marketing/jobs/:id/cancel` | Cancel atomically and revoke the lease so late results cannot be published. |
 | `POST /api/v1/marketing/jobs/:id/retry` | Add an attempt to a failed job and preserve the job and its history. |
 
 Keep the demo available. Pass each generated asset version to the marketing module for review. To roll back the pilot, pause claims, reconcile in-flight jobs and receipts, then restore the demo entry point.

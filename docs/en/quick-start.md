@@ -1,13 +1,14 @@
 # Quick start
 
-This guide is for first-time AgentVerse deployers. Formal mode has two paths; **both** start the Web workbench with `password` auth (do **not** run `npm run dev`):
+All three deployment options start the Web workbench with password authentication.
 
 | Path | Hosts | Entry |
 | --- | --- | --- |
+| [Docker Compose](architecture/platform.md) | Docker Desktop or Linux with Docker Compose | In a fresh checkout, run `npm run platform:init` then `docker compose up -d --build --wait` |
 | **Recommended: one-click** | Ubuntu / Debian | `./deploy.sh` (config, dependencies, build including TUI, detached Web/API start, and health checks in one flow) |
 | **Manual npm** | Windows, macOS, other Linux, or hand-edited env files | `npm install` → configure `.env` → `npm run build` / `build:web` → `npm run start` |
 
-After deploy, configure a model in the Web UI and run an analysis against the built-in DTC Growth Review data source. Docker / Compose is **not** shipped in this release.
+After deployment, configure a model in the Web UI and run an analysis against the built-in DTC Growth Review data source.
 
 ## Requirements
 

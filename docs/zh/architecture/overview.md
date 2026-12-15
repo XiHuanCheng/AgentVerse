@@ -4,6 +4,8 @@ AgentVerse 采用本地优先的工作台架构。桌面端、Web 和 TUI 是用
 
 [平台演进路线图](roadmap.md) 列出八个阶段的交付目标、首期运行状态治理任务和验收条件。本文介绍当前实现。
 
+[服务端部署和迁移](platform.md)涵盖 PostgreSQL、Redis 和海报 Worker。[运行状态与恢复](runtime-lifecycle.md)说明租约、事件回放和审批恢复。
+
 ## 高层结构
 
 ```text

@@ -82,6 +82,8 @@ nav:
       - Architecture:
           - Overview: en/architecture/overview.md
           - Platform roadmap: en/architecture/roadmap.md
+          - Run lifecycle: en/architecture/runtime-lifecycle.md
+          - Server deployment: en/architecture/platform.md
       - Security: en/security.md
   - API Reference:
       - REST API: en/reference/rest-api.md

@@ -1,8 +1,8 @@
 # 平台演进路线图
 
-**从 P1 的 RT-001 和 RT-002 开始。** 先列出谁能改变任务状态，再用三个可重复的场景验证状态是否正确。首期保留单实例 Node API、Mastra、CopilotKit 和 AG-UI。桌面端继续支持本地运行。
+**本分支已实现 P1 到 P7 的主要功能。** 入口见[服务端部署与迁移](platform.md)和[运行状态与恢复](runtime-lifecycle.md)。桌面端保留原生启动方式。六个业务目录共用工作台，媒体计算独立运行，任务保存在数据库中。
 
-本页以 `76572f2`（桌面版 0.3.2）为基线。P0 建立文档和验证基线，P1 至 P7 是提案，按验收结果推进。当前可用的功能见[架构概览](overview.md)和[启动指南](../quick-start.md)。
+基线为 `76572f2`（桌面版 0.3.2）。下面保留验收标准以便复测。RT-010 的 Windows 原生托盘和 P3 的完整镜像重建属于单独的环境验收。当前验证覆盖真实 PostgreSQL、Redis、Python 海报、Web 反向代理、API 重启、审批恢复及跨实例取消。
 
 ## 八个阶段
 
@@ -21,7 +21,7 @@
 
 ## 从现有实现到目标架构
 
-当前 Web 默认把请求转发到 Node API。元数据使用 SQLite，Mastra 使用本地 libSQL。数据网关可以查询外部 PostgreSQL 与 Redis。可选的 FastAPI 服务有自己的认证、SQL 和 pandas 接口，开启它不会自动接管工作台。
+当前 Web 默认把请求转发到 Node API。原生元数据使用 SQLite，Compose 使用 PostgreSQL，Mastra 使用本地 libSQL。数据网关可以查询外部 PostgreSQL 与 Redis。可选的 FastAPI 服务有自己的认证、SQL 和 pandas 接口，开启它不会自动接管工作台。
 
 下图展示 P6 的服务端目标。桌面端保留原生启动路径。
 
@@ -41,7 +41,7 @@ Web / 桌面端 / TUI
 
 | 需要判断的事 | 依据 |
 | --- | --- |
-| 任务是否完成 | `runs.status` 和拟新增的运行版本号 |
+| 任务是否完成 | `runs.status` 和运行版本号 |
 | 下一步允许执行什么 | 协议片段的 `segmentId`、`phase`、`revision` |
 | 能否继续一次人工交互 | `interactions` 的待处理记录、原 `runId` 和 `toolCallId` |
 | 如何恢复页面 | 消息、按序排列的 `run_events`、检查点与产物引用 |
@@ -63,15 +63,15 @@ Web / 桌面端 / TUI
 
 任务编号在两种语言中一致。验收通过后，在同一次变更中更新两份清单并附测试证据。下列 API 文件以 `apps/api/src/` 为起点。
 
-- [ ] **RT-001 · 确定状态归属。** 从 `server.ts`、`run-identity-orchestrator.ts`、`run-finalizer.ts`、`config-api.ts` 和 `stale-active-runs.ts` 追踪写入。为每个入口列明命令、允许的旧状态、事件及失败行为。
-- [ ] **RT-002 · 建立回归用例。** 依据 RT-001，在临时 SQLite 库中复现下表三个场景。用显式的调用顺序控制竞争窗口，测试不依赖定时等待或外部模型。
-- [ ] **RT-003 · 统一生命周期入口。** 完成 RT-002 后，把认领、挂起、恢复及收尾集中到一个服务。配置解析失败时仅允许本次成功认领的请求写入失败状态。
-- [ ] **RT-004 · 保护终态。** 基于 RT-003，在 `packages/metadata/src/index.ts` 按用户、运行 ID、旧状态和版本进行条件更新。两个竞争写入只有一个成功，失败方不重复发送事件。
-- [ ] **RT-005 · 分离查询与回收。** 基于 RT-004，列表、详情和检查活跃任务的路径只读。更新 `stale-active-runs.test.ts` 的旧断言。单实例独占数据库时，在启动阶段单独回收遗留的排队和运行记录，保留挂起记录。
-- [ ] **RT-006 · 统一取消与超时。** 基于 RT-004，接通取消接口、执行中断和超时收尾。模拟认领后句柄尚未注册时取消，确保执行器随后不会继续调用工具，迟到的结果无法覆盖终态。
-- [ ] **RT-007 · 恢复人工交互。** 完成 RT-005、RT-006 后，通过 `interaction-runtime-adapter.ts` 验证重启后只消费一次审批，拒绝错误的交互 ID，取消后不能恢复。
-- [ ] **RT-008 · 让事件与状态一致。** 完成 RT-007 后，参考 `protocol-state-store.ts` 的版本校验，在同一事务里提交运行状态和对应事件。提交后由 `run-event-pipeline.ts` 投递。注入写入失败和提交后断流，分别验证整体回滚与按序回放。
-- [ ] **RT-009 · 隔离 Python 元数据库。** 可与 RT-002 并行。统一 `scripts/python-api-supervisor.mjs`、Python 设置与独立启动入口。拟新增 `PY_METADATA_DB_PATH`，默认指向仓库根下的 `storage/metadata/py-workbench.sqlite`。比较最终绝对路径，同库时在初始化前拒绝启动。已有独立库显式指定原路径，禁止自动覆盖。
+- [x] **RT-001 · 确定状态归属。** 从 `server.ts`、`run-identity-orchestrator.ts`、`run-finalizer.ts`、`config-api.ts` 和 `stale-active-runs.ts` 追踪写入。为每个入口列明命令、允许的旧状态、事件及失败行为。
+- [x] **RT-002 · 建立回归用例。** 依据 RT-001，在临时 SQLite 库中复现下表三个场景。用显式的调用顺序控制竞争窗口，测试不依赖定时等待或外部模型。
+- [x] **RT-003 · 统一生命周期入口。** 完成 RT-002 后，把认领、挂起、恢复及收尾集中到一个服务。配置解析失败时仅允许本次成功认领的请求写入失败状态。
+- [x] **RT-004 · 保护终态。** 基于 RT-003，在 `packages/metadata/src/index.ts` 按用户、运行 ID、旧状态和版本进行条件更新。两个竞争写入只有一个成功，失败方不重复发送事件。
+- [x] **RT-005 · 分离查询与回收。** 基于 RT-004，列表、详情和检查活跃任务的路径只读。更新 `stale-active-runs.test.ts` 的旧断言。单实例独占数据库时，在启动阶段单独回收遗留的排队和运行记录，保留挂起记录。
+- [x] **RT-006 · 统一取消与超时。** 基于 RT-004，接通取消接口、执行中断和超时收尾。模拟认领后句柄尚未注册时取消，确保执行器随后不会继续调用工具，迟到的结果无法覆盖终态。
+- [x] **RT-007 · 恢复人工交互。** 完成 RT-005、RT-006 后，通过 `interaction-runtime-adapter.ts` 验证重启后只消费一次审批，拒绝错误的交互 ID，取消后不能恢复。
+- [x] **RT-008 · 让事件与状态一致。** 完成 RT-007 后，参考 `protocol-state-store.ts` 的版本校验，在同一事务里提交运行状态和对应事件。提交后由 `run-event-pipeline.ts` 投递。注入写入失败和提交后断流，分别验证整体回滚与按序回放。
+- [x] **RT-009 · 隔离 Python 元数据库。** 可与 RT-002 并行。统一 `scripts/python-api-supervisor.mjs`、Python 设置与独立启动入口。使用 `PY_METADATA_DB_PATH`，默认指向仓库根下的 `storage/metadata/py-workbench.sqlite`。比较最终绝对路径，同库时在初始化前拒绝启动。已有独立库显式指定原路径，禁止自动覆盖。
 - [ ] **RT-010 · 回归和兼容验收。** RT-008、RT-009 完成后执行下列检查，记录失败场景、恢复结果及桌面测试证据，同步更新配置和接口文档。
 
 ### 三个必须重现的场景
@@ -82,7 +82,7 @@ Web / 桌面端 / TUI
 | 取消先完成，随后收到成功回调 | 迟到的写入可覆盖为 `completed` | P1 保持 `canceled`，只保留一次终态事件 |
 | 两个连接共用临时库，A 已登记句柄，B 用空注册表启动回收 | B 把 A 的任务当成孤儿 | P1 记录单实例限制。P6 用两个实际实例验证有效租约受保护、过期回写被拒绝 |
 
-P1 在同一元数据库上只运行一个 API 实例。第三项用例在 P1 记录现象，P6 将它改为必须通过的多实例测试。
+默认部署一个 API。第三项已使用两个独立 HTTP 服务在两种数据库上复测通过。
 
 ### 验证和回退
 
@@ -111,7 +111,7 @@ node --test apps/desktop/window-controls.test.mjs
 | `chat` | 通用对话、模板与偏好 | 已接入主 API |
 | `plane` | AgentPlane 网关策略、评测和监控 | 预览 |
 | `guide` | 智能导购与商品推荐 | 本地样例 |
-| `marketing` | 内容生成、素材版本和审核 | 浏览器本地模拟进度 |
+| `marketing` | 内容生成、素材版本和审核 | Python 海报渲染与本地预览 |
 | `bizpilot` | 客户、商机和报价 | 预览 |
 | `datalab` | 数据分析、经营证据和复盘 | 已接入主 API，店铺演练使用模拟数据 |
 
@@ -123,13 +123,13 @@ PostgreSQL 适配器与 SQLite 运行相同的仓储契约测试。切换前冻�
 
 ### P5 · 营销海报试点
 
-以下为拟议接口。Node 负责身份和任务记录，Python Worker 执行受限计算并返回 `artifactId`。
+Node 负责身份、任务和产物版本。Python Worker 执行排版并返回图像，Node 校验领取凭证后生成 `artifactId`。
 
 | 操作 | 预期行为 |
 | --- | --- |
 | `POST /api/v1/marketing/jobs` | 以工作区和幂等键去重，返回 `jobId` |
 | `GET /api/v1/marketing/jobs/:id` | 校验工作区归属，恢复进度、尝试记录与产物 |
-| `POST /api/v1/marketing/jobs/:id/cancel` | 记录取消请求，执行器确认后停止发布结果 |
+| `POST /api/v1/marketing/jobs/:id/cancel` | 原子取消并作废领取凭证，迟到结果无法发布 |
 | `POST /api/v1/marketing/jobs/:id/retry` | 为失败任务增加一次尝试，保留原任务与历史 |
 
 先保留演示入口。生成成功的素材按版本交给营销模块审核。试点回退时暂停领取，核对在途任务和回执，再切回演示入口。
