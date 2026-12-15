@@ -11,7 +11,7 @@
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r services/api-python/requirements.txt
 
-# 2. 启动（默认 8790，使用 storage/metadata/workbench.sqlite）
+# 2. 启动（默认 8790，使用 storage/metadata/py-workbench.sqlite）
 cd services/api-python
 ..\..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8790
 
@@ -68,7 +68,7 @@ Python 服务是**可选侧车**，不替换也不阻塞现有 TypeScript 栈：
 # .env
 PY_API_ENABLED=1
 PY_API_PORT=8790
-METADATA_DB_PATH=storage/metadata/py-workbench.sqlite
+PY_METADATA_DB_PATH=storage/metadata/py-workbench.sqlite
 ```
 
 `npm run start` 会：
@@ -84,11 +84,24 @@ METADATA_DB_PATH=storage/metadata/py-workbench.sqlite
 | --- | --- | --- |
 | 端口 | 独立 `PY_API_PORT`，默认 8790 | 不与 Node API 抢端口 |
 | 元数据库 | 独立 `py-workbench.sqlite` | 两边表名重叠，共库会互相破坏 schema |
-| 前端复用 | `API_PROXY_TARGET=http://127.0.0.1:8790` | 现有 Next UI 直接指向 Python 服务即可试用 |
+| 前端复用 | 默认仍由 Node 处理 | Python 不提供 CopilotKit 运行接口，仅支持部分 REST 契约 |
 | 进程模型 | sidecar，非 worker | 保持单一职责，便于独立升级/重启 |
 | 打包 | 桌面壳用 PyInstaller/Nuitka 单文件 | 与 Rust/Go 壳的 sidecar 方案一致 |
 
+### 元数据隔离
+
+所有启动入口从仓库根目录解析 `PY_METADATA_DB_PATH`。Node 的 `METADATA_DB_PATH` 相对于 npm 启动目录 `apps/api` 解析。独立启动时，若 Node 使用其他工作目录，请为它设置绝对路径。两个设置解析后指向同一路径、符号链接目标或硬链接时，启动会失败。Python 也会拒绝初始化具有其他表结构的旧库。
+
+升级前备份旧库。需要沿用已有 Python 库时，将 `PY_METADATA_DB_PATH` 明确设置为其原路径。服务不会自动移动、复制或覆盖旧库。验证方式见以下命令，在仓库根目录运行。
+
+```bash
+node --test scripts/python-api-supervisor.test.mjs
+python -m unittest discover -s services/api-python/tests
+```
+
 ## Python 生态能力
+
+容器镜像只安装 `requirements-runtime.txt`，不带 pandas 和 numpy，默认设置 `PY_ANALYTICS_ENABLED=0` 禁用 `/api/v1/analytics/run`。本机启动按上方的 `requirements.txt` 安装完整依赖。此接口以服务账户执行用户代码，子进程超时无法限制文件或网络访问。仅在可信本地环境启用，面向多用户时请保持禁用。独立的海报 Worker 不执行用户代码。
 
 | 能力 | 依赖 | 状态 |
 | --- | --- | --- |
@@ -146,5 +159,5 @@ services/api-python/
 
 1. 补齐数据源适配器：PostgreSQL / MySQL / DuckDB / CSV（`datasources.py` 单点扩展）
 2. 把 Agent 从「一次性生成 SQL」升级为多步：Schema 校验 → 试算 → 自我修正
-3. 与前端 `/data-tasks` 对接：通过 `API_PROXY_TARGET` 指向 Python 服务即可复用现有 UI
+3. 与前端 `/data-tasks` 对接，先验证 CopilotKit、会话及配置接口兼容性
 4. 迁移知识库与 MCP：Python 侧已有成熟 SDK，可平滑补齐

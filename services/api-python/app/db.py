@@ -6,7 +6,7 @@ import json
 import random
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Iterator
@@ -177,6 +177,15 @@ def db_session() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
+    # Guard against an old Node database moved to a new path. Do this in
+    # read-only mode before connect() changes the journal mode or runs DDL.
+    path = settings.metadata_db
+    if path.is_file() and path.stat().st_size:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            run_columns = {r[1] for r in db.execute("PRAGMA table_info(runs)")}
+            if tables and ("schema_migrations" in tables or "question" not in run_columns):
+                raise ValueError("PY_METADATA_DB_PATH contains a different schema. Use a separate Python database.")
     settings.storage_root.mkdir(parents=True, exist_ok=True)
     with db_session() as conn:
         conn.executescript(SCHEMA)

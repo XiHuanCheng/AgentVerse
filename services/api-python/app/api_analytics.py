@@ -11,12 +11,15 @@ from .analytics import AnalyticsError, run_analysis
 from .api_config import fail, ok
 from .db import db_session
 from .security import current_identity, require_csrf
+from .settings import settings
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
 
 
 @router.post("/run")
 def analytics_run(request: Request, body: dict) -> object:
+    if not settings.analytics_enabled:
+        return fail(403, "ANALYTICS_DISABLED", "Python code execution is disabled.")
     identity = current_identity(request)
     require_csrf(request, identity)
     code = str(body.get("code") or "")

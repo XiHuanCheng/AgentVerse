@@ -52,7 +52,21 @@ class Settings:
     llm_base_url: str
     llm_model: str
     llm_timeout_seconds: int
+    analytics_enabled: bool
     env_file: dict[str, str] = field(default_factory=dict)
+
+
+def _python_metadata_db(env_file: dict[str, str]) -> Path:
+    # npm runs Node under apps/api. The stack supervisor passes absolute paths,
+    # but uvicorn and devserver.py must apply the same rule when used alone.
+    default_node_db = Path(_pick(env_file, "STORAGE_ROOT_DIR", "storage")) / "metadata/workbench.sqlite"
+    node_db = REPO_ROOT / "apps/api" / _pick(env_file, "METADATA_DB_PATH", str(default_node_db))
+    python_db = REPO_ROOT / _pick(env_file, "PY_METADATA_DB_PATH", "storage/metadata/py-workbench.sqlite")
+    node_db = Path(os.path.abspath(node_db)).resolve()
+    python_db = Path(os.path.abspath(python_db)).resolve()
+    if node_db == python_db or (node_db.exists() and python_db.exists() and node_db.samefile(python_db)):
+        raise ValueError("PY_METADATA_DB_PATH must be different from the Node METADATA_DB_PATH.")
+    return python_db
 
 
 def load_settings() -> Settings:
@@ -60,13 +74,10 @@ def load_settings() -> Settings:
     storage_root = Path(_pick(env_file, "STORAGE_ROOT_DIR", "storage"))
     if not storage_root.is_absolute():
         storage_root = REPO_ROOT / storage_root
-    metadata_db = Path(_pick(env_file, "METADATA_DB_PATH", "storage/metadata/workbench.sqlite"))
-    if not metadata_db.is_absolute():
-        metadata_db = REPO_ROOT / metadata_db
     return Settings(
         host=_pick(env_file, "PY_API_HOST", "127.0.0.1"),
         port=_pick_int(env_file, "PY_API_PORT", 8790),
-        metadata_db=metadata_db,
+        metadata_db=_python_metadata_db(env_file),
         storage_root=storage_root,
         secret_master_key=_pick(env_file, "SECRET_MASTER_KEY", ""),
         session_secret=_pick(env_file, "AUTH_SESSION_SECRET", ""),
@@ -80,6 +91,7 @@ def load_settings() -> Settings:
         llm_base_url=_pick(env_file, "LLM_BASE_URL", "https://api.deepseek.com"),
         llm_model=_pick(env_file, "LLM_MODEL", "deepseek-chat"),
         llm_timeout_seconds=_pick_int(env_file, "LLM_TIMEOUT_SECONDS", 120),
+        analytics_enabled=_pick(env_file, "PY_ANALYTICS_ENABLED", "1").lower() in {"1", "true", "yes", "on"},
         env_file=env_file,
     )
 

@@ -25,6 +25,9 @@ export async function runStack({ mode, args = [] }) {
   const startApi = !webOnly || apiOnly;
   const startWeb = !apiOnly || webOnly;
   const runtimeConfig = resolveStackRuntimeConfig();
+  // Reject a shared SQLite path before either API starts or dev frees any ports.
+  const pythonRuntime =
+    pythonApiEnabled(process.env) && startApi ? resolvePythonApiRuntime(root, process.env) : undefined;
 
   if (mode === "development") {
     execSync("node scripts/ensure-dev-environment.mjs", {
@@ -62,8 +65,6 @@ export async function runStack({ mode, args = [] }) {
     children.push(spawnProcess("AgentVerse Web", "npm", command, webEnv));
   }
 
-  const pythonRuntime =
-    pythonApiEnabled(process.env) && startApi ? resolvePythonApiRuntime(root, process.env) : undefined;
   if (pythonRuntime) {
     children.push(spawnPythonApi({ root, runtime: pythonRuntime, env: process.env }));
   }
