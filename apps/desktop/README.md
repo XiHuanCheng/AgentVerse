@@ -88,6 +88,18 @@ npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.conf.jso
 
 首次使用时，打开 AgentVerse 并注册本地账号，把页面提供的验证码粘贴到验证框，再登录并配置模型。
 
+## Windows 托盘验收
+
+在有交互桌面的 Windows 上，用 PowerShell 7、Node.js 22.13 以上版本和 Rust 工具链执行。先在 `apps/desktop` 运行 `node package-runtime.mjs`，或使用上面构建安装包时生成的 `runtime.tar.gz` 和 `runtime-id.txt`。将临时目录指定到空间充足的盘。
+
+```powershell
+pwsh -NoProfile -File ./verify-tray.ps1 -Scratch (Join-Path $env:TEMP 'agentverse-tray')
+```
+
+可用 `-ArchiveDirectory` 指定存放运行包和校验文件的目录。脚本在临时目录编译带独立标识的桌面端，使用端口 49786 和 49787、独立 WebView2 配置、SQLite 数据和本地模拟模型。测试会显示窗口和托盘菜单。它向测试进程发送原生窗口和托盘消息，检查关闭后隐藏、重复启动恢复、图标单击和菜单恢复、后台任务继续执行、菜单退出后子进程停止和端口释放，以及重新启动后待确认任务仅恢复一次。
+
+每次验收保留 `run-*/data/logs` 和测试数据供排查。确认进程已退出后可删除对应的 `run-*` 目录。源代码和已安装的桌面端无需改动。
+
 ## 提供默认模型
 
 在启动 AgentVerse 的环境中设置 `LLM_PROVIDER=openai-compatible`、`LLM_BASE_URL=https://api.deepseek.com/v1` 和 `LLM_MODEL=deepseek-flash`，并通过本机部署环境提供 `LLM_API_KEY`。登录后，每个账号都可使用「DeepSeek V4.1 Flash」，已有可用模型仍可选择。API 密钥由部署环境提供，安装包可独立构建和分发。
