@@ -2,6 +2,8 @@
 
 AgentVerse uses a local-first architecture. Users access it from the desktop app, browser or terminal. The backend manages Agent Runtime, configuration, data source access, knowledge retrieval, files and artifacts.
 
+This page describes the current implementation. The [platform roadmap](roadmap.md) lists eight milestones, the first runtime tasks and their acceptance criteria.
+
 ## High-level structure
 
 ```text
@@ -61,7 +63,7 @@ Key points:
 - `threadId` is the session; `runId` is a single run.
 - `run_config` selects data sources, models, knowledge bases, MCP, Skills, and files for this run.
 - The backend rebuilds authoritative server conversation history; clients do not resend full history on every run.
-- The same AG-UI event stream is returned to the client and persisted for replay and audit.
+- The server stores run events for replay and audit. When a run pauses for human input, it sends a separate `RUN_FINISHED` to close the stream. That event stays out of the replay log and the run remains `suspended`.
 
 ## Data access boundary
 

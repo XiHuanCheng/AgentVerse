@@ -17,6 +17,7 @@ These docs are for product trials, customer demos, open-source visitors, and int
 | Browse supported data sources | [Supported data sources](reference/supported-datasources.md) |
 | Learn about APIs and integration | [REST API reference](reference/rest-api.md), [Configuration API reference](reference/configuration-api.md), and [Agent Runtime reference](reference/agent-runtime.md) |
 | Understand system structure | [Architecture overview](architecture/overview.md) |
+| Review milestones and acceptance criteria | [Platform roadmap](architecture/roadmap.md) |
 | Review security boundaries | [Security](security.md) |
 
 ## Recommended path
@@ -31,6 +32,6 @@ For a first trial, read in this order:
 
 ## Documentation scope
 
-This directory focuses on the public reading experience. It does not include project management notes, implementation plans, AI collaboration logs, historical refactor logs, or source-sensitive early discussions. Public docs describe only capabilities confirmed by current code, configuration, scripts, and local README files.
+The user guides cover features available in the current release. The platform roadmap labels proposals and acceptance criteria for contributors separately. Keep internal schedules, private implementation plans, collaboration records and historical refactor logs outside the public documentation.
 
 If you are extending or integrating the product, start with `reference/` and `architecture/`. If you are just trying the product, `overview.md`, `quick-start.md`, `capabilities.md`, and `guides/` cover the main paths.

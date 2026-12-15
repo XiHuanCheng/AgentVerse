@@ -20,11 +20,12 @@ These are the English and Chinese guides for AgentVerse and its DataLab analytic
 | REST & config API | [REST API](en/reference/rest-api.md), [Configuration API](en/reference/configuration-api.md) | [REST API](zh/reference/rest-api.md), [配置 API](zh/reference/configuration-api.md) |
 | Agent runtime | [Agent Runtime reference](en/reference/agent-runtime.md) | [Agent Runtime 参考](zh/reference/agent-runtime.md) |
 | Architecture | [Architecture overview](en/architecture/overview.md) | [架构概览](zh/architecture/overview.md) |
+| Contributor milestones | [Platform roadmap](en/architecture/roadmap.md) | [平台演进路线图](zh/architecture/roadmap.md) |
 | Security | [Security](en/security.md) | [安全说明](zh/security.md) |
 
 ## Documentation scope
 
-`docs/` contains public documentation and assets suitable for open-source visitors. Historical iteration notes, implementation plans, PRDs, research material, and source-sensitive content do not belong in the public docs path.
+`docs/` contains public documentation and assets suitable for open-source visitors. The platform roadmap distinguishes proposed milestones from shipped features. Keep private implementation plans, historical iteration notes, PRDs, research material and source-sensitive content outside the public docs path.
 
 Engineering contracts, historical design notes, and internal documentation with ongoing maintenance value but not suitable for public reading stay outside this repository. When content should be public, sanitize it for users or contributors first, then add it under `docs/`.
 

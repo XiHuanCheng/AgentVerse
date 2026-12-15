@@ -60,6 +60,7 @@ markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.superfences
+  - pymdownx.tasklist
   - toc:
       permalink: true
 
@@ -80,6 +81,7 @@ nav:
   - Developer Guide:
       - Architecture:
           - Overview: en/architecture/overview.md
+          - Platform roadmap: en/architecture/roadmap.md
       - Security: en/security.md
   - API Reference:
       - REST API: en/reference/rest-api.md

@@ -111,6 +111,7 @@
     ["Developer Guide", "开发者指南"],
     ["Architecture", "架构"],
     ["Overview", "架构概览"],
+    ["Platform roadmap", "平台演进路线图"],
     ["Security", "安全说明"],
     ["API Reference", "API 参考"],
     ["REST API", "REST API"],
@@ -166,7 +167,12 @@
   const markActiveNavigationLinks = () => {
     const currentPath = normalizePagePath(window.location.pathname);
     for (const link of document.querySelectorAll(".md-tabs__link, .md-nav--primary a.md-nav__link")) {
-      const url = new URL(link.getAttribute("href"), window.location.href);
+      const href = link.getAttribute("href");
+      // Material tracks the active section as the reader scrolls.
+      if (!href || href.startsWith("#")) {
+        continue;
+      }
+      const url = new URL(href, window.location.href);
       const targetPath = normalizePagePath(url.pathname);
       if (targetPath !== currentPath) {
         continue;

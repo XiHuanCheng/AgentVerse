@@ -20,6 +20,7 @@ AgentVerse 是跨境电商一站式工作台。首页用于通用对话，DataLa
 | 查看支持的数据源 | [支持的数据源](reference/supported-datasources.md) |
 | 了解 API 和集成方式 | [REST API 参考](reference/rest-api.md)、[配置 API 参考](reference/configuration-api.md) 与 [Agent Runtime 参考](reference/agent-runtime.md) |
 | 了解系统结构 | [架构概览](architecture/overview.md) |
+| 查看开发里程碑和验收条件 | [平台演进路线图](architecture/roadmap.md) |
 | 检查安全边界 | [安全说明](security.md) |
 
 ## 推荐体验路径
@@ -34,6 +35,6 @@ AgentVerse 是跨境电商一站式工作台。首页用于通用对话，DataLa
 
 ## 文档边界
 
-本目录聚焦对外阅读体验，不包含项目管理信息、实现计划、AI 协作记录、历史重构日志或来源敏感的早期讨论。公开文档只描述当前代码、配置、脚本和本地 README 能确认的能力。
+使用指南介绍当前版本可用的能力。平台演进路线图单独标注面向贡献者的提案和验收条件。内部排期、私有实施计划、协作记录和历史重构日志保留在公开文档之外。
 
 如果你是二次开发或集成方，请优先阅读 `reference/` 和 `architecture/`；如果你只是试用产品，`overview.md`、`quick-start.md`、`capabilities.md` 和 `guides/` 已覆盖主要路径。
