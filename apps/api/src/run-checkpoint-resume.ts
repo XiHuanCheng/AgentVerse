@@ -42,6 +42,23 @@ export function resolveCheckpointResumeSeed(input: {
   };
 }
 
+/** A resumed attempt continues the same package lineage. It cannot select a branch checkpoint. */
+export function resolveSuspendedContext(store: MetadataStore, userId: string, runId: string, sessionId: string): ContextPackage {
+  const scope = { user_id: userId, run_id: runId };
+  const protocol = store.protocolStates.latestByRun(scope);
+  const snapshot = store.contextPackageSnapshots.latestByRun(scope);
+  if (!protocol || !snapshot || snapshot.session_id !== sessionId ||
+      snapshot.package_id !== protocol.context_package_id || snapshot.revision < protocol.context_package_revision) {
+    throw new Error(`MISSING_SUSPENDED_CONTEXT:${runId}`);
+  }
+  const context = parseContextPackage(snapshot.payload_json, snapshot.id);
+  if (context.resourceId !== userId || context.sessionId !== sessionId || context.runId !== runId ||
+      context.packageId !== snapshot.package_id || context.revision !== snapshot.revision) {
+    throw new Error(`INVALID_SUSPENDED_CONTEXT:${runId}`);
+  }
+  return context;
+}
+
 function checkpointIdFromRunInput(runInput: RunAgentInput): string | undefined {
   const forwardedProps = recordValue(runInput.forwardedProps);
   const state = recordValue(runInput.state);

@@ -1,6 +1,19 @@
 import type { BaseEvent, EventType } from "@ag-ui/core";
 export type * from "./platform-ops.js";
 
+export type MarketingJob<TDraft = Record<string, unknown>> = {
+  jobId: string;
+  draft: TDraft;
+  status: "queued" | "running" | "completed" | "failed" | "canceled";
+  createdAt: string;
+  attempt: number;
+  history?: { event: string; at: string }[];
+  reviewed: boolean;
+  artifactId?: string;
+  artifactUrl?: string;
+  error?: string;
+};
+
 export type ApiResult<T> = {
   success: boolean;
   data?: T;

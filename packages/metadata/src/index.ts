@@ -3,7 +3,7 @@ import type { ArtifactSummary, ArtifactType, RunEventEnvelope } from "@datafound
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue, type SQLInputValue } from "node:sqlite";
 
 import {
   ConfigJobRepository,
@@ -13,6 +13,22 @@ import {
 } from "./config-store.js";
 
 export * from "./config-store.js";
+export { posterSchema } from "./poster-schema.js";
+export { createPostgresMetadataStore } from "./postgres.js";
+export { installPostgres, schemaName } from "./postgres-schema.js";
+
+type SqlRow = Record<string,SQLOutputValue>;
+export interface MetadataDatabase {
+  readonly dialect?: "postgres";
+  allAsync?(sql:string, values:SQLInputValue[]):Promise<SqlRow[]>;
+  prepare(sql:string): {
+    get(...values:SQLInputValue[]):SqlRow | undefined;
+    all(...values:SQLInputValue[]):SqlRow[];
+    run(...values:SQLInputValue[]):{changes:number|bigint};
+  };
+  exec(sql:string):void;
+  close():void;
+}
 
 export type UserRecord = {
   id: string;
@@ -152,6 +168,9 @@ export type RunIntentBindingRecord = {
 };
 
 export type RunRecord = {
+  version: number;
+  lease_token?: string;
+  lease_until_ms?: number;
   id: string;
   user_id: string;
   session_id: string;
@@ -452,7 +471,10 @@ export type CreateSessionBranchInput = {
   fork_message_end_position: number;
 };
 
+export type RunLease = { token: string; untilMs: number };
+
 export type CreateRunInput = {
+  lease?: RunLease;
   user_id: string;
   id: string;
   session_id: string;
@@ -701,7 +723,7 @@ export class MetadataStore {
   readonly workspaceMemberships: WorkspaceMembershipRepository;
   readonly workspaces: WorkspaceRepository;
 
-  constructor(readonly db: DatabaseSync, secretMasterKey?: string) {
+  constructor(readonly db: MetadataDatabase, secretMasterKey?: string) {
     this.users = new UserRepository(db);
     this.userPasswordCredentials = new UserPasswordCredentialRepository(db);
     this.authSessions = new AuthSessionRepository(db);
@@ -740,7 +762,7 @@ export class MetadataStore {
 }
 
 export class InteractionRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   request(input: {
     id: string;
@@ -877,7 +899,7 @@ export class InteractionRepository {
 }
 
 export class UserRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   createPasswordUser(input: { id: string; email: string; display_name?: string }): UserRecord {
     const now = new Date().toISOString();
@@ -933,7 +955,7 @@ export class UserRepository {
 }
 
 export class UserPasswordCredentialRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   set(input: { user_id: string; password_hash: string; password_hash_params: string }): UserPasswordCredentialRecord {
     const now = new Date().toISOString();
@@ -964,7 +986,7 @@ export class UserPasswordCredentialRepository {
 }
 
 export class AuthSessionRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: {
     id: string;
@@ -1060,7 +1082,7 @@ export class AuthSessionRepository {
 }
 
 export class AuthTokenRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: {
     id: string;
@@ -1101,7 +1123,7 @@ export class AuthTokenRepository {
 }
 
 export class WorkspaceRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   createPersonal(input: { id: string; owner_user_id: string; name: string }): WorkspaceRecord {
     const now = new Date().toISOString();
@@ -1131,7 +1153,7 @@ export class WorkspaceRepository {
 }
 
 export class WorkspaceMembershipRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   upsertOwner(input: { workspace_id: string; user_id: string }): WorkspaceMembershipRecord {
     const now = new Date().toISOString();
@@ -1155,7 +1177,7 @@ export class WorkspaceMembershipRepository {
 }
 
 export class AuthAuditEventRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   append(input: {
     id: string;
@@ -1194,7 +1216,7 @@ export class AuthAuditEventRepository {
 }
 
 export class SessionRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateSessionInput): SessionRecord {
     const now = new Date().toISOString();
@@ -1244,36 +1266,26 @@ export class SessionRepository {
     );
   }
 
-  list(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }): SessionRecord[] {
+  private page(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }) {
     const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
-    const kind = input.session_kind ?? "datalab";
-    if (input.cursor) {
-      const cursor = decodeSessionCursor(input.cursor);
-      if (cursor) {
-        return this.db
-          .prepare(`
-            SELECT * FROM sessions
-            WHERE user_id = ? AND session_kind = ?
-              AND (
-                COALESCE(last_message_at, updated_at) < ?
-                OR (COALESCE(last_message_at, updated_at) = ? AND id < ?)
-              )
-            ORDER BY COALESCE(last_message_at, updated_at) DESC, id DESC
-            LIMIT ?
-          `)
-          .all(input.user_id, kind, cursor.sort_at, cursor.sort_at, cursor.id, limit)
-          .map(mapRequiredSessionRow);
-      }
-    }
-    return this.db
-      .prepare(`
-        SELECT * FROM sessions
-        WHERE user_id = ? AND session_kind = ?
-        ORDER BY COALESCE(last_message_at, updated_at) DESC, id DESC
-        LIMIT ?
-      `)
-      .all(input.user_id, kind, limit)
-      .map(mapRequiredSessionRow);
+    const cursor = input.cursor ? decodeSessionCursor(input.cursor) : undefined;
+    const clause = cursor ? "AND (COALESCE(last_message_at, updated_at), id) < (?, ?)" : "";
+    const sql = `SELECT * FROM sessions WHERE user_id = ? AND session_kind = ? ${clause}
+      ORDER BY COALESCE(last_message_at, updated_at) DESC, id DESC LIMIT ?`;
+    const args = [input.user_id, input.session_kind ?? "datalab",
+      ...(cursor ? [cursor.sort_at,cursor.id] : []), limit];
+    return {sql,args};
+  }
+
+  list(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }): SessionRecord[] {
+    const {sql,args} = this.page(input);
+    return this.db.prepare(sql).all(...args).map(mapRequiredSessionRow);
+  }
+
+  async listAsync(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }): Promise<SessionRecord[]> {
+    if (!this.db.allAsync) return this.list(input);
+    const {sql,args} = this.page(input);
+    return (await this.db.allAsync(sql,args)).map(mapRequiredSessionRow);
   }
 
   touchLastMessage(input: { last_message_at?: string; session_id: string; user_id: string }): SessionRecord {
@@ -1490,7 +1502,7 @@ export class SessionRepository {
   }
 }
 
-function collectDescendantSessionIds(db: DatabaseSync, userId: string, sessionId: string): string[] {
+function collectDescendantSessionIds(db: MetadataDatabase, userId: string, sessionId: string): string[] {
   const ordered: string[] = [];
   const seen = new Set<string>();
   const stack = [sessionId];
@@ -1519,7 +1531,7 @@ function collectDescendantSessionIds(db: DatabaseSync, userId: string, sessionId
 }
 
 export class SessionBranchRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateSessionBranchInput): SessionBranchRecord {
     const createdAt = new Date().toISOString();
@@ -1595,7 +1607,7 @@ export class SessionBranchRepository {
 }
 
 export class SessionIntentRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   /** Compatibility wrapper for callers that replace the current task outright. */
   upsert(input: {
@@ -1756,7 +1768,7 @@ export class SessionIntentRepository {
 }
 
 export class DataSourceRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateDataSourceInput): DataSourceRecord {
     const now = new Date().toISOString();
@@ -1860,8 +1872,17 @@ export class DataSourceRepository {
   }
 }
 
+const transitions: Record<RunRecord["status"], readonly RunRecord["status"][]> = {
+  queued: ["running", "canceled"],
+  running: ["suspended", "completed", "failed", "canceled"],
+  suspended: ["running", "canceled"],
+  completed: [],
+  failed: [],
+  canceled: []
+};
+
 export class RunRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateRunInput): RunRecord {
     const result = this.claim(input);
@@ -1881,9 +1902,9 @@ export class RunRepository {
         `
         INSERT INTO runs (
           id, user_id, session_id, parent_run_id, request_fingerprint, status, user_input,
-          model_provider, model_name, datasource_id, collection_id, started_at
+          model_provider, model_name, datasource_id, collection_id, started_at, lease_token, lease_until_ms
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, id) DO NOTHING
       `
       )
@@ -1899,7 +1920,9 @@ export class RunRepository {
         input.model_name ?? null,
         input.datasource_id ?? null,
         input.collection_id ?? null,
-        now
+        now,
+        input.lease?.token ?? null,
+        input.lease?.untilMs ?? null
       );
 
     return {
@@ -1965,30 +1988,89 @@ export class RunRepository {
     return run;
   }
 
+  /** Serialize the ownership check, interaction write and ordered event append. Never await inside. */
+  transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      if (result instanceof Promise) throw new Error("ASYNC_RUN_TRANSACTION");
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  expired(nowMs: number): RunRecord[] {
+    return this.db.prepare(`
+      SELECT * FROM runs
+      WHERE status IN ('queued','running') AND (lease_until_ms IS NULL OR lease_until_ms <= ?)
+      ORDER BY started_at LIMIT 500
+    `).all(nowMs).map(mapRunRow).filter((run): run is RunRecord => Boolean(run));
+  }
+
+  owns(run: RunRecord, nowMs: number): boolean {
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM runs WHERE user_id = ? AND id = ? AND version = ? AND status = 'running'
+      AND lease_token = ? AND lease_until_ms > ?
+    `).get(run.user_id, run.id, run.version, run.lease_token ?? null, nowMs));
+  }
+
+  renew(run: RunRecord, nowMs: number, untilMs: number): boolean {
+    return this.db.prepare(`
+      UPDATE runs SET lease_until_ms = ?
+      WHERE user_id = ? AND id = ? AND version = ? AND status = 'running'
+      AND lease_token = ? AND lease_until_ms > ?
+    `).run(untilMs, run.user_id, run.id, run.version, run.lease_token ?? null, nowMs).changes === 1;
+  }
+
+  /** Control requests may cancel a live owner. Reapers must re-check expiry under the write lock. */
+  compareAndSet(input: {
+    expected: RunRecord;
+    status: RunRecord["status"];
+    error_message?: string | undefined;
+    lease?: RunLease;
+    mode?: "owner" | "cancel" | "reclaim";
+  }): boolean {
+    const { expected, status, lease, mode = "owner" } = input;
+    if (!transitions[expected.status].includes(status) || (mode !== "owner" && status !== "canceled")) {
+      return false;
+    }
+    const now = Date.now();
+    const finishedAt = transitions[status].length === 0 ? new Date(now).toISOString() : null;
+    return this.db.prepare(`
+      UPDATE runs SET status = ?, finished_at = ?, error_message = ?, version = version + 1,
+                      lease_token = ?, lease_until_ms = ?
+      WHERE user_id = ? AND id = ? AND status = ? AND version = ? AND lease_token IS NOT DISTINCT FROM ?
+        AND (? = 'cancel'
+             OR (? = 'reclaim' AND (lease_until_ms IS NULL OR lease_until_ms <= ?))
+             OR (? = 'owner' AND (lease_token IS NULL OR lease_until_ms > ?)))
+    `).run(
+      status, finishedAt, input.error_message ?? null, lease?.token ?? null, lease?.untilMs ?? null,
+      expected.user_id, expected.id, expected.status, expected.version, expected.lease_token ?? null,
+      mode, mode, now, mode, now
+    ).changes === 1;
+  }
+
+  /** Low-level compatibility for unleased fixtures. Executions always use RunLifecycle. */
   updateStatus(input: {
     user_id: string;
     run_id: string;
     status: RunRecord["status"];
     error_message?: string;
   }): RunRecord {
-    const finishedAt = ["completed", "failed", "canceled"].includes(input.status) ? new Date().toISOString() : null;
-
-    this.db
-      .prepare(
-        `
-        UPDATE runs
-        SET status = ?, finished_at = ?, error_message = ?
-        WHERE user_id = ? AND id = ?
-      `
-      )
-      .run(input.status, finishedAt, input.error_message ?? null, input.user_id, input.run_id);
-
-    return this.get({ user_id: input.user_id, run_id: input.run_id });
+    const current = this.get(input);
+    if (current.status === input.status) return current;
+    if (current.lease_token || !this.compareAndSet({ expected: current, status: input.status, error_message: input.error_message })) {
+      throw new Error(`RUN_TRANSITION_REJECTED:${input.run_id}:${current.status}:${input.status}`);
+    }
+    return this.get(input);
   }
 }
 
 export class RunEventRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   append(input: WriteRunEventInput): RunEventRecord {
     const protocolEventId = protocolEventIdFromBaseEvent(input.event);
@@ -2072,7 +2154,7 @@ const protocolEventIdFromBaseEvent = (event: BaseEvent): string | undefined => {
 };
 
 export class ConversationMessageRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   append(input: CreateConversationMessageInput): ConversationMessageRecord {
     const createdAt = new Date().toISOString();
@@ -2299,7 +2381,7 @@ export class ConversationMessageRepository {
 }
 
 export class ConversationSummaryRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateConversationSummaryInput): ConversationSummaryRecord {
     const createdAt = new Date().toISOString();
@@ -2400,7 +2482,7 @@ export class ConversationSummaryRepository {
 }
 
 export class LongTermMemoryRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   upsert(input: CreateLongTermMemoryInput): LongTermMemoryRecord {
     const now = new Date().toISOString();
@@ -2527,7 +2609,7 @@ export class LongTermMemoryRepository {
 }
 
 export class ContextPackageSnapshotRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateContextPackageSnapshotInput): ContextPackageSnapshotRecord {
     const createdAt = new Date().toISOString();
@@ -2605,7 +2687,7 @@ export class ContextPackageSnapshotRepository {
 }
 
 export class ProtocolStateSnapshotRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   compareAndSet(input: CompareAndSetProtocolStateInput): ProtocolStateSnapshotRecord {
     const state = requireProtocolStateFields(input.state);
@@ -2694,10 +2776,12 @@ export class ProtocolStateSnapshotRepository {
 
   compareAndSetWithEvents(
     input: CompareAndSetProtocolStateInput,
-    events: unknown[]
+    events: unknown[],
+    assertOwner?: () => void
   ): ProtocolStateSnapshotRecord {
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      assertOwner?.();
       const state = this.compareAndSetWithEventsWithinTransaction(input, events);
       this.db.exec("COMMIT");
       return state;
@@ -2716,12 +2800,13 @@ export class ProtocolStateSnapshotRepository {
     return state;
   }
 
-  transitionSegment(input: TransitionProtocolSegmentInput): {
+  transitionSegment(input: TransitionProtocolSegmentInput, assertOwner?: () => void): {
     current: ProtocolStateSnapshotRecord;
     next: ProtocolStateSnapshotRecord;
   } {
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      assertOwner?.();
       const current = this.compareAndSet({ user_id: input.user_id, ...input.current });
       const next = this.compareAndSet({ user_id: input.user_id, ...input.next });
       this.appendEvents(input.user_id, input.events ?? []);
@@ -2850,7 +2935,7 @@ export class ProtocolStateSnapshotRepository {
 }
 
 export class CheckpointRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateCheckpointInput): CheckpointRecord {
     const createdAt = new Date().toISOString();
@@ -2951,7 +3036,7 @@ export class CheckpointRepository {
 }
 
 export class TraceSectionRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   upsert(input: UpsertTraceSectionInput): TraceSectionRecord {
     const now = new Date().toISOString();
@@ -3026,7 +3111,7 @@ export class TraceSectionRepository {
 }
 
 export class ArtifactRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateArtifactInput): ArtifactRecord {
     const createdAt = new Date().toISOString();
@@ -3143,7 +3228,7 @@ export class ArtifactRepository {
 }
 
 export class ArtifactVersionRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateArtifactVersionInput): ArtifactVersionRecord {
     const createdAt = new Date().toISOString();
@@ -3194,7 +3279,7 @@ export class ArtifactVersionRepository {
 }
 
 export class FileAssetRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateFileAssetInput): FileAssetRecord {
     const createdAt = new Date().toISOString();
@@ -3263,7 +3348,7 @@ export class FileAssetRepository {
 }
 
 export class FileAssetRefRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateFileAssetRefInput): FileAssetRefRecord {
     const createdAt = new Date().toISOString();
@@ -3406,7 +3491,7 @@ export class FileAssetRefRepository {
 }
 
 export class SqlAuditLogRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateSqlAuditLogInput): SqlAuditLogRecord {
     const createdAt = new Date().toISOString();
@@ -3467,7 +3552,7 @@ export class SqlAuditLogRepository {
 }
 
 export class QueryHistoryRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   create(input: CreateQueryHistoryInput): QueryHistoryRecord {
     const now = new Date().toISOString();
@@ -3574,10 +3659,12 @@ export class RunEventWriter {
 }
 
 export const createMetadataStore = (options: MetadataStoreOptions = {}): MetadataStore => {
-  const databasePath = resolve(options.database_path ?? "storage/metadata/workbench.sqlite");
+  const databasePath = options.database_path === ":memory:" ? ":memory:" :
+    resolve(options.database_path ?? "storage/metadata/workbench.sqlite");
   mkdirSync(dirname(databasePath), { recursive: true });
 
   const db = new DatabaseSync(databasePath);
+  db.exec("PRAGMA busy_timeout = 5000");
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
   runMigrations(db);
@@ -4135,6 +4222,13 @@ const runMigrations = (db: DatabaseSync): void => {
     }
     db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_user_kind_recent
       ON sessions(user_id, session_kind, COALESCE(last_message_at, updated_at) DESC, id DESC)`);
+  });
+  runSchemaMigration(db, "0020_run_execution_leases", "Fence run writes by version and lease", () => {
+    ensureColumn(db, "runs", "version", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn(db, "runs", "lease_token", "TEXT");
+    ensureColumn(db, "runs", "lease_until_ms", "INTEGER");
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_active_run_lease ON runs(lease_until_ms)
+      WHERE status IN ('queued','running')`);
   });
 };
 
@@ -5113,6 +5207,9 @@ const mapRunRow = (row: unknown): Optional<RunRecord> => {
     ...(parentRunId ? { parent_run_id: parentRunId } : {}),
     ...(requestFingerprint ? { request_fingerprint: requestFingerprint } : {}),
     status: requiredString(row, "status") as RunRecord["status"],
+    version: requiredNumber(row, "version"),
+    ...(typeof row.lease_token === "string" ? { lease_token: row.lease_token } : {}),
+    ...(typeof row.lease_until_ms === "number" ? { lease_until_ms: row.lease_until_ms } : {}),
     user_input: requiredString(row, "user_input"),
     ...(modelProvider ? { model_provider: modelProvider } : {}),
     ...(modelName ? { model_name: modelName } : {}),

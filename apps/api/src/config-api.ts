@@ -1,8 +1,5 @@
 import {
-  createErrorResult,
-  createSuccessResult,
   type ApiResult,
-  type AppErrorCode,
   type EvidenceKind,
   type EvidenceRef
 } from "@datafoundry/contracts";
@@ -69,6 +66,7 @@ import {
   modelProfileTestSuccessReason
 } from "./model-profile-test.js";
 import { handleCapabilitiesRequest } from "./routes/capabilities.js";
+import { fail, methodNotAllowed, ok } from "./routes/results.js";
 import type { ConfigApiContext, ConfigApiResponse } from "./routes/types.js";
 import {
   connectPolicyMcpClient,
@@ -87,25 +85,16 @@ import { buildSessionTraceDag } from "./trace-dag.js";
 import { readMultipartFiles, readMultipartUpload } from "./upload-parser.js";
 import { knowledgeDocumentTextFromFile } from "./knowledge-document-text.js";
 import { resolveLiveSessionActiveRun } from "./stale-active-runs.js";
+import { RunLifecycle } from "./run-lifecycle.js";
 import { getXhsDiscoveryConfig, saveXhsDiscoveryConfig, searchXhsDiscovery } from "./xhs-discovery.js";
 import { runXhsAssistance } from "./xhs-model-assist.js";
 import { advanceMockOperations, getMockOperations, isMockOperationsAction } from "./xhs-mock-operations.js";
 import { ShopReviewDataError } from "./shop-review-data.js";
 import {
-  advanceShopReviewDemo,
-  getShopReviewDemo,
-  parseShopReviewDemoCommand,
-  SHOP_REVIEW_DEMO_KIND,
-  ShopReviewDemoError
-} from "./shop-review-demo.js";
-import {
-  advancePlatformOps,
-  getPlatformOps,
-  getPlatformOpsIndex,
-  parseOpsCommand,
-  PlatformOpsError,
-  queryPlatformOps
-} from "./platform-ops.js";
+  dataLabHistory,
+  dataLabSessionRoute,
+  platformOpsQuery
+} from "./modules/datalab/index.js";
 import { isMessageVote, listMessageFeedback, setMessageFeedback } from "./message-feedback.js";
 import {
   advanceShopReview,
@@ -115,6 +104,8 @@ import {
   readShopReviewImport,
   recordXhsRectification
 } from "./shop-review-workflow.js";
+
+import { marketingRoute } from "./modules/marketing/index.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const DEFAULT_WORKSPACE_ID = "default";
@@ -202,12 +193,15 @@ const routeConfigRequest = async (
   const segments = pathname.slice("/api/v1/".length).split("/").filter(Boolean);
   const root = segments[0] ?? "";
 
+  if (root === "marketing") {
+    return marketingRoute(request, segments.slice(1), context, readJsonBody);
+  }
+
   if (root === "me") {
     return handleMeRequest(request, context);
   }
   if (pathname === "/api/v1/platform-ops/query") {
-    if (request.method !== "POST") return methodNotAllowed();
-    return ok(queryPlatformOps(context.metadataStore, context, await readJsonBody(request)));
+    return platformOpsQuery(request, context, readJsonBody);
   }
   if (pathname === "/api/v1/xhs-workbench") {
     return handleXhsWorkbenchRequest(request, context);
@@ -953,29 +947,24 @@ const handleSessionRequest = async (
     if (kind !== "general" && kind !== "datalab") {
       return fail(400, "BAD_REQUEST", "Unknown session kind.");
     }
-    const records = context.metadataStore.sessions.list({
+    const records = await context.metadataStore.sessions.listAsync({
       user_id: context.userId,
       session_kind: kind,
       limit,
       ...(cursor ? { cursor } : {})
     });
-    const demoSessions = new Set(kind === "general" ? [] : context.metadataStore.configResources.list({
-      kind: SHOP_REVIEW_DEMO_KIND, user_id: context.userId, workspace_id: context.workspaceId
-    }).map(({ id }) => id));
-    const ops = getPlatformOpsIndex(context.metadataStore, context, records.map(session => session.id));
+    const history = dataLabHistory(context, kind, records.map(session => session.id));
     return ok({
-      sessions: records.filter(session => ops.get(session.id) !== "other").map((session) => ({
+      sessions: records.filter(session => history.visible(session.id)).map((session) => ({
         ...sessionListDto(
           session,
           resolveLiveSessionActiveRun({
             metadataStore: context.metadataStore,
-            runCancelRegistry: context.runCancelRegistry,
             userId: context.userId,
             sessionId: session.id
           })
         ),
-        ...(demoSessions.has(session.id) ? { taskTemplate: "shop-review-demo" } : {}),
-        ...(ops.has(session.id) ? { taskTemplate: "platform-ops-demo" } : {})
+        ...history.template(session.id)
       })),
       ...(records.length === limit ? { nextCursor: encodeSessionCursor(records.at(-1) as SessionRecord) } : {})
     });
@@ -983,17 +972,12 @@ const handleSessionRequest = async (
   if (!sessionId) {
     return fail(400, "BAD_REQUEST", "Session id is required.");
   }
-  const opsOwner = getPlatformOpsIndex(context.metadataStore, context, [sessionId]).get(sessionId);
-  if (opsOwner === "other") return fail(404, "RESOURCE_NOT_FOUND", "Session not found.");
-  if (action === "shop-review-demo" || action === "shop-review" || action === "mock-operations" || action === "platform-ops-demo") {
-    if (opsOwner && action !== "platform-ops-demo") {
-      return fail(409, "CONFLICT", "请在普通数据任务中使用此功能。");
-    }
-    const existing = context.metadataStore.sessions.find({ user_id: context.userId, session_id: sessionId });
-    if ((existing?.session_kind ?? newSessionKind(sessionId, undefined)) === "general") {
-      return fail(409, "CONFLICT", "Open a DataLab session to use this workflow.");
-    }
-  }
+  const dataLab = dataLabSessionRoute(request, context, segments, {
+    readBody: readJsonBody,
+    transaction: operation => withConfigTransaction(context.metadataStore, operation),
+    resolveModel: profileId => resolveDemoModel(context, profileId)
+  });
+  if (dataLab) return dataLab;
   if (action === "message-feedback" && segments.length === 2) {
     const scope = { sessionId, userId: context.userId, workspaceId: context.workspaceId };
     if (request.method === "GET") return ok({ feedback: listMessageFeedback(context.metadataStore, scope) });
@@ -1034,37 +1018,6 @@ const handleSessionRequest = async (
       return "conflict" in result ? fail(409, "CONFLICT", result.conflict) : ok(result);
     } catch (error) {
       if (error instanceof ShopReviewDataError) return fail(400, "BAD_REQUEST", error.message);
-      throw error;
-    }
-  }
-  if ((action === "shop-review-demo" || action === "platform-ops-demo") && segments.length === 2) {
-    const { metadataStore, userId, workspaceId } = context;
-    const scope = { sessionId, userId, workspaceId };
-    if (request.method === "GET") {
-      return ok({ state: action === "platform-ops-demo"
-        ? getPlatformOps(metadataStore, scope) : getShopReviewDemo(metadataStore, scope) });
-    }
-    if (request.method !== "POST") return methodNotAllowed();
-    try {
-      const body = await readJsonBody(request);
-      const input = {
-        metadata: metadataStore,
-        scope,
-        transaction: <T>(operation: () => T) => withConfigTransaction(metadataStore, operation),
-        resolveModel: (profileId?: string) => resolveDemoModel(context, profileId)
-      };
-      const state = action === "platform-ops-demo"
-        ? await advancePlatformOps({ ...input, command: parseOpsCommand(body) })
-        : await advanceShopReviewDemo({ ...input, command: parseShopReviewDemoCommand(body) });
-      return ok({ state });
-    } catch (error) {
-      if (error instanceof ShopReviewDemoError) {
-        const code = error.status === 400 ? "BAD_REQUEST" : error.status === 409 ? "CONFLICT" : "INTERNAL_ERROR";
-        return fail(error.status, code, error.message);
-      }
-      if (messageOf(error).startsWith("PROVIDER_CONFIG_MISSING:")) {
-        return fail(400, "PROVIDER_CONFIG_MISSING", "请选择或配置当前工作区中支持工具调用的模型。");
-      }
       throw error;
     }
   }
@@ -1231,7 +1184,6 @@ const handleSessionRequest = async (
 
   const activeRun = resolveLiveSessionActiveRun({
     metadataStore: context.metadataStore,
-    runCancelRegistry: context.runCancelRegistry,
     userId: context.userId,
     sessionId
   });
@@ -2472,24 +2424,18 @@ const handleRunRequest = async (
   }
   const body = await readJsonBody(request);
   const reason = stringValue(body.reason);
-  const result = context.runCancelRegistry.cancel({
-    userId: context.userId,
-    runId: id,
-    ...(reason ? { reason } : {})
-  });
-  if (result.canceled) {
-    return ok({ canceled: true, runId: result.runId, sessionId: result.sessionId });
-  }
   const run = context.metadataStore.runs.find({ user_id: context.userId, run_id: id });
-  if (run && (run.status === "queued" || run.status === "running" || run.status === "suspended")) {
-    context.metadataStore.runs.updateStatus({
-      user_id: context.userId,
-      run_id: id,
-      status: "canceled"
-    });
-    return ok({ canceled: true, runId: id, persistedOnly: true });
-  }
-  return ok({ canceled: false, reason: result.reason, runId: id }, 404);
+  if (!run) return fail(404, "RESOURCE_NOT_FOUND", "Run not found.");
+  if (run.status === "canceled") return ok({ canceled: true, runId: id, sessionId: run.session_id });
+  const canceled = RunLifecycle.cancel(context.metadataStore, run, reason ?? "RUN_CANCELLED");
+  if (!canceled.length) return ok({ canceled: false, reason: "not_active", runId: id }, 409);
+
+  // Durable cancellation wins first. The local handle accelerates interruption, and
+  // remote owners observe the same change on their next lease renewal.
+  const local = context.runCancelRegistry.cancel({
+    userId: context.userId, runId: id, ...(reason ? { reason } : {})
+  });
+  return ok({ canceled: true, runId: id, sessionId: run.session_id, persistedOnly: !local.canceled });
 };
 
 const handleQueryHistoryRequest = async (
@@ -4469,10 +4415,6 @@ const handleSkillSelectionPreview = async (
 };
 
 const errorResponse = (error: unknown): ConfigApiResponse => {
-  if (error instanceof PlatformOpsError) {
-    const code = error.status === 400 ? "BAD_REQUEST" : error.status === 409 ? "CONFLICT" : "INTERNAL_ERROR";
-    return fail(error.status, code, error.message);
-  }
   const message = messageOf(error);
   if (message.startsWith("REVISION_CONFLICT")) {
     return fail(409, "REVISION_CONFLICT", message);
@@ -4534,12 +4476,6 @@ const errorResponse = (error: unknown): ConfigApiResponse => {
   return fail(500, "INTERNAL_ERROR", message);
 };
 
-const ok = (data: unknown, status = 200): ConfigApiResponse => ({ body: createSuccessResult(data), status });
-const fail = (status: number, code: AppErrorCode, message: string): ConfigApiResponse => ({
-  body: createErrorResult(code, message),
-  status
-});
-const methodNotAllowed = (): ConfigApiResponse => fail(405, "BAD_REQUEST", "Method not allowed.");
 const messageOf = (value: unknown): string => value instanceof Error ? value.message : String(value);
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const recordValue = (value: unknown): Record<string, unknown> | undefined => isRecord(value) ? value : undefined;

@@ -1,6 +1,8 @@
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { type MetadataStore, type RunEventWriter } from "@datafoundry/metadata";
 
+import type { ContextPackage } from "@datafoundry/agent-runtime";
+import { resolveSuspendedContext } from "./run-checkpoint-resume.js";
 import type { InteractionResume } from "./interaction-runtime-adapter.js";
 import {
   createRunRequestFingerprint,
@@ -8,8 +10,7 @@ import {
   validateParentRun
 } from "./run-identity.js";
 import type { EffectiveRunConfig } from "./run-input.js";
-import type { RunCancelRegistry } from "./run-cancel-registry.js";
-import { resolveLiveSessionActiveRun } from "./stale-active-runs.js";
+import { RunLifecycle } from "./run-lifecycle.js";
 
 export type RunIdentityResolution =
   | {
@@ -18,6 +19,8 @@ export type RunIdentityResolution =
     }
   | {
       kind: "active";
+      execution: RunLifecycle;
+      suspendedContext?: ContextPackage;
       isResume: boolean;
       selectedDatasourceId?: string;
     };
@@ -27,7 +30,6 @@ type ResolveRunIdentityInput = {
   interactionResume?: InteractionResume | undefined;
   metadataStore: MetadataStore;
   modelName: string;
-  runCancelRegistry: RunCancelRegistry;
   runEventWriter: RunEventWriter;
   runInput: RunAgentInput;
   userId: string;
@@ -49,6 +51,7 @@ export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityR
     : input.effectiveRunConfig.activeDatasourceId;
   const isResume = resume !== undefined && existingRun?.status === "suspended";
 
+  if (resume && !existingRun) throw new Error(`INTERACTION_NOT_RESUMABLE:${runId}`);
   if (existingRun && !isResume) {
     if (resume) {
       const interaction = input.metadataStore.interactions.getByToolCall({
@@ -71,42 +74,17 @@ export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityR
     };
   }
 
-  const activeSessionRun = resolveLiveSessionActiveRun({
-    metadataStore: input.metadataStore,
-    runCancelRegistry: input.runCancelRegistry,
-    userId: input.userId,
-    sessionId,
-    excludeRunId: runId
-  });
-
-  if (activeSessionRun) {
-    throw new Error(`RUN_ALREADY_ACTIVE:${activeSessionRun.id}`);
-  }
-
-  if (isResume) {
-    if (!resume) {
-      throw new Error(`INTERACTION_RESUME_REQUIRED:${runId}`);
+  let execution: RunLifecycle;
+  let suspendedContext: ContextPackage | undefined;
+  if (isResume && resume && existingRun) {
+    if (existingRun.session_id !== sessionId) throw new Error(`RUN_SESSION_MISMATCH:${runId}`);
+    if (resume.response !== false) {
+      suspendedContext = resolveSuspendedContext(input.metadataStore, input.userId, runId, sessionId);
     }
-    if (existingRun?.session_id !== sessionId) {
-      throw new Error(`RUN_SESSION_MISMATCH:${runId}`);
+    execution = RunLifecycle.resume(input.metadataStore, existingRun, resume);
+    if (execution.attempt.status === "canceled") {
+      return { kind: "replay", events: execution.started.map(envelope => envelope.event) };
     }
-    const interaction = input.metadataStore.interactions.getByToolCall({
-      user_id: input.userId,
-      run_id: runId,
-      tool_call_id: resume.interrupt.toolCallId
-    });
-    if (
-      interaction.session_id !== sessionId
-      || interaction.tool_name !== resume.interrupt.toolName
-      || interaction.status !== "pending"
-    ) {
-      throw new Error(`INTERACTION_IDENTITY_MISMATCH:${resume.interrupt.toolCallId}`);
-    }
-    input.metadataStore.runs.updateStatus({
-      user_id: input.userId,
-      run_id: runId,
-      status: "running"
-    });
   } else {
     validateParentRun({
       metadataStore: input.metadataStore,
@@ -126,24 +104,22 @@ export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityR
       session_kind: input.effectiveRunConfig.sessionKind ?? "datalab",
       ...(selectedDatasourceId ? { selected_datasource_id: selectedDatasourceId } : {})
     });
-    const claim = input.metadataStore.runs.claim({
+    execution = RunLifecycle.claim(input.metadataStore, {
       user_id: input.userId,
       id: runId,
       session_id: sessionId,
       ...(input.runInput.parentRunId ? { parent_run_id: input.runInput.parentRunId } : {}),
       request_fingerprint: requestFingerprint,
       user_input: input.userInput,
-      status: "running",
       model_name: input.modelName,
       ...(selectedDatasourceId ? { datasource_id: selectedDatasourceId } : {})
     });
-    if (!claim.created) {
-      throw new Error(`RUN_CLAIM_CONFLICT:${runId}`);
-    }
   }
 
   return {
     kind: "active",
+    execution,
+    ...(suspendedContext ? { suspendedContext } : {}),
     isResume,
     ...(selectedDatasourceId ? { selectedDatasourceId } : {})
   };

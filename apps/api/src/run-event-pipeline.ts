@@ -1,5 +1,6 @@
 import { EventType, type BaseEvent } from "@ag-ui/client";
-import type { RunEventWriter } from "@datafoundry/metadata";
+import type { RunEventEnvelope } from "@datafoundry/contracts";
+import type { RunLifecycle } from "./run-lifecycle.js";
 
 import type { ConversationMemoryEventObserver } from "./conversation-memory.js";
 import type { RunCheckpointProjector } from "./run-checkpoint-projector.js";
@@ -9,14 +10,11 @@ import type { ToolCallResultBridge } from "./tool-call-result-bridge.js";
 
 type RunEventPipelineInput = {
   checkpointProjector?: RunCheckpointProjector;
-  conversationMemoryObserver: ConversationMemoryEventObserver;
-  runEventWriter: RunEventWriter;
-  runId: string;
-  sessionId: string;
-  taskPlanProjector: TaskPlanProjector;
+  conversationMemoryObserver: Pick<ConversationMemoryEventObserver, "observe">;
+  execution: RunLifecycle;
+  taskPlanProjector: Pick<TaskPlanProjector, "observe">;
   traceSectionCoordinator?: TraceSectionCoordinator;
   toolCallResultBridge: ToolCallResultBridge;
-  userId: string;
   sink(event: BaseEvent): void;
 };
 
@@ -36,10 +34,6 @@ export class RunEventPipeline {
   }
 
   private emitObserved(event: BaseEvent, allowProjection: boolean): void {
-    if (isTerminalEvent(event)) {
-      this.input.toolCallResultBridge.flushPendingResults().forEach((payload) => this.deliver(payload));
-    }
-
     this.deliver(event);
     this.input.toolCallResultBridge.observe(event).forEach((payload) => this.deliver(payload));
 
@@ -70,18 +64,23 @@ export class RunEventPipeline {
         this.deliveredToolResults.add(toolCallId);
       }
     }
-    const envelope = this.input.runEventWriter.write({
-      user_id: this.input.userId,
-      run_id: this.input.runId,
-      session_id: this.input.sessionId,
-      event
-    });
+    const envelope = this.input.execution.appendEvent(event);
+    if (envelope) this.deliverCommitted(envelope);
+  }
+
+  flushPendingResults(): void {
+    this.input.toolCallResultBridge.flushPendingResults().forEach(payload => this.deliver(payload));
+  }
+
+  /** Lifecycle events were journaled with the status change. Never append them again. */
+  deliverCommitted(envelope: RunEventEnvelope): void {
+    const { event } = envelope;
     this.input.checkpointProjector?.observe(envelope);
-    this.input.traceSectionCoordinator?.observe(envelope);
+    // A canceled run must not launch another model request for a trace summary.
+    if (event.type !== EventType.RUN_FINISHED || event.status !== "cancelled") {
+      this.input.traceSectionCoordinator?.observe(envelope);
+    }
     this.input.conversationMemoryObserver.observe(event);
     this.input.sink(event);
   }
 }
-
-const isTerminalEvent = (event: BaseEvent): boolean =>
-  event.type === EventType.RUN_FINISHED || event.type === EventType.RUN_ERROR;

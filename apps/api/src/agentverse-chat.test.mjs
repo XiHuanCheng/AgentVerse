@@ -128,6 +128,13 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
     expect(recall).not.toHaveBeenCalled();
     expect(store).not.toHaveBeenCalled();
     expect(metadataStore.sessionIntents.resolveForSession({ user_id: userId, session_id: thread }).protocol_id).toBe("general-task");
+    const existing = { user_id: userId, run_id: "turn2" };
+    const completed = metadataStore.runs.get(existing);
+    const history = metadataStore.runEvents.listByRun(existing);
+    const rejected = await run(thread, "turn2", "new input", { activeLlmProfileId: "missing" });
+    expect(rejected.some(event => event.type === "RUN_ERROR")).toBe(true);
+    expect(metadataStore.runs.get(existing)).toEqual(completed);
+    expect(metadataStore.runEvents.listByRun(existing)).toEqual(history);
     const failed = await run("failed", "bad-model", "首次发送", { sessionKind: "general", activeLlmProfileId: "missing" });
     expect(failed.some((e) => e.type === "RUN_ERROR")).toBe(true);
     expect(await request("/failed/conversation")).toMatchObject({ sessionKind: "general", messages: [{ contentText: "首次发送" }] });
@@ -220,6 +227,7 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
       expect(metadataStore.runs.get(claim).status).toBe(status);
     }
     expect((await request("/old", undefined, "DELETE")).deleted).toBe(true);
+    metadataStore.runs.updateStatus({ ...claim, status: "running" });
     metadataStore.runs.updateStatus({ ...claim, status: "completed" });
     const deleted = await request("/" + thread, undefined, "DELETE");
     expect(deleted.deletedSessionIds.sort()).toEqual([thread, fork.session.id].sort());

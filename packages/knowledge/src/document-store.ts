@@ -82,6 +82,7 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
   }
 
   ensureDocumentFileAssetRefColumn(): void {
+    if (this.metadataStore.db.dialect === "postgres") return;
     const hasColumn = this.metadataStore.db.prepare("PRAGMA table_info(knowledge_documents)").all()
       .some((row) => isRecord(row) && row.name === "file_asset_ref_id");
     if (!hasColumn) {
@@ -110,6 +111,7 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
   }
 
   initializeSchema(): void {
+    if (this.metadataStore.db.dialect === "postgres") return;
     this.metadataStore.db.exec(`
       CREATE TABLE IF NOT EXISTS knowledge_documents (
         id TEXT PRIMARY KEY,
@@ -205,7 +207,13 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
     if (!terms) {
       return [];
     }
-    const rows = this.metadataStore.db.prepare(`
+    const rows = this.metadataStore.db.prepare(this.metadataStore.db.dialect === "postgres" ? `
+      SELECT id, document_id, filename, content, -ts_rank(to_tsvector('simple',content), q) AS rank
+      FROM knowledge_chunks, websearch_to_tsquery('simple', ?) AS q
+      WHERE to_tsvector('simple',content) @@ q AND user_id = ? AND collection_id = ?
+      ORDER BY rank ASC
+      LIMIT ?
+    ` : `
       SELECT id, document_id, filename, content, bm25(knowledge_chunks) AS rank
       FROM knowledge_chunks
       WHERE knowledge_chunks MATCH ? AND user_id = ? AND collection_id = ?

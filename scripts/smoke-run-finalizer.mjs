@@ -6,19 +6,18 @@ import { join } from "node:path";
 
 import { ConversationMemoryService } from "../apps/api/dist/conversation-memory.js";
 import { RunFinalizer } from "../apps/api/dist/run-finalizer.js";
+import { RunLifecycle } from "../apps/api/dist/run-lifecycle.js";
 import { createMetadataStore } from "../packages/metadata/dist/index.js";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "datafoundry-run-finalizer-"));
 
 
+const metadataStore = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+const { userId, workspaceId } = createVerifiedTestIdentity(metadataStore);
+const executions = new Map();
+
 try {
-  const metadataStore = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-const __testIdentity = createVerifiedTestIdentity(metadataStore);
-const userId = __testIdentity.userId;
-const workspaceId = __testIdentity.workspaceId;
-
-
   await runCanceledDraftScenario(metadataStore);
   await runCanceledEmptyDraftScenario(metadataStore);
   await runCompletionRequiresDecisionScenario(metadataStore);
@@ -26,6 +25,7 @@ const workspaceId = __testIdentity.workspaceId;
 
   console.log("Run finalizer smoke OK: canceled runs persist assistant drafts without completion memory.");
 } finally {
+  metadataStore.close();
   rmSync(root, { recursive: true, force: true });
 }
 
@@ -122,14 +122,13 @@ async function runCompletionRequiresDecisionScenario(metadataStore) {
 
 function createObservedRun(metadataStore, sessionId, runId, userInput) {
   metadataStore.sessions.create({ user_id: userId, id: sessionId, title: sessionId });
-  metadataStore.runs.create({
+  executions.set(runId, RunLifecycle.claim(metadataStore, {
     user_id: userId,
     id: runId,
     session_id: sessionId,
     request_fingerprint: `${runId}-fingerprint`,
     user_input: userInput,
-    status: "running",
-  });
+  }));
 
   const service = new ConversationMemoryService({
     repository: metadataStore.conversationMessages,
@@ -163,7 +162,9 @@ function createFinalizer(metadataStore, sessionId, runId, observer, emitted) {
     },
     flushDraftsMemory: () => observer.flushDrafts(),
     memoryExtractionTimeoutMs: 50,
-    metadataStore,
+    execution: executions.get(runId),
+    deliverCommitted: ({ event }) => emitted.push(event),
+    flushPendingResults: () => {},
     runId,
     sessionDir: join(root, "sessions", sessionId),
     sessionId,

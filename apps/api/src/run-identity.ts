@@ -1,4 +1,4 @@
-import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
+import { EventType, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
 import { type MetadataStore, type RunEventWriter, type RunRecord } from "@datafoundry/metadata";
 import { createHash } from "node:crypto";
 import {
@@ -41,7 +41,15 @@ export const resolveExistingRun = ({
     throw new Error(`RUN_REPLAY_UNAVAILABLE: ${existingRun.id}`);
   }
 
-  return replayedEvents.map((envelope) => envelope.event);
+  // The journal spans several attempts. The transport-only finish emitted at
+  // suspension is deliberately absent, so replay one complete stream at a time.
+  let start = replayedEvents.length - 1;
+  while (start > 0 && replayedEvents[start]?.event.type !== EventType.RUN_STARTED) start--;
+  const events = replayedEvents.slice(start).map(envelope => envelope.event);
+  if (existingRun.status === "suspended") {
+    events.push({ type: EventType.RUN_FINISHED, timestamp: Date.now() });
+  }
+  return events;
 };
 
 export type ValidateParentRunInput = {

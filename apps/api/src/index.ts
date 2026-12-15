@@ -4,12 +4,24 @@ import { fileURLToPath } from "node:url";
 
 import { loadApiConfig } from "./config.js";
 import { createServer } from "./server.js";
+import { startTracing } from "./telemetry.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 loadDotenv({ path: resolve(repoRoot, ".env") });
 
 const config = loadApiConfig();
+const traces = await startTracing();
 const server = await createServer();
+
+function stop() {
+  const timeout = setTimeout(() => process.exit(1), 25_000).unref();
+  server.close(async () => {
+    await traces?.shutdown();
+    clearTimeout(timeout);
+  });
+}
+process.once("SIGTERM", stop);
+process.once("SIGINT", stop);
 
 try {
   await new Promise<void>((resolve, reject) => {

@@ -30,6 +30,15 @@ export class ContextRunState {
     return this.recordedPlans;
   }
 
+  /** Continue a persisted run, keeping the protocol package ID and monotonic revisions. */
+  restore(contextPackage: ContextPackage): void {
+    if (contextPackage.runId !== this.identity.runId || contextPackage.sessionId !== this.identity.sessionId
+      || contextPackage.resourceId !== this.identity.resourceId || this.currentPackage.revision !== 0) {
+      throw new Error("INVALID_CONTEXT_RESTORE_SCOPE");
+    }
+    this.currentPackage = contextPackage;
+  }
+
   merge(contextPackage: ContextPackage): ContextPackage {
     const items = mergeItems(this.currentPackage.items, contextPackage.items);
     this.currentPackage = this.builder.build(items, {

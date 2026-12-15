@@ -88,6 +88,9 @@ const DIRECT_METADATA_FIXTURE_TARGETS = [
 ];
 
 const AUTH_FOUNDATION_HARNESS_TARGETS = [
+  "platform-worker.test.mjs",
+  "platform-compose.test.mjs",
+  "platform-web.test.mjs",
   "auth-foundation.test.mjs",
   "lib/authenticated-test-client.test.mjs"
 ];

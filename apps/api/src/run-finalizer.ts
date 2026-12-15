@@ -1,4 +1,4 @@
-import { EventType, type BaseEvent } from "@ag-ui/client";
+import type { BaseEvent } from "@ag-ui/client";
 import {
   createCustomEvent,
   type GoalRuntimeAdapter,
@@ -7,9 +7,9 @@ import {
 import type { FileAssetService } from "@datafoundry/files";
 import { readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import type { MetadataStore } from "@datafoundry/metadata";
-
-export type RunStatus = "running" | "suspended" | "completed" | "failed" | "canceled";
+import type { RunEventEnvelope } from "@datafoundry/contracts";
+import type { RunLifecycle } from "./run-lifecycle.js";
+export { createRunStatusDelta, type RunStatus } from "./run-lifecycle.js";
 
 type RunFinalizerInput = {
   destroyWorkspace(): Promise<void>;
@@ -18,7 +18,9 @@ type RunFinalizerInput = {
   flushCompletedMemory(input: { emit(event: BaseEvent): void; signal: AbortSignal }): Promise<void>;
   flushDraftsMemory?(): void;
   memoryExtractionTimeoutMs: number;
-  metadataStore: MetadataStore;
+  execution: RunLifecycle;
+  deliverCommitted(envelope: RunEventEnvelope): void;
+  flushPendingResults(): void;
   runId: string;
   /** Per-session directory; agent outputs here are synced to session-scoped file_asset_refs. */
   sessionDir: string;
@@ -35,43 +37,31 @@ export class RunFinalizer {
     this.input = input;
   }
 
-  suspend(): void {
+  suspend(prepare: () => BaseEvent[]): boolean {
     this.input.flushDraftsMemory?.();
-    this.input.metadataStore.runs.updateStatus({
-      user_id: this.input.userId,
-      run_id: this.input.runId,
-      status: "suspended"
-    });
-    this.input.emit(createRunStatusDelta("suspended", { runId: this.input.runId }));
+    const events = this.input.execution.transition({ status: "suspended", prepare });
+    events.forEach(this.input.deliverCommitted);
+    return events.length > 0;
   }
 
-  async cancel(input: { interactionResolvedEvent: BaseEvent; terminalEvent: BaseEvent }): Promise<void> {
-    this.input.emit(input.interactionResolvedEvent);
-    this.input.metadataStore.runs.updateStatus({
-      user_id: this.input.userId,
-      run_id: this.input.runId,
-      status: "canceled"
-    });
-    this.input.emit(createRunStatusDelta("canceled", { runId: this.input.runId }));
-    await this.input.destroyWorkspace().catch(() => undefined);
-    this.input.emit(input.terminalEvent);
-  }
-
-  async cancelRun(input: { reason?: string | undefined; terminalEvent: BaseEvent }): Promise<void> {
-    this.input.flushDraftsMemory?.();
-    await this.syncSessionOutputs().catch(() => undefined);
-    this.input.metadataStore.runs.updateStatus({
-      user_id: this.input.userId,
-      run_id: this.input.runId,
-      status: "canceled",
-      ...(input.reason ? { error_message: input.reason } : {})
-    });
-    this.input.emit(createRunStatusDelta("canceled", {
-      errorMessage: input.reason,
-      runId: this.input.runId
-    }));
-    await this.input.destroyWorkspace().catch(() => undefined);
-    this.input.emit(input.terminalEvent);
+  async cancelRun(input: { reason?: string | undefined; terminalEvent?: BaseEvent }): Promise<void> {
+    // A remote controller may have already committed the cancellation with its events.
+    const current = this.input.execution.isCurrent();
+    if (current) this.input.flushPendingResults();
+    const events = current ? this.input.execution.transition({
+      status: "canceled", errorMessage: input.reason,
+      ...(input.terminalEvent ? { terminalEvent: input.terminalEvent } : {})
+    }) : [];
+    const cancellation = events.length ? events : this.input.execution.cancellationEvents();
+    try {
+      if (cancellation.length) {
+        this.input.flushDraftsMemory?.();
+        cancellation.forEach(this.input.deliverCommitted);
+        await this.syncSessionOutputs().catch(() => undefined);
+      }
+    } finally {
+      await this.input.destroyWorkspace().catch(() => undefined);
+    }
   }
 
   async complete(input: {
@@ -85,6 +75,7 @@ export class RunFinalizer {
     if (input.terminalDecision.status === "failed") {
       throw new Error("PROTOCOL_FAILED_DECISION_REQUIRES_FAIL_FINALIZATION");
     }
+    if (!this.input.execution.isCurrent()) return this.cancelRun({});
     if (input.goalRuntime) {
       this.input.emit(createCustomEvent("goal.updated", {
         goal: await input.goalRuntime.getSnapshot(),
@@ -92,6 +83,7 @@ export class RunFinalizer {
       }));
     }
     await this.flushCompletedMemoryWithTimeout();
+    if (!this.input.execution.isCurrent()) return this.cancelRun({});
     // Sync durable agent outputs (write_file / execute_command / edit_file / mkdir, etc.)
     // into the asset store so they get a file_id and become @-referenceable / restorable.
     // Scans the per-session directory and registers session-scoped refs (session_id set)
@@ -99,30 +91,26 @@ export class RunFinalizer {
     // workspace root is NOT scanned here — promoted files already have workspace refs.
     // Best-effort: never blocks run completion on failure.
     await this.syncSessionOutputs().catch(() => undefined);
-    this.input.metadataStore.runs.updateStatus({
-      user_id: this.input.userId,
-      run_id: this.input.runId,
-      status: "completed"
-    });
-    this.input.emit(createRunStatusDelta("completed", { runId: this.input.runId }));
-    await this.input.destroyWorkspace().catch(() => undefined);
-    this.input.emit(input.terminalEvent);
+    this.input.flushPendingResults();
+    const events = this.input.execution.transition({ status: "completed", terminalEvent: input.terminalEvent });
+    try {
+      (events.length ? events : this.input.execution.cancellationEvents()).forEach(this.input.deliverCommitted);
+    } finally {
+      await this.input.destroyWorkspace().catch(() => undefined);
+    }
   }
 
   fail(input: { errorMessage: string; terminalEvent: BaseEvent }): void {
-    this.input.flushDraftsMemory?.();
-    this.input.metadataStore.runs.updateStatus({
-      user_id: this.input.userId,
-      run_id: this.input.runId,
-      status: "failed",
-      error_message: input.errorMessage
+    this.input.flushPendingResults();
+    const events = this.input.execution.transition({
+      status: "failed", errorMessage: input.errorMessage, terminalEvent: input.terminalEvent
     });
-    this.input.emit(createRunStatusDelta("failed", {
-      errorMessage: input.errorMessage,
-      runId: this.input.runId
-    }));
-    void this.input.destroyWorkspace().catch(() => undefined);
-    this.input.emit(input.terminalEvent);
+    try {
+      if (events.length) this.input.flushDraftsMemory?.();
+      (events.length ? events : this.input.execution.cancellationEvents()).forEach(this.input.deliverCommitted);
+    } finally {
+      void this.input.destroyWorkspace().catch(() => undefined);
+    }
   }
 
   /**
@@ -209,19 +197,6 @@ export class RunFinalizer {
     }
   }
 }
-
-export const createRunStatusDelta = (
-  status: RunStatus,
-  options: { errorMessage?: string | undefined; runId?: string | undefined } = {}
-): BaseEvent => ({
-  type: EventType.STATE_DELTA,
-  ...(options.runId ? { runId: options.runId } : {}),
-  delta: [
-    { op: "add", path: "/runStatus", value: status },
-    ...(options.errorMessage ? [{ op: "add", path: "/errorMessage", value: options.errorMessage }] : [])
-  ],
-  timestamp: Date.now()
-} as BaseEvent);
 
 const DEFAULT_MEMORY_EXTRACTION_TIMEOUT_MS = 2000;
 

@@ -3,6 +3,7 @@ import { EventType } from "@ag-ui/core";
 import { createCustomEvent } from "@datafoundry/agent-runtime";
 import type { MetadataStore } from "@datafoundry/metadata";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 export type InteractionInterrupt = {
   args: unknown;
@@ -48,6 +49,9 @@ export class InteractionRuntimeAdapter {
       payload: interrupt.suspendPayload,
       interrupt_event: readInterruptEventValue(event, interrupt)
     });
+    if (interaction.status !== "pending" || interaction.session_id !== this.sessionId || interaction.tool_name !== interrupt.toolName) {
+      throw new Error(`INTERACTION_IDENTITY_MISMATCH:${interrupt.toolCallId}`);
+    }
     return {
       interrupt,
       event: createCustomEvent("interaction.requested", {
@@ -62,6 +66,19 @@ export class InteractionRuntimeAdapter {
     };
   }
 
+  /** Consume the exact persisted approval under the lifecycle transaction, before starting tools. */
+  consume(resume: InteractionResume): BaseEvent {
+    validateInterruptIdentity(resume.interrupt, this.runId);
+    const item = this.metadataStore.interactions.getByToolCall({
+      user_id: this.userId, run_id: this.runId, tool_call_id: resume.interrupt.toolCallId
+    });
+    if (item.status !== "pending" || item.session_id !== this.sessionId || item.tool_name !== resume.interrupt.toolName
+      || (item.interrupt_event_json && !isDeepStrictEqual(parseInterruptValue(item.interrupt_event_json), resume.interrupt))) {
+      throw new Error(`INTERACTION_IDENTITY_MISMATCH:${resume.interrupt.toolCallId}`);
+    }
+    return resume.response === false ? this.cancel(resume) : this.resolve(resume);
+  }
+
   /** Validate and persist one idempotent resume response. */
   resolve(resume: InteractionResume): BaseEvent {
     validateInterruptIdentity(resume.interrupt, this.runId);
@@ -70,7 +87,7 @@ export class InteractionRuntimeAdapter {
       run_id: this.runId,
       tool_call_id: resume.interrupt.toolCallId
     });
-    if (interaction.session_id !== this.sessionId || interaction.tool_name !== resume.interrupt.toolName) {
+    if (interaction.status === "canceled" || interaction.session_id !== this.sessionId || interaction.tool_name !== resume.interrupt.toolName) {
       throw new Error(`INTERACTION_IDENTITY_MISMATCH:${resume.interrupt.toolCallId}`);
     }
     const resolved = this.metadataStore.interactions.resolve({

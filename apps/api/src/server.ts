@@ -22,6 +22,7 @@ import { LocalKnowledgeService } from "@datafoundry/knowledge";
 import {
   RunEventWriter,
   createMetadataStore,
+  createPostgresMetadataStore,
   type UserRecord,
   type MetadataStore
 } from "@datafoundry/metadata";
@@ -72,7 +73,8 @@ import { createRunAgentAssembly, createRunAgentContext } from "./run-agent-assem
 import { MODEL_SERVICE_UNAVAILABLE, publicRunErrorEvent, reportRunError } from "./run-error-response.js";
 import { RunCheckpointProjector } from "./run-checkpoint-projector.js";
 import { TraceSectionCoordinator } from "./trace-section-coordinator.js";
-import { resolveCheckpointResumeSeed, type CheckpointResumeSeed } from "./run-checkpoint-resume.js";
+import { trace } from "@opentelemetry/api";
+import { resolveCheckpointResumeSeed } from "./run-checkpoint-resume.js";
 import { resolveRunConfig } from "./run-config-resolver.js";
 import { resolveRunIdentity } from "./run-identity-orchestrator.js";
 import { createRunMemoryAssembly } from "./run-memory-assembly.js";
@@ -83,6 +85,8 @@ import {
   InteractionRuntimeAdapter
 } from "./interaction-runtime-adapter.js";
 import { RunCancelRegistry } from "./run-cancel-registry.js";
+import { HEARTBEAT_MS, RUN_LEASE_MS, RunLifecycle } from "./run-lifecycle.js";
+import { closeMarketingStore, handleWorkerRequest } from "./modules/marketing/index.js";
 import { RunEventPipeline } from "./run-event-pipeline.js";
 import { RunFinalizer, createRunStatusDelta } from "./run-finalizer.js";
 import { startSessionTitleTask } from "./session-title.js";
@@ -122,7 +126,8 @@ const persistEarlyFailedUserMessage = (input: {
   userId: string;
   userInput: string;
 }): void => {
-  if (input.isResume || !input.userInput.trim()) {
+  if (input.isResume || !input.userInput.trim() ||
+      input.metadataStore.runs.find({ user_id: input.userId, run_id: input.runId })) {
     return;
   }
   try {
@@ -131,20 +136,16 @@ const persistEarlyFailedUserMessage = (input: {
       id: input.sessionId,
       session_kind: newRunSessionKind(input.runInput)
     });
-    input.metadataStore.runs.claim({
+    // Only a successful new claim owns this failure. A repeated run ID must
+    // never modify an existing attempt, even when config resolution fails.
+    const execution = RunLifecycle.claim(input.metadataStore, {
       user_id: input.userId,
       id: input.runId,
       session_id: input.sessionId,
       user_input: input.userInput,
-      status: "running",
       model_name: "unresolved"
     });
-    input.metadataStore.runs.updateStatus({
-      user_id: input.userId,
-      run_id: input.runId,
-      status: "failed",
-      error_message: input.errorMessage
-    });
+    execution.transition({ status: "failed", errorMessage: input.errorMessage });
     const record = persistCurrentUserMessage({
       currentUserText: input.userInput,
       repository: input.metadataStore.conversationMessages,
@@ -181,13 +182,18 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
   const conversationMemoryMode =
     options.conversationMemoryMode
     ?? parseAgentMemoryMode(process.env.MASTRA_CONVERSATION_MEMORY_MODE, "working-memory-readonly");
-  const metadataStore = await timer.measure("metadata_store", () =>
-    options.metadataStore ??
-    createMetadataStore({
+  const metadataStore = await timer.measure("metadata_store", async () => {
+    if (options.metadataStore) return options.metadataStore;
+    if (process.env.AV_POSTGRES_URL) {
+      return createPostgresMetadataStore(
+        process.env.AV_POSTGRES_URL, envConfig.storage.secret_master_key, process.env.AV_PG_SCHEMA
+      );
+    }
+    return createMetadataStore({
       database_path: process.env.METADATA_DB_PATH ?? join(envConfig.storage.root_dir, "metadata", "workbench.sqlite"),
       ...(envConfig.storage.secret_master_key ? { secret_master_key: envConfig.storage.secret_master_key } : {})
-    }),
-  );
+    });
+  });
   const fileAssetService = new LocalFileAssetService(metadataStore, {
     storageRoot: process.env.FILE_ASSET_STORAGE_ROOT ?? join(envConfig.storage.root_dir, "files")
   });
@@ -225,13 +231,9 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
 
   const taskStateRuntime = await timer.measure("mastra_runtime", () => taskStateRuntimePromise);
 
-  // After restart, cancel-registry is empty — reclaim queued/running rows left by dead workers.
-  const reclaimedActiveRuns = await timer.measure("stale_active_run_reclaim", () =>
-    reclaimOrphanedQueuedAndRunningRuns({
-      metadataStore,
-      runCancelRegistry,
-    }),
-  );
+  // An empty local registry says nothing about workers in other API instances.
+  const reclaim = () => reclaimOrphanedQueuedAndRunningRuns({ metadataStore });
+  const reclaimedActiveRuns = await timer.measure("stale_active_run_reclaim", reclaim);
   if (reclaimedActiveRuns > 0) {
     console.log(`[startup] stale active run reclaim: canceled=${reclaimedActiveRuns}`);
   }
@@ -248,12 +250,19 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
     try {
       const requestUrl = new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`);
 
+      if (await handleWorkerRequest(request, response, requestUrl.pathname)) return;
       if (request.method === "GET" && requestUrl.pathname === "/healthz") {
         sendJson(response, 200, createSuccessResult({ status: "ok" }));
         return;
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/ready") {
+        try {
+          await metadataStore.db.allAsync?.("SELECT 1", []);
+        } catch {
+          sendJson(response, 503, createErrorResult("INTERNAL_ERROR", "Metadata unavailable."));
+          return;
+        }
         if (!serverReady) {
           sendJson(response, 503, createErrorResult("INTERNAL_ERROR", "Server is still starting."));
           return;
@@ -373,7 +382,12 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
     }
   });
 
+  const sweep = setInterval(() => {
+    try { reclaim(); } catch (error) { console.warn("[runtime] lease recovery failed", error); }
+  }, RUN_LEASE_MS / 2).unref();
   server.on("close", () => {
+    clearInterval(sweep);
+    void closeMarketingStore();
     metadataStore.close();
     if (ownsTaskStateRuntime) {
       void taskStateRuntime.close();
@@ -494,6 +508,14 @@ class DataFoundryAgUiAgent extends AbstractAgent {
     return new Observable<BaseEvent>((subscriber) => {
       const interactionResume = extractInteractionResume(runInput);
       const runId = interactionResume?.interrupt.runId ?? runInput.runId;
+      const span = trace.getTracer("agentverse.runtime").startSpan("agent.run", {
+        attributes: { "run.id": runId, "run.resume": Boolean(interactionResume) }
+      });
+      subscriber.add(() => span.end());
+      let claimed: RunLifecycle | undefined;
+      const runAbortController = new AbortController();
+      let terminalStarted = false;
+      let destroyWorkspace: (() => Promise<void>) | undefined;
       const run = async (): Promise<void> => {
         const sessionId = runInput.threadId;
         // Operations threads only accept their versioned commands. Reject before even a
@@ -561,41 +583,63 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           ...(interactionResume ? { interactionResume } : {}),
           metadataStore: this.input.metadataStore,
           modelName: modelProvider.model_name,
-          runCancelRegistry: this.input.runCancelRegistry,
           runEventWriter,
           runInput: normalizedRunInput,
           userId: this.input.user.id,
           userInput
         });
         if (identity.kind === "replay") {
+          span.setAttribute("run.replay", true);
           identity.events.forEach((event) => subscriber.next(publicRunErrorEvent(event)));
           subscriber.complete();
           return;
         }
-        const { isResume, selectedDatasourceId } = identity;
-        let checkpointResumeSeed: CheckpointResumeSeed | undefined;
-        try {
-          checkpointResumeSeed = resolveCheckpointResumeSeed({
-            metadataStore: this.input.metadataStore,
-            runInput: normalizedRunInput,
-            sessionId,
-            userId: this.input.user.id
-          });
-        } catch (error) {
-          const message = reportRunError(error, runId);
-          persistEarlyFailedUserMessage({
-            errorMessage: message,
-            isResume: Boolean(interactionResume),
-            metadataStore: this.input.metadataStore,
-            runId,
-            runInput: normalizedRunInput,
-            sessionId,
-            userId: this.input.user.id,
-            userInput
-          });
-          emitEarlyRunFailure(subscriber, runId, message);
-          return;
-        }
+        const { execution, isResume, selectedDatasourceId } = identity;
+        claimed = execution;
+        execution.started.forEach(({ event }) => subscriber.next(event));
+
+        // Start renewing before any asynchronous setup. Cancellation during this
+        // window aborts setup and is rechecked before invoking the first tool.
+        let onCancel = (reason = "RUN_CANCELLED"): void => {
+          if (terminalStarted) return;
+          terminalStarted = true;
+          runAbortController.abort(new Error(reason));
+          execution.cancellationEvents().forEach(({ event }) => subscriber.next(event));
+          subscriber.complete();
+        };
+        const unregisterCancel = this.input.runCancelRegistry.register({
+          cancel: reason => onCancel(reason), runId, sessionId, userId: this.input.user.id
+        });
+        const heartbeat = setInterval(() => {
+          try {
+            if (!execution.heartbeat()) onCancel("RUN_LEASE_LOST");
+          } catch (error) {
+            console.warn("[runtime] cannot renew lease", runId, error);
+            onCancel("RUN_LEASE_LOST");
+          }
+        }, HEARTBEAT_MS).unref();
+        subscriber.add(() => {
+          clearInterval(heartbeat);
+          unregisterCancel();
+          if (!terminalStarted) {
+            terminalStarted = true;
+            runAbortController.abort(new Error("RUN_SUBSCRIBER_CLOSED"));
+            execution.transition({ status: "canceled", errorMessage: "RUN_SUBSCRIBER_CLOSED" });
+            void destroyWorkspace?.().catch(() => undefined);
+          }
+        });
+        const stopped = (): boolean => {
+          if (terminalStarted || subscriber.closed) return true;
+          if (execution.isCurrent()) return false;
+          onCancel("RUN_LEASE_LOST");
+          return true;
+        };
+        const checkpointResumeSeed = isResume ? undefined : resolveCheckpointResumeSeed({
+          metadataStore: this.input.metadataStore,
+          runInput: normalizedRunInput,
+          sessionId,
+          userId: this.input.user.id
+        });
 
         const generalChat = effectiveRunConfig.sessionKind === "general";
         const memoryAssembly = await createRunMemoryAssembly({
@@ -615,6 +659,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           userInput,
           evidenceRefs: effectiveRunConfig.evidenceRefs
         });
+        if (stopped()) return;
         const {
           conversationMemoryObserver,
           conversationMessages,
@@ -645,6 +690,9 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           modelProvider,
           this.input.user.id
         );
+        const assertOwner = () => {
+          if (!execution.isCurrent()) throw new Error(`RUN_LEASE_LOST:${runId}`);
+        };
         const contextPackageRecorder = createMetadataContextPackageRecorder({
           metadataStore: this.input.metadataStore,
           runId,
@@ -672,6 +720,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           this.input.metadataStore,
           this.input.user.id,
           {
+            assertOwner,
             onCreateWithinTransaction: ({ state, events }) => {
               commitSessionIntentFromProtocolStartWithinTransaction({
                 metadataStore: this.input.metadataStore,
@@ -686,7 +735,6 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             }
           }
         );
-        const runAbortController = new AbortController();
         const interactionRuntime = new InteractionRuntimeAdapter(
           this.input.metadataStore,
           this.input.user.id,
@@ -696,13 +744,10 @@ class DataFoundryAgUiAgent extends AbstractAgent {
         const eventPipeline = new RunEventPipeline({
           checkpointProjector,
           conversationMemoryObserver,
-          runEventWriter,
-          runId,
-          sessionId,
+          execution,
           taskPlanProjector,
           traceSectionCoordinator,
           toolCallResultBridge,
-          userId: this.input.user.id,
           sink: (event) => subscriber.next(event)
         });
         const emit = (event: BaseEvent): void => {
@@ -728,7 +773,12 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           ...(filterValueAliases.length > 0
             ? { analysisContractGrounder: createModelAnalysisContractGrounder(modelProvider, filterValueAliases) }
             : {}),
-          contextPackageRecorder,
+          contextPackageRecorder: {
+            record: snapshot => this.input.metadataStore.runs.transaction(() => {
+              assertOwner();
+              contextPackageRecorder.record(snapshot);
+            })
+          },
           contextPackageExists: (reference) => Boolean(
             this.input.metadataStore.contextPackageSnapshots.findByPackageRevision({
               user_id: this.input.user.id,
@@ -745,6 +795,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           emitter: { emit },
           ...(effectiveRunConfig.goal ? { goal: effectiveRunConfig.goal } : {}),
           ...(checkpointResumeSeed ? { initialContextPackage: checkpointResumeSeed.contextPackage } : {}),
+          ...(identity.suspendedContext ? { initialContextPackage: identity.suspendedContext } : {}),
           ...(interactionResume ? { interactionResume } : {}),
           knowledgeService: this.input.knowledgeService,
           longTermMemories,
@@ -764,6 +815,11 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           workspaceId: this.input.workspaceId,
           workspaceRoot: this.input.workspaceRoot
         });
+        if (stopped()) {
+          await agentAssembly.destroyWorkspace().catch(() => undefined);
+          return;
+        }
+        destroyWorkspace = agentAssembly.destroyWorkspace;
         const finalizer = new RunFinalizer({
           destroyWorkspace: agentAssembly.destroyWorkspace,
           emit,
@@ -773,7 +829,9 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             memoryAssembly.flushDraftsMemory();
           },
           memoryExtractionTimeoutMs: this.input.memoryExtractionTimeoutMs,
-          metadataStore: this.input.metadataStore,
+          execution,
+          deliverCommitted: envelope => eventPipeline.deliverCommitted(envelope),
+          flushPendingResults: () => eventPipeline.flushPendingResults(),
           runId,
           sessionId,
           userId: this.input.user.id,
@@ -781,12 +839,8 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           workspaceId: this.input.workspaceId
         });
         let subscription: { unsubscribe(): void } | undefined;
-        let suspended = false;
-        let resumeResolved = false;
         let finalization: Promise<void> | undefined;
-        let unregisterCancel = (): void => undefined;
         let runTimeout: ReturnType<typeof setTimeout> | undefined;
-        let terminalStarted = false;
         let sessionTitleStarted = false;
         let lastAssistantMessageId: string | undefined;
         /** toolCallIds that already emitted TOOL_CALL_START / END in this run (HITL bridge). */
@@ -815,7 +869,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             }
           });
         };
-        const cancelRun = (reason = "RUN_CANCELLED"): void => {
+        onCancel = (reason = "RUN_CANCELLED"): void => {
           if (terminalStarted) {
             return;
           }
@@ -834,14 +888,6 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           });
           void finalization.then(() => subscriber.complete(), (error: unknown) => subscriber.error(error));
         };
-        unregisterCancel = this.input.runCancelRegistry.register({
-          cancel: cancelRun,
-          runId,
-          sessionId,
-          userId: this.input.user.id
-        });
-        subscriber.add(() => unregisterCancel());
-
         if (!generalChat && this.input.conversationMemoryMode === "working-memory-readonly") {
           await ensureConversationWorkingMemoryThread({
             resourceId: this.input.user.id,
@@ -850,6 +896,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           });
         }
 
+        if (stopped()) return;
         subscription = agentAssembly.mastraAgent.run({
           ...normalizedRunInput,
           ...(generalChat ? { context: [], tools: [], state: {}, forwardedProps: {} } : {}),
@@ -864,52 +911,31 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             if (assistantMessageId) {
               lastAssistantMessageId = assistantMessageId;
             }
-            const interactionRequested = interactionRuntime.capture(event);
-            if (interactionRequested) {
-              terminalStarted = true;
-              clearRunTimeout();
-              unregisterCancel();
-              suspended = true;
-              // R-018 / AG-UI verifyEvents: close the tool-call span before transport RUN_FINISHED
-              // whether upstream already emitted START or Mastra skipped start/end entirely.
-              const bridgeEvents = buildHitlSuspendBridgeEvents({
-                interrupt: interactionRequested.interrupt,
-                interactionEvent: interactionRequested.event,
-                ...(event.type === EventType.CUSTOM && event.name === "on_interrupt"
-                  ? { passthroughInterruptEvent: event }
-                  : {}),
-                state: { startedToolCallIds, endedToolCallIds }
-              });
-              for (const bridgeEvent of bridgeEvents) {
-                if (bridgeEvent === interactionRequested.event) {
-                  emit(bridgeEvent);
-                  finalizer.suspend();
-                  continue;
-                }
-                emit(bridgeEvent);
+            if (event.type === EventType.CUSTOM && event.name === "on_interrupt") {
+              try {
+                const suspended = finalizer.suspend(() => {
+                  const requested = interactionRuntime.capture(event);
+                  if (!requested) throw new Error("INVALID_INTERACTION_INTERRUPT");
+                  return buildHitlSuspendBridgeEvents({
+                    interrupt: requested.interrupt,
+                    interactionEvent: requested.event,
+                    passthroughInterruptEvent: event,
+                    state: { startedToolCallIds, endedToolCallIds }
+                  });
+                });
+                if (!suspended) return onCancel("RUN_LEASE_LOST");
+                terminalStarted = true;
+                clearRunTimeout();
+                unregisterCancel();
+                // This transport boundary closes CopilotKit's stream only.
+                subscriber.next({ type: EventType.RUN_FINISHED, timestamp: Date.now() });
+              } catch (error) {
+                failRun(reportRunError(error, runId));
               }
-              // Stream must finalize so CopilotKit can surface the interrupt UI via onRunFinalized.
-              // This synthetic terminal event is transport-only; suspended runs must not replay as finished.
-              subscriber.next({
-                type: EventType.RUN_FINISHED,
-                timestamp: Date.now()
-              });
-              return;
-            }
-            if (event.type === EventType.RUN_FINISHED && suspended) {
-              return;
-            }
-            if (event.type === EventType.RUN_FINISHED && interactionResume?.response === false) {
-              terminalStarted = true;
-              clearRunTimeout();
-              unregisterCancel();
-              finalization = finalizer.cancel({
-                interactionResolvedEvent: interactionRuntime.cancel(interactionResume),
-                terminalEvent: event
-              });
               return;
             }
             if (event.type === EventType.RUN_FINISHED) {
+              if (stopped()) return;
               terminalStarted = true;
               clearRunTimeout();
               unregisterCancel();
@@ -953,32 +979,11 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             ) {
               endedToolCallIds.add(event.toolCallId);
             }
-            emit(event);
+            // The start event was already committed by claim/resume.
+            if (event.type !== EventType.RUN_STARTED) emit(event);
 
             if (event.type === EventType.RUN_STARTED) {
               agentAssembly.flushProtocolEvents();
-            }
-
-            if (
-              interactionResume
-              && !resumeResolved
-              && event.type === EventType.TOOL_CALL_RESULT
-              && event.toolCallId === interactionResume.interrupt.toolCallId
-            ) {
-              try {
-                emit(interactionRuntime.resolve(interactionResume));
-                resumeResolved = true;
-              } catch (error) {
-                const message = error instanceof Error ? error.message : "Interaction resume failed";
-                emit({
-                  type: EventType.RUN_ERROR,
-                  message,
-                  timestamp: Date.now()
-                });
-              }
-            }
-
-            if (event.type === EventType.RUN_STARTED) {
               emit(createCustomEvent("run.config.resolved", {
                 active_datasource_id: effectiveRunConfig.activeDatasourceId,
                 active_skill_id: effectiveRunConfig.activeSkillId,
@@ -1058,10 +1063,8 @@ class DataFoundryAgUiAgent extends AbstractAgent {
               if (!isResume && !sessionTitleStarted) {
                 sessionTitleStarted = true;
                 startSessionTitleTask({
-                  // Title generation is async and may finish after the agent run
-                  // terminals; still forward the event while the stream is open
-                  // (finalizer continues emitting after RUN_FINISHED).
-                  emit,
+                  // Late titles may update the session but cannot append after terminal events.
+                  emit: event => { if (!terminalStarted) emit(event); },
                   metadataStore: this.input.metadataStore,
                   model: modelProvider.model,
                   modelTemperature: modelSettings?.temperature,
@@ -1093,6 +1096,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           complete: () => {
             clearRunTimeout();
             unregisterCancel();
+            if (!terminalStarted) failRun("RUN_STREAM_ENDED_WITHOUT_TERMINAL");
             if (finalization) {
               void finalization.then(() => subscriber.complete(), (error: unknown) => subscriber.error(error));
               return;
@@ -1101,7 +1105,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           }
         });
 
-        if (runTimeoutMs !== undefined) {
+        if (!terminalStarted && runTimeoutMs !== undefined) {
           runTimeout = setTimeout(() => {
             runAbortController.abort(new Error(`RUN_TIMEOUT:${runTimeoutMs}`));
             subscription?.unsubscribe();
@@ -1111,28 +1115,28 @@ class DataFoundryAgUiAgent extends AbstractAgent {
         }
 
         subscriber.add(() => {
-          if (!terminalStarted) {
-            runAbortController.abort(new Error("RUN_SUBSCRIBER_CLOSED"));
-          }
           clearRunTimeout();
-          unregisterCancel();
           subscription?.unsubscribe();
         });
       };
 
       run().catch((error: unknown) => {
+        if (terminalStarted || subscriber.closed) return;
         const message = reportRunError(error, runId);
-        persistEarlyFailedUserMessage({
-          errorMessage: message,
-          isResume: Boolean(interactionResume),
-          metadataStore: this.input.metadataStore,
-          runId,
-          runInput,
-          sessionId: runInput.threadId,
-          userId: this.input.user.id,
-          userInput: extractLastUserText(runInput) ?? "CopilotKit AG-UI run"
-        });
-        emitEarlyRunFailure(subscriber, runId, message);
+        if (!claimed) {
+          emitEarlyRunFailure(subscriber, runId, message);
+          return;
+        }
+        terminalStarted = true;
+        runAbortController.abort(new Error(message));
+        void destroyWorkspace?.().catch(() => undefined);
+        try {
+          const events = claimed.transition({ status: "failed", errorMessage: message });
+          (events.length ? events : claimed.cancellationEvents()).forEach(({ event }) => subscriber.next(event));
+          subscriber.complete();
+        } catch (writeError) {
+          subscriber.error(writeError);
+        }
       });
     });
   }

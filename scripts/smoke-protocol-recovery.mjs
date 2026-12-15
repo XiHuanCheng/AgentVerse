@@ -14,6 +14,7 @@ const runId = "protocol-run";
 
 try {
   let store = createMetadataStore({ database_path: databasePath });
+  const { userId } = createVerifiedTestIdentity(store);
   store.sessions.create({ user_id: userId, id: sessionId, title: "Protocol recovery" });
   store.runs.create({
     user_id: userId,

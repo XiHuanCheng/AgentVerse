@@ -7,6 +7,7 @@ import type {
 import type { MetadataStore, ProtocolStateSnapshotRecord } from "@datafoundry/metadata";
 
 export type MetadataProtocolStateStoreOptions = {
+  assertOwner?(): void;
   onCreateWithinTransaction?(input: {
     state: ProtocolRunState;
     events: ProtocolEvent[];
@@ -28,6 +29,7 @@ export class MetadataProtocolStateStore implements ProtocolStateStore {
     if (this.options.onCreateWithinTransaction) {
       this.metadataStore.db.exec("BEGIN IMMEDIATE");
       try {
+        this.options.assertOwner?.();
         const record = this.metadataStore.protocolStates.compareAndSetWithEventsWithinTransaction({
           user_id: this.userId,
           run_id: state.runId,
@@ -110,7 +112,7 @@ export class MetadataProtocolStateStore implements ProtocolStateStore {
             }
           }
         : {})
-    });
+    }, this.options.assertOwner);
     return {
       current: parseProtocolState<TCurrentDomainState>(records.current),
       next: parseProtocolState<TNextDomainState>(records.next)
@@ -142,7 +144,7 @@ export class MetadataProtocolStateStore implements ProtocolStateStore {
       segment_id: state.segmentId,
       expected_revision: expectedRevision,
       state
-    }, events);
+    }, events, this.options.assertOwner);
     return parseProtocolState<TDomainState>(record);
   }
 }

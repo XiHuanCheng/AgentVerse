@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { EventType } from "@ag-ui/core";
+import { runtimeTestStore } from "./lib/runtime-test-store.mjs";
 import { createAuthenticatedTestClient } from "./lib/authenticated-test-client.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "open-data-foundry-copilotkit-run-"));
@@ -18,6 +19,8 @@ process.env.AUTH_PUBLIC_BASE_URL = "http://127.0.0.1:3000";
 process.env.AUTH_EMAIL_DELIVERY = "test";
 process.env.AUTH_REGISTRATION_MODE = "open";
 process.env.EMBEDDING_API_KEY = "";
+process.env.AV_POSTGRES_URL = "";
+process.env.WORKBUDDY_MODEL_CONFIG = "";
 process.env.LLM_PROVIDER = "openai-compatible";
 process.env.LLM_MODEL = "copilotkit-smoke-model";
 process.env.LLM_API_KEY = "copilotkit-smoke-key";
@@ -139,19 +142,31 @@ assert(modelProviderAddress && typeof modelProviderAddress === "object");
 process.env.LLM_BASE_URL = `http://127.0.0.1:${modelProviderAddress.port}`;
 
 const { createServer } = await import("../apps/api/dist/server.js");
-const { createMetadataStore } = await import("../packages/metadata/dist/index.js");
-
-const server = await createServer();
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const address = server.address();
-assert(address && typeof address === "object");
-const baseUrl = `http://127.0.0.1:${address.port}`;
-
-const client = createAuthenticatedTestClient({ baseUrl });
-const identity = await client.registerAndLogin({ displayName: "CopilotKit Run Smoke" });
-const { userId } = identity;
+const stores = runtimeTestStore({
+  databasePath: metadataPath,
+  secretMasterKey: process.env.SECRET_MASTER_KEY,
+  postgresUrl: process.env.AV_TEST_POSTGRES_URL
+});
+async function startApi() {
+  const metadataStore = await stores.open();
+  const api = await createServer({ metadataStore }).catch(error => {
+    metadataStore.close();
+    throw error;
+  });
+  await new Promise(resolve => api.listen(0, "127.0.0.1", resolve));
+  return api;
+}
+let server;
+let client;
 
 try {
+  server = await startApi();
+  const address = server.address();
+  assert(address && typeof address === "object");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  client = createAuthenticatedTestClient({ baseUrl });
+  const identity = await client.registerAndLogin({ displayName: "CopilotKit Run Smoke" });
+  const { userId } = identity;
   const demoDbPath = join(root, "api-duckdb-demo.sqlite");
   const demoDb = new DatabaseSync(demoDbPath);
   demoDb.exec(`
@@ -262,6 +277,8 @@ try {
     context: [],
     forwardedProps: {
       run_config: {
+        // The deterministic model only implements tools, not route classification.
+        protocol: { id: "data-analysis", version: "1" },
         activeDatasourceId: "api-duckdb-demo",
         activeLlmProfileId: "server-default",
         enabledDatasourceIds: ["api-duckdb-demo"],
@@ -295,7 +312,7 @@ try {
 
   const branchParentSessionId = `copilotkit-branch-parent-${Date.now()}`;
   const branchParentRunId = `copilotkit-branch-parent-run-${Date.now()}`;
-  const branchSeedStore = createMetadataStore({ database_path: metadataPath });
+  const branchSeedStore = await stores.open();
   try {
     branchSeedStore.sessions.create({
       user_id: userId,
@@ -361,6 +378,8 @@ try {
     context: [],
     forwardedProps: {
       run_config: {
+        // The deterministic model only implements tools, not route classification.
+        protocol: { id: "data-analysis", version: "1" },
         activeDatasourceId: "api-duckdb-demo",
         activeLlmProfileId: "server-default",
         enabledDatasourceIds: ["api-duckdb-demo"],
@@ -447,7 +466,7 @@ try {
   assert.equal(timeoutEvents[timeoutEvents.length - 1]?.message, "RUN_TIMEOUT:1000");
   assertRunStatusDelta(timeoutEvents, "failed");
 
-  const store = createMetadataStore({ database_path: metadataPath });
+  const store = await stores.open();
   try {
     const persisted = store.runEvents.listByRun({ user_id: userId, run_id: runId });
     assert(persisted.length > 0, "DataFoundryAgUiAgent.run should persist AG-UI events");
@@ -503,7 +522,7 @@ try {
     "Suspended run should not emit completed-run memory extraction"
   );
 
-  const suspendedStore = createMetadataStore({ database_path: metadataPath });
+  const suspendedStore = await stores.open();
   try {
     const suspendedRun = suspendedStore.runs.get({ user_id: userId, run_id: suspendedRunId });
     assert.equal(suspendedRun.status, "suspended");
@@ -532,12 +551,62 @@ try {
     suspendedStore.close();
   }
 
+  // Recreate the API with the same metadata and Mastra storage. No registry, agent
+  // instance, or in-process continuation is carried across this restart.
+  const rawInterrupt = suspendedEvents.find(event => event.type === EventType.CUSTOM && event.name === "on_interrupt")?.value;
+  assert(rawInterrupt, "The original interrupt is required for restart recovery");
+  const interrupt = typeof rawInterrupt === "string" ? JSON.parse(rawInterrupt) : rawInterrupt;
+  const cookies = client.cookies.snapshot();
+  await closeHttpServer(server);
+  server = await startApi();
+  const restartedUrl = `http://127.0.0.1:${server.address().port}`;
+  client = createAuthenticatedTestClient({ baseUrl: restartedUrl });
+  client.cookies.replace(cookies);
+  const resume = {
+    threadId: suspendedThreadId, runId: "different-client-resume-id", state: {}, tools: [], context: [],
+    messages: [
+      { id: "user-message-suspended", role: "user", content: "需要询问用户之后再继续。" },
+      { id: "ask", role: "assistant", content: interrupt.args?.question ?? "继续吗？", toolCalls: [{
+        id: interrupt.toolCallId, type: "function", function: {
+          name: interrupt.toolName, arguments: JSON.stringify(interrupt.args ?? {})
+        }
+      }] }
+    ],
+    forwardedProps: {
+      command: { resume: "api-duckdb-demo", interruptEvent: JSON.stringify(interrupt) },
+      run_config: {
+        activeDatasourceId: "api-duckdb-demo", activeLlmProfileId: "server-default",
+        enabledDatasourceIds: ["api-duckdb-demo"], enabledKnowledgeIds: [], enabledMcpServerIds: [], enabledSkillIds: []
+      }
+    }
+  };
+  const afterRestart = await runCopilotKitAgent(restartedUrl, resume);
+  const errors = afterRestart.filter(event => event.type === EventType.RUN_ERROR);
+  assert.deepEqual(errors, []);
+  assertRunStatusCompletedBeforeFinish(afterRestart);
+  const reviewStore = await stores.open();
+  try {
+    const scope = { user_id: userId, run_id: suspendedRunId };
+    assert.equal(reviewStore.runs.get(scope).status, "completed");
+    assert.equal(reviewStore.interactions.getByToolCall({ ...scope, tool_call_id: interrupt.toolCallId }).status, "resolved");
+    const journal = reviewStore.runEvents.listByRun(scope);
+    assert.equal(journal.filter(row => JSON.parse(row.payload_json).name === "interaction.resolved").length, 1);
+    assert.equal(journal.filter(row => row.event_type === EventType.RUN_FINISHED).length, 1);
+    const replay = await runCopilotKitAgent(restartedUrl, resume);
+    assert.equal(replay.filter(event => event.type === EventType.RUN_STARTED).length, 1);
+    assert.equal(replay.filter(event => event.type === EventType.RUN_ERROR).length, 0);
+    assertRunStatusCompletedBeforeFinish(replay);
+    assert.deepEqual(reviewStore.runEvents.listByRun(scope), journal);
+  } finally {
+    reviewStore.close();
+  }
   console.log(
-    "CopilotKit run smoke OK: endpoint run, branch thread creation, bad model failure persistence, terminal order, tool results, persistence, replay, suspended state, run timeout"
+    (process.env.AV_TEST_POSTGRES_URL ? "PostgreSQL" : "SQLite") + " CopilotKit run smoke OK: restart and consume one approval, endpoint run, branch thread creation, bad model failure persistence, terminal order, tool results, persistence, replay, suspended state, run timeout"
   );
 } finally {
-  await closeHttpServer(server);
+  if (server?.listening) await closeHttpServer(server);
   await closeHttpServer(modelProviderServer);
+  await stores.cleanup();
 }
 
 process.exit(0);

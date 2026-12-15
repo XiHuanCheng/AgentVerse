@@ -115,7 +115,11 @@
     "smoke:tool-state": "npm run build && node scripts/smoke-tool-state-isolation.mjs",
     "smoke:config-api": "npm run build && node scripts/smoke-config-api.mjs",
     "seed:fixtures": "node scripts/seed-local-fixtures.mjs",
-    "seed:dtc-growth-demo": "node scripts/seed-dtc-growth-demo.mjs"
+    "seed:dtc-growth-demo": "node scripts/seed-dtc-growth-demo.mjs",
+    "check:boundaries": "node scripts/check-module-boundaries.mjs",
+    "platform:init": "node scripts/platform-init.mjs",
+    "platform:migrate": "node scripts/platform-migrate.mjs",
+    "test:platform": "node --test --test-concurrency=1 --test-force-exit scripts/platform*.test.mjs"
   },
   "devDependencies": {
     "@types/busboy": "^1.5.4",

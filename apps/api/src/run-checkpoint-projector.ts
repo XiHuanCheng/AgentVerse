@@ -44,7 +44,8 @@ export class RunCheckpointProjector {
     if (event.type === EventType.RUN_FINISHED || event.type === EventType.RUN_ERROR) {
       this.createLatestCheckpoint(envelope, {
         kind: "run-terminal",
-        label: event.type === EventType.RUN_ERROR ? "Run failed" : "Run completed",
+        label: event.type === EventType.RUN_ERROR ? "Run failed"
+          : event.status === "cancelled" ? "Run canceled" : "Run completed",
         status: event.type === EventType.RUN_ERROR ? "failed" : "terminal"
       });
     }

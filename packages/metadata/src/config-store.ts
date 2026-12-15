@@ -1,3 +1,4 @@
+import type { MetadataDatabase } from "./index.js";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -130,7 +131,7 @@ export const initializeConfigSchema = (db: DatabaseSync): void => {
 };
 
 export class ConfigResourceRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   /** Create or update one workspace-scoped configuration resource. */
   upsert(input: UpsertConfigResourceInput): ConfigResourceRecord {
@@ -219,7 +220,7 @@ export class ConfigResourceRepository {
 export class EncryptedSecretStore {
   private readonly key: Buffer | undefined;
 
-  constructor(private readonly db: DatabaseSync, masterKey?: string) {
+  constructor(private readonly db: MetadataDatabase, masterKey?: string) {
     this.key = masterKey ? createHash("sha256").update(masterKey).digest() : undefined;
   }
 
@@ -316,7 +317,7 @@ export class EncryptedSecretStore {
 }
 
 export class ConfigJobRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: MetadataDatabase) {}
 
   /** Create a queued persistent configuration job. */
   create(input: {

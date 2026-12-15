@@ -320,10 +320,14 @@ export const createDataFoundry = async (
     ...(input.mcpToolNames?.length ? { mcpToolNames: input.mcpToolNames } : {})
   });
   const contextRunState = toolObservationBoundary.contextRunState;
-  if (input.initialContextPackage) {
-    contextRunState.merge(input.initialContextPackage);
+  if (input.initialContextPackage?.runId === input.runContext.run_id) {
+    // A resumed approval continues the same package, including the last recorded plan.
+    contextRunState.restore(input.initialContextPackage);
+  } else {
+    // A fork incorporates visible evidence into a fresh package of its own.
+    if (input.initialContextPackage) contextRunState.merge(input.initialContextPackage);
+    input.contextPackageRecorder?.record({ contextPackage: contextRunState.package });
   }
-  input.contextPackageRecorder?.record({ contextPackage: contextRunState.package });
 
   const runDir = resolveWorkspaceDir({
     runContext: input.runContext,
