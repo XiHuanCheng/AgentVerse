@@ -1,5 +1,5 @@
-import type { ConfigItemStatus } from "../app/data-tasks/data-task-state";
-import type { LiveRun } from "../app/data-tasks/live-run-state";
+import type { ConfigItemStatus } from "../workbench/workspace-state";
+import type { LiveRun } from "../features/datalab";
 import type { TranslateFn } from "./types";
 
 export function translateRunStatus(

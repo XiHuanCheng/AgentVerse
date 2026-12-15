@@ -8,7 +8,7 @@ import {
   deriveRunUsage,
   reduceLiveRunEvent,
   resolveTokenUsageForEvent,
-} from "../apps/web/src/app/data-tasks/live-run-state.ts";
+} from "../apps/web/src/features/datalab/live-run-state.ts";
 
 const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8787";
 const client = createAuthenticatedTestClient({ baseUrl: API_BASE });

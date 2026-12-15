@@ -1,5 +1,5 @@
 import type { BackendCapabilitiesResponse } from "./types";
-import type { BackendCapability } from "../../app/data-tasks/data-task-state";
+import type { BackendCapability } from "../../workbench/workspace-state";
 
 export type RuntimeCapability = "conversationMemory" | "knowledge" | "mcp" | "skills";
 

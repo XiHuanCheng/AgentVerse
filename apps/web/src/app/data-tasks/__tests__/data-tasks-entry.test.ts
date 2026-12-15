@@ -8,7 +8,7 @@ describe("data-tasks production entry", () => {
       join(__dirname, "../page.tsx"),
       "utf8",
     );
-    expect(source).toContain('nextDynamic(() => import("./data-tasks-app")');
+    expect(source).toContain('nextDynamic(() => import("../../workbench/WorkbenchApp")');
     expect(source).not.toContain("@copilotkit/react-core");
     expect(source.split("\n").length).toBeLessThan(40);
   });

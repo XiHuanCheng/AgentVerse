@@ -117,7 +117,7 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
   return parsed as T;
 }
 
-async function requestEnvelope<T>(
+export async function requestEnvelope<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {

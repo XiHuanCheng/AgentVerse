@@ -3,7 +3,7 @@
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { LocaleProvider } from "../../i18n/locale-context";
-import { WindowBar } from "../../app/data-tasks/agentverse/WindowBar";
+import { WindowBar } from "../../workbench/WindowBar";
 import { configApi } from "../../lib/config-api/client";
 
 export type AuthMode = "login" | "register" | "forgot" | "verify" | "reset";

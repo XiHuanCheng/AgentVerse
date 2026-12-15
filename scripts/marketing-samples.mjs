@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { tsImport } from "tsx/esm/api";
 
-const { catalog, localizedCopy } = await tsImport("../apps/web/src/app/data-tasks/agentverse/marketing/data.ts", import.meta.url);
+const { catalog, localizedCopy } = await tsImport("../apps/web/src/features/marketing/data.ts", import.meta.url);
 const output = name => fileURLToPath(new URL("../apps/web/public/marketing/" + name, import.meta.url));
 
 // Left, top and width of the 4:3 detail window on each square 623 px scene.

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import "./data-tasks/agentverse/workbench.css";
-import "./data-tasks/agentverse/resources.css";
+import "../workbench/workbench.css";
+import "../workbench/resources.css";
 import "@copilotkit/react-core/v2/styles.css";
-import "./data-tasks/agentverse/chat-theme.css";
+import "../workbench/chat-theme.css";
 
 export const metadata: Metadata = {
   title: {

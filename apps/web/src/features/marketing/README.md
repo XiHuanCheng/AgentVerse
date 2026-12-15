@@ -1,0 +1,77 @@
+# 瑞和科技 · 内容营销 Agent
+
+通过 AgentVerse 的「内容营销 Agent」进入。支持 `/#marketing` 与 `/data-tasks#marketing`。工作台沿用宿主登录、侧栏和语言设置，默认展示本地演示，使用浏览器状态和样片。右上角的「海报任务」单独连接工作区 API，不修改演示任务和模拟上架计划。
+
+## 服务端海报
+
+1. 选择「海报任务」，也可从「创作中心 → 图片生成 → 在服务端制作海报」带入商品、平台、语言和文案。打开页面先读取工作区最近 50 条任务。服务停用时可点「返回本地演示」。
+2. 检查样图和文案，点「提交海报」。服务端按请求键去重，Worker 使用商品样图与文案合成 JPEG。编辑对话、视频分镜和浏览器内的审核操作不随海报请求发送。
+3. 刷新页面可恢复任务进度。排队或合成中可取消，合成失败后可重试。等待确认期间若连接中断，先核对任务再重发。相同的未确认请求在同一标签页复用原键。
+4. 生成完成后可查看和下载海报。点击「审核通过」确认当前产物版本。仅更新审核记录，不向电商平台发布。
+
+页面在浏览器标签页可用的会话存储中按账号记录当前模式和待确认请求。任务、产物和审核状态以服务端为准。
+
+## 演示路径
+
+1. 在「商品上架 → 选品分层」查看 12 款商品的 24 个规格。AI 根据模拟的周销量、增长率、毛利率和库存覆盖天数推荐 A 主推、B 测试、C 观察。可筛选、批量勾选、手动改层。确认后，按最终层级给出优惠和推广建议。
+2. 在「上品策略」点详情调整平台、语言、价格、优惠和卖点。也可以从总览直接打开已完成选品的日本市场奶油风客厅地毯策略。
+3. 「采纳并制作」默认先写文案。试试在「对话调整」里输入「文案改为 クリームのラグで、足もとにやさしさを。」。支持本地规则改稿、撤销和评价。任务审核后用文案做图，再从已入库的场景图进入「图生视频」。
+4. 可选六个平台的本地爆款样片参考节奏，也可只用商品信息。生成 5 或 6 个共 15 秒的分镜，编辑、排序并逐镜通过。调整已审镜头后需复审，变更创作条件后需重新生成。旧三镜草稿可扩展并保留已编辑内容。
+5. 视频任务完成后可预览并评价。播放器叠加分镜字幕，下载的是无字幕 MP4 样片。文案、图、视频任务和分镜都可独立点赞或点踩。
+6. 审核入库图片或视频后，在「商品上架 → 制作上架」模拟发布。日本站奶油风客厅地毯会触发七日点击率下降 32% 的示例预警。采纳整改建议后，重新制作、审核、模拟上架即可关闭预警。
+
+「生成任务」首列按图片、视频和文案标识类型，可按类型、状态和关键词筛选。点击缩略图预览，在列表或详情内点「满意」或「不满意」。通过「重新生成」可按原参数提交，也可返回创作中心调整。已入库任务会生成新任务并保留原素材与评价，待审核任务会更新版本并重新审核。未通过分镜审核的视频需先进入创作中心审核。
+
+「生成任务」预留一条失败任务，可试用重试与重做。单个待审或失败任务最多重做或重试三次。浏览器按账号保存选品结果、策略、任务、草稿、收藏、评价和预警，依据任务开始时间恢复进度。点击运营总览底部的「重置工作台」并确认可重跑演示。
+
+## 素材库
+
+初始库包含 12 条视频样片、84 张图片、12 条营销文案和 3 个直播高光片段。视频提供种草内容、转化口播、爆款复刻和投放素材四个演示分类。图片含 12 张白底图、12 张场景图、12 张细节图和 48 张四语海报。「投放平台」包含小红书、TK、亚马逊、Shopify、Temu 和虾皮，每个平台预置 2 条视频、14 张图片和 2 条文案。平台名称支持中英文搜索，审核入库的作品归入创作时选定的平台。
+
+在「图片素材」选择「营销海报」「地毯」，可见 8 张海报。再选泰语并搜索「奶油风」，可预览唯一匹配的泰语海报。「做同款」会带入对应的商品、语言、风格和提示词。各素材区独立显示收藏，切换分区会清空筛选条件。审核后的新内容会出现在相应分区最前面。
+
+## 迁移边界与验证
+
+- 从旧版 fuzhuang-workflow 的 MarketingPage、StyleReferencePanel、JimengStudio 和 JimengResultPreview 改造选品、风格、分镜、参考图和媒体预览。AssetsPage、JobsPage 中的筛选和任务交互合并进统一页面。
+- `service.ts` 管理本地演示。`poster-jobs.ts` 和 `use-poster-jobs.ts` 管理工作区海报请求、恢复和轮询。`PosterWorkspace.test.tsx` 验证请求重试、取消竞争和审核回执。
+- 运行 `npm run test:web`、`npm run typecheck` 和 `npm run build:web`。完整路径测试还覆盖切出营销模块、恢复进度与语言切换。
+
+## 演示媒体
+
+`apps/web/public/marketing` 包含 12 件商品的 84 张 WebP 和 12 条 432 × 768、15 秒的无声 MP4。场景和白底照片使用内置 imagegen 生成，白底图分别以上一轮的同组场景为参考。每组按左上、右上、左下、右下拆分。细节图和四语海报由 `node scripts/marketing-samples.mjs` 从本地商品图及文案排版。视频用 FFmpeg 将场景、局部和白底三个镜头按 5 秒一段剪辑。
+
+### 场景图提示词
+
+每组分别在下列通用提示词后追加对应商品描述。
+
+> A photorealistic home furnishings photography contact sheet, square, EXACTLY 2 columns x 2 rows of 4 separate full-bleed photographs in a strict grid with edges meeting exactly at 50%, no gutters, no borders, no text or watermark or people. Each quadrant a distinct magazine-quality natural interior product photograph. Captivating, real lived-in textures, directional sunlit windows creating long soft shadows, refined Japandi design, warm oak, light limestone, bright daylight, clean and calm earthy palette with hints of green. Product must fill center of its own photo, centered for both horizontal and vertical crops. Tactile with rich contrast. The four photographs in reading order from top-left, top-right, bottom-left, bottom-right:
+
+**第 1 组**
+
+> 1. Cream rectangular luxurious fluffy living room rug with subtle raised irregular linear pattern, against a low oatmeal sofa and a sunlit wood floor. 2. Muted sage-green ribbed rectangular absorbent bath mat, at a white freestanding bathtub, pale travertine bathroom. 3. A single minimal round natural oak pedestal side table with carved fluted wood on cylinder base, ceramic cup and magazine, by an ivory curtain in a small living room. 4. Caramel coir doormat with black arched rainbow line motif and no text in an elegant pale wood entryway.
+
+**第 2 组**
+
+> 1. Curved ivory boucle three-seat sofa with two sand linen cushions, midcentury apartment. 2. Square rust velvet cushion with fine cord texture on cream sofa with linen throw. 3. Floating style warm walnut bedside table with one drawer on slender legs beside linen bed, small reading light. 4. Olive green narrow checkered anti-fatigue kitchen runner mat on a tiled floor by warm cream cabinetry.
+
+**第 3 组**
+
+> 1. Boucle accent chair in moss green with rounded arms on a sunlit floor next to tall dry grasses. 2. A large circular braided natural jute rug beneath a wooden low table on a sunlit living room floor. 3. A ribbed pale clay ceramic vase with two sculptural leafy branches on a kitchen island. 4. A soft beige chunky knit blanket with draped fringed ends on a pale linen bed.
+
+### 白底图提示词
+
+每组分别在下列通用提示词后追加对应商品描述。
+
+> Transform the provided home decor 2x2 contact sheet into a matching 2x2 clean product catalog sheet on seamless pure white, keeping the same FOUR specific products in the same positions, scale to comfortably fill each quadrant with white space surrounding. Only one isolated object per quadrant with subtle grounding shadow. No props, no backgrounds, no labels or text, no margins between cells. Preserve all textures, colors, and forms, show the full product with nothing cropped. Same exact square grid. In reading order, isolate ONLY
+
+**第 1 组**
+
+> the cream living room rug alone in three quarter angled view, the sage ribbed bath mat, the oak fluted base round table without props, and the caramel doormat with the black arch.
+
+**第 2 组**
+
+> the boucle sofa, the rust cushion by itself, the walnut nightstand with empty top, and the green checkered kitchen runner.
+
+**第 3 组**
+
+> the olive green chair, the round braided jute rug without furniture, the fluted ceramic vase without leaves or stems, and the textured knit blanket neatly folded.

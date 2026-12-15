@@ -12,7 +12,7 @@ import {
   type WorkspaceConfigItem,
   type WorkspaceConfigKind,
   type WorkspaceConfigStore,
-} from "../../app/data-tasks/data-task-state";
+} from "../../workbench/workspace-state";
 
 function asString(value: unknown): string {
   if (value === undefined || value === null) return "";

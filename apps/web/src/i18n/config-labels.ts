@@ -1,4 +1,4 @@
-import type { ConfigFieldDef, WorkspaceConfigKind } from "../app/data-tasks/data-task-state";
+import type { ConfigFieldDef, WorkspaceConfigKind } from "../workbench/workspace-state";
 import type { TranslateFn } from "./types";
 
 /** Resolve a message key, falling back to the provided English/default copy. */

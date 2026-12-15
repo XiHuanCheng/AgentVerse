@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
-@source "./data-tasks/components/XhsWorkbenchPanel.tsx";
-@source "./data-tasks/components/XhsDiscoveryPanel.tsx";
-@source "./data-tasks/components/XhsAnalysisStages.tsx";
-@source "./data-tasks/components/XhsDeliveryStages.tsx";
-@source "./data-tasks/components/XhsStageContext.tsx";
-@source "./data-tasks/components/XhsStageRules.tsx";
+@source "../features/datalab/components/XhsWorkbenchPanel.tsx";
+@source "../features/datalab/components/XhsDiscoveryPanel.tsx";
+@source "../features/datalab/components/XhsAnalysisStages.tsx";
+@source "../features/datalab/components/XhsDeliveryStages.tsx";
+@source "../features/datalab/components/XhsStageContext.tsx";
+@source "../features/datalab/components/XhsStageRules.tsx";
 
 :root {
   /* Codex-style neutral workbench palette */
