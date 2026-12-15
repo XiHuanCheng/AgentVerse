@@ -14,17 +14,17 @@ const embeddingConfig = {
   provider: "openai-compatible"
 };
 
-const createHarness = (embeddingService?: EmbeddingService) => {
+const createHarness = async (embeddingService?: EmbeddingService) => {
   const root = mkdtempSync(join(tmpdir(), "knowledge-lifecycle-"));
-  const metadataStore = createMetadataStore({
+  const metadataStore = await createMetadataStore({
     database_path: join(root, "metadata.sqlite")
   });
-  onTestFinished(() => {
-    metadataStore.close();
+  onTestFinished(async () => {
+    await metadataStore.close();
     rmSync(root, { force: true, recursive: true });
   });
-  const { userId, workspaceId } = createVerifiedTestIdentity(metadataStore);
-  metadataStore.configResources.upsert({
+  const { userId, workspaceId } = await createVerifiedTestIdentity(metadataStore);
+  await metadataStore.configResources.upsert({
     id: "kb-1",
     workspace_id: workspaceId,
     user_id: userId,
@@ -47,11 +47,29 @@ const createHarness = (embeddingService?: EmbeddingService) => {
 };
 
 describe("LocalKnowledgeService document lifecycle", () => {
+  it("rolls back chunk and vector deletion when the document cannot be removed", async () => {
+    const { knowledge, metadataStore, userId } = await createHarness({
+      embed: async (texts) => texts.map(() => [1, 0, 0])
+    });
+    const scope = { user_id: userId, collection_id: "kb-1" };
+    const doc = await knowledge.ingestText({ ...scope, filename: "retain.md", content: "keep these rows" });
+    await metadataStore.db.exec(`
+      CREATE TRIGGER prevent_delete BEFORE DELETE ON knowledge_documents
+      BEGIN SELECT RAISE(ABORT, 'deletion blocked'); END;
+    `);
+    await expect(knowledge.deleteDocument({ ...scope, document_id: doc.id })).rejects.toThrow("deletion blocked");
+    expect(await knowledge.listDocuments(scope)).toHaveLength(1);
+    for (const table of ["knowledge_chunks", "knowledge_embeddings"]) {
+      const row = await metadataStore.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE document_id = ?`).get(doc.id);
+      expect(row?.count).toBe(1);
+    }
+  });
+
   it("hard-deletes a document and cascades chunks, embeddings, and FTS rows", async () => {
     const embed: EmbeddingService = {
       embed: async (texts) => texts.map((_, index) => [index + 1, 0, 0])
     };
-    const { knowledge, metadataStore, userId } = createHarness(embed);
+    const { knowledge, metadataStore, userId } = await createHarness(embed);
     const doc = await knowledge.ingestText({
       user_id: userId,
       collection_id: "kb-1",
@@ -65,22 +83,22 @@ describe("LocalKnowledgeService document lifecycle", () => {
       content: "beta cost metric two"
     });
 
-    const deleted = knowledge.deleteDocument({
+    const deleted = await knowledge.deleteDocument({
       user_id: userId,
       collection_id: "kb-1",
       document_id: doc.id
     });
     expect(deleted).toEqual({ deleted: true, id: doc.id });
 
-    const remaining = knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" });
+    const remaining = await knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" });
     expect(remaining.map((item) => item.id)).toEqual([other.id]);
 
-    const chunkCount = metadataStore.db.prepare(
+    const chunkCount = await metadataStore.db.prepare(
       "SELECT COUNT(*) AS count FROM knowledge_chunks WHERE document_id = ?"
     ).get(doc.id) as { count: number };
     expect(chunkCount.count).toBe(0);
 
-    const embeddingCount = metadataStore.db.prepare(
+    const embeddingCount = await metadataStore.db.prepare(
       "SELECT COUNT(*) AS count FROM knowledge_embeddings WHERE document_id = ?"
     ).get(doc.id) as { count: number };
     expect(embeddingCount.count).toBe(0);
@@ -103,7 +121,7 @@ describe("LocalKnowledgeService document lifecycle", () => {
         return texts.map((_, index) => [index + 1, 0, 0]);
       }
     };
-    const { knowledge, metadataStore, userId } = createHarness(embed);
+    const { knowledge, metadataStore, userId } = await createHarness(embed);
 
     await expect(knowledge.ingestText({
       user_id: userId,
@@ -112,7 +130,7 @@ describe("LocalKnowledgeService document lifecycle", () => {
       content: "alpha revenue metric recoverable"
     })).rejects.toThrow(/EMBEDDING_REQUEST_FAILED/);
 
-    const failed = knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" })[0];
+    const failed = (await knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" }))[0];
     expect(failed?.status).toBe("failed");
 
     shouldFail = false;
@@ -123,7 +141,7 @@ describe("LocalKnowledgeService document lifecycle", () => {
     });
     expect(recovered.status).toBe("ready");
 
-    const embeddingCount = metadataStore.db.prepare(
+    const embeddingCount = await metadataStore.db.prepare(
       "SELECT COUNT(*) AS count FROM knowledge_embeddings WHERE document_id = ?"
     ).get(failed!.id) as { count: number };
     expect(embeddingCount.count).toBeGreaterThan(0);
@@ -139,18 +157,18 @@ describe("LocalKnowledgeService document lifecycle", () => {
         return texts.map((_, index) => [index + 1, 0, 0]);
       }
     };
-    const { knowledge, userId } = createHarness(embed);
+    const { knowledge, userId } = await createHarness(embed);
     await expect(knowledge.ingestText({
       user_id: userId,
       collection_id: "kb-1",
       filename: "stuck.md",
       content: "alpha revenue metric stuck"
     })).rejects.toThrow(/EMBEDDING_REQUEST_FAILED/);
-    expect(knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" })[0]?.status).toBe("failed");
+    expect((await knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" }))[0]?.status).toBe("failed");
 
     shouldFail = false;
     await knowledge.reindex({ user_id: userId, collection_id: "kb-1" });
-    expect(knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" })[0]?.status).toBe("ready");
+    expect((await knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" }))[0]?.status).toBe("ready");
   });
 
   it("clears partial vectors and marks documents failed when collection reindex aborts mid-batch", async () => {
@@ -165,7 +183,7 @@ describe("LocalKnowledgeService document lifecycle", () => {
         return texts.map((_, index) => [index + 1, 0, 0]);
       }
     };
-    const { knowledge, metadataStore, userId } = createHarness(embed);
+    const { knowledge, metadataStore, userId } = await createHarness(embed);
     for (let index = 0; index < 33; index += 1) {
       const doc = await knowledge.ingestText({
         user_id: userId,
@@ -183,11 +201,11 @@ describe("LocalKnowledgeService document lifecycle", () => {
       collection_id: "kb-1"
     })).rejects.toThrow(/EMBEDDING_REQUEST_FAILED:500:mid-reindex/);
 
-    const documents = knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" });
+    const documents = await knowledge.listDocuments({ user_id: userId, collection_id: "kb-1" });
     expect(documents).toHaveLength(33);
     expect(documents.every((item) => item.status === "failed")).toBe(true);
 
-    const embeddingCount = metadataStore.db.prepare(
+    const embeddingCount = await metadataStore.db.prepare(
       "SELECT COUNT(*) AS count FROM knowledge_embeddings WHERE user_id = ? AND collection_id = ?"
     ).get(userId, "kb-1") as { count: number };
     expect(embeddingCount.count).toBe(0);
@@ -200,7 +218,7 @@ describe("LocalKnowledgeService document lifecycle", () => {
       }
     };
     // FTS-only ingest (no embedding key) leaves a ready document with chunks.
-    const { knowledge, metadataStore, userId } = createHarness();
+    const { knowledge, metadataStore, userId } = await createHarness();
     const doc = await knowledge.ingestText({
       user_id: userId,
       collection_id: "kb-1",
@@ -220,7 +238,7 @@ describe("LocalKnowledgeService document lifecycle", () => {
       document_id: doc.id
     })).rejects.toThrow(/EMBEDDING_REQUEST_FAILED/);
 
-    expect(knowledgeWithEmbed.listDocuments({ user_id: userId, collection_id: "kb-1" })[0]?.status)
+    expect((await knowledgeWithEmbed.listDocuments({ user_id: userId, collection_id: "kb-1" }))[0]?.status)
       .toBe("failed");
   });
 });

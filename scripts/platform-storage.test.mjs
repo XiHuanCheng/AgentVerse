@@ -19,34 +19,34 @@ import { migrate } from "./platform-migrate.mjs";
 
 const url = process.env.AV_TEST_POSTGRES_URL;
 const secret = randomUUID();
-function seed(db, root) {
-  const { userId: user_id, workspaceId: workspace_id } = createVerifiedTestIdentity(db);
+async function seed(db, root) {
+  const { userId: user_id, workspaceId: workspace_id } = await createVerifiedTestIdentity(db);
   const scope = { user_id, workspace_id };
   const docs = new LocalSqliteKnowledgeDocumentStore(db);
-  docs.initializeSchema();
-  const document_id = docs.createDocumentWithChunks({
+  await docs.initializeSchema();
+  const document_id = await docs.createDocumentWithChunks({
     user_id,
     collection_id: "catalog",
     filename: "catalog.txt",
     chunks: ["Red chair", "blue scarf"]
   });
-  docs.markDocumentReady({ document_id, user_id });
-  const vault = db.secrets.put({
+  await docs.markDocumentReady({ document_id, user_id });
+  const vault = await db.secrets.put({
     ...scope,
     owner_id: "key",
     owner_kind: "test",
     value: { value: "private" }
   });
-  db.sessions.create({ user_id, id: "thread", title: "迁移测试" });
-  const run = RunLifecycle.claim(db, { user_id, id: "run", session_id: "thread", user_input: "hello" });
-  assert.ok(run.heartbeat());
-  assert.throws(() =>
-    RunLifecycle.claim(db, { user_id, id: "race", session_id: "thread", user_input: "race" })
+  await db.sessions.create({ user_id, id: "thread", title: "迁移测试" });
+  const run = await RunLifecycle.claim(db, { user_id, id: "run", session_id: "thread", user_input: "hello" });
+  assert.ok(await run.heartbeat());
+  await assert.rejects(async () =>
+    await RunLifecycle.claim(db, { user_id, id: "race", session_id: "thread", user_input: "race" })
   );
-  RunLifecycle.cancel(db, run.attempt, "cancel");
-  assert.equal(run.isCurrent(), false);
+  await RunLifecycle.cancel(db, run.attempt, "cancel");
+  assert.equal(await run.isCurrent(), false);
   const service = new LocalFileAssetService(db, { storageRoot: join(root, "files") });
-  const { ref, asset } = service.createRef({
+  const { ref, asset } = await service.createRef({
     ...scope,
     filename: "sample.txt",
     content: Buffer.from("shared bytes"),
@@ -58,20 +58,20 @@ async function check(db, root, fixture) {
   const { user_id, workspace_id, id, vault } = fixture;
   const docs = new LocalSqliteKnowledgeDocumentStore(db);
   assert.equal(
-    docs.retrieveFullText({ user_id, collection_id: "catalog", query: "chair", policy: { topK: 1 } })[0]
+    (await docs.retrieveFullText({ user_id, collection_id: "catalog", query: "chair", policy: { topK: 1 } }))[0]
       .content,
     "Red chair"
   );
   assert.equal((await db.sessions.listAsync({ user_id }))[0].title, "迁移测试");
-  assert.deepEqual(db.secrets.get({ user_id, workspace_id, ref: vault }), { value: "private" });
+  assert.deepEqual(await db.secrets.get({ user_id, workspace_id, ref: vault }), { value: "private" });
   const scope = { user_id, run_id: "run" };
-  assert.equal(db.runs.get(scope).status, "canceled");
+  assert.equal((await db.runs.get(scope)).status, "canceled");
   assert.deepEqual(
-    db.runEvents.listByRun(scope).map((e) => e.seq),
+    (await db.runEvents.listByRun(scope)).map((e) => e.seq),
     [1, 2, 3, 4]
   );
   const service = new LocalFileAssetService(db, { storageRoot: join(root, "files") });
-  assert.equal(service.readRef({ user_id, workspace_id, id }).body.toString(), "shared bytes");
+  assert.equal((await service.readRef({ user_id, workspace_id, id })).body.toString(), "shared bytes");
 }
 for (const backend of ["sqlite", "postgres"]) {
   test(
@@ -84,11 +84,11 @@ for (const backend of ["sqlite", "postgres"]) {
       try {
         db =
           backend === "sqlite"
-            ? createMetadataStore({ database_path: ":memory:", secret_master_key: secret })
+            ? await createMetadataStore({ database_path: ":memory:", secret_master_key: secret })
             : await createPostgresMetadataStore(url, secret, schema);
-        await check(db, root, seed(db, root));
+        await check(db, root, await seed(db, root));
       } finally {
-        db?.close();
+        await db?.close();
         if (backend === "postgres") await drop(schema);
         await rm(root, { recursive: true, force: true, maxRetries: 4 });
       }
@@ -117,9 +117,9 @@ test(
     const database_path = join(source, "metadata", "workbench.sqlite");
     const args = { url, schema, source, target };
     try {
-      const db = createMetadataStore({ database_path, secret_master_key: secret });
-      const fixture = seed(db, source);
-      db.close();
+      const db = await createMetadataStore({ database_path, secret_master_key: secret });
+      const fixture = await seed(db, source);
+      await db.close();
       const posters = new PosterStore({ filename: join(source, "metadata", "posters.sqlite") });
       const owner = { userId: fixture.user_id, workspaceId: fixture.workspace_id };
       const job = await posters.create(owner, "example", { kind: "image" });
@@ -142,14 +142,14 @@ test(
       try {
         await check(moved, target, fixture);
       } finally {
-        moved.close();
+        await moved.close();
       }
       assert.deepEqual(await readFile(database_path), before);
-      const original = createMetadataStore({ database_path, secret_master_key: secret });
+      const original = await createMetadataStore({ database_path, secret_master_key: secret });
       try {
         await check(original, source, fixture);
       } finally {
-        original.close();
+        await original.close();
       }
       await writeFile(fixture.path.replace(source, target), "corrupted");
       await assert.rejects(migrate({ ...args, verify: true }), /Content mismatch/);

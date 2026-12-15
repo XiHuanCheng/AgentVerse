@@ -198,7 +198,7 @@ const routeConfigRequest = async (
   }
 
   if (root === "me") {
-    return handleMeRequest(request, context);
+    return await handleMeRequest(request, context);
   }
   if (pathname === "/api/v1/platform-ops/query") {
     return platformOpsQuery(request, context, readJsonBody);
@@ -218,13 +218,13 @@ const routeConfigRequest = async (
   if (pathname === "/api/v1/xhs-workbench/assist") {
     if (request.method !== "POST") return methodNotAllowed();
     return runXhsAssistance(await readJsonBody(request), context, async (instruction, data) => {
-      const modelId = buildRunDefaults(context).activeLlmProfileId;
-      const profile = typeof modelId === "string" ? context.metadataStore.configResources.find({
+      const modelId = (await buildRunDefaults(context)).activeLlmProfileId;
+      const profile = typeof modelId === "string" ? await context.metadataStore.configResources.find({
         id: modelId, kind: "model-profile", user_id: context.userId, workspace_id: context.workspaceId
       }) : undefined;
       if (!profile) throw new Error("PROVIDER_CONFIG_MISSING:workspace-default");
       type ChatModel = ReturnType<ReturnType<typeof createOpenAI>["chat"]>;
-      const provider = resolveProfileProvider(profile, context);
+      const provider = await resolveProfileProvider(profile, context);
       const result = await (provider.model as ChatModel).doGenerate({
         prompt: [
           { role: "system", content: instruction },
@@ -249,7 +249,7 @@ const routeConfigRequest = async (
   }
   if (root === "workspace-config") {
     if (request.method === "GET") {
-      return ok(buildWorkspaceConfig(context));
+      return ok(await buildWorkspaceConfig(context));
     }
     if (request.method === "PATCH") {
       return handleWorkspaceConfigPatch(request, context);
@@ -257,7 +257,7 @@ const routeConfigRequest = async (
     return methodNotAllowed();
   }
   if (root === "run-defaults" && request.method === "GET") {
-    return ok(buildRunDefaults(context));
+    return ok(await buildRunDefaults(context));
   }
   if (root === "capabilities") {
     return handleCapabilitiesRequest(request.method);
@@ -275,7 +275,7 @@ const routeConfigRequest = async (
     return handleCheckpointRequest(request, segments.slice(1), context);
   }
   if (root === "jobs") {
-    return handleJobRequest(request, segments.slice(1), context);
+    return await handleJobRequest(request, segments.slice(1), context);
   }
   if (root === "runs") {
     return handleRunRequest(request, segments.slice(1), context);
@@ -305,7 +305,7 @@ const handleXhsDiscoveryRequest = async (
   resource: "config" | "search"
 ): Promise<ConfigApiResponse> => {
   if (resource === "config" && request.method === "GET") {
-    return getXhsDiscoveryConfig(context);
+    return await getXhsDiscoveryConfig(context);
   }
   if (request.method !== (resource === "config" ? "PUT" : "POST")) {
     return methodNotAllowed();
@@ -323,7 +323,7 @@ const handleXhsDiscoveryRequest = async (
     return searchXhsDiscovery(body, context);
   }
   try {
-    return withConfigTransaction(context.metadataStore, () => saveXhsDiscoveryConfig(body, context));
+    return await withConfigTransaction(context.metadataStore, async () => await saveXhsDiscoveryConfig(body, context));
   } catch (error) {
     if (messageOf(error).startsWith("SECRET_MASTER_KEY_REQUIRED")) {
       return fail(503, "SECRET_MASTER_KEY_REQUIRED", "桌面端暂时无法加密保存密钥。");
@@ -341,7 +341,7 @@ const handleXhsRectificationsRequest = async (
   const scope = { userId, workspaceId };
   if (!taskSegment) {
     return request.method === "GET"
-      ? ok({ records: listXhsRectifications(metadataStore, scope) })
+      ? ok({ records: await listXhsRectifications(metadataStore, scope) })
       : methodNotAllowed();
   }
   if (request.method !== "POST") return methodNotAllowed();
@@ -357,7 +357,7 @@ const handleXhsRectificationsRequest = async (
   }
   const note = stringValue(body.note)?.trim();
   if (!note || note.length > 2_000) return fail(400, "BAD_REQUEST", "请填写 2,000 字以内的实际整改内容。");
-  const result = withConfigTransaction(metadataStore, () => recordXhsRectification(metadataStore, scope, taskId, note));
+  const result = await withConfigTransaction(metadataStore, async () => await recordXhsRectification(metadataStore, scope, taskId, note));
   if (!result) return fail(404, "RESOURCE_NOT_FOUND", "找不到本工作区的整改任务。");
   if ("conflict" in result) return fail(409, "CONFLICT", "该整改任务已有执行记录，请刷新后查看。");
   return ok(result);
@@ -375,7 +375,7 @@ const handleXhsWorkbenchRequest = async (
   };
   const repository = context.metadataStore.configResources;
   if (request.method === "GET") {
-    const resource = repository.find(scope);
+    const resource = await repository.find(scope);
     return ok({
       revision: resource?.revision ?? 0,
       state: resource ? readXhsWorkbenchState(resource.payload) : EMPTY_XHS_WORKBENCH
@@ -395,14 +395,14 @@ const handleXhsWorkbenchRequest = async (
     throw error;
   }
   const revision = readXhsInteger(body.revision, "revision");
-  return withConfigTransaction(context.metadataStore, () => {
-    const current = repository.find(scope);
+  return await withConfigTransaction(context.metadataStore, async () => {
+    const current = await repository.find(scope);
     if ((current?.revision ?? 0) !== revision) {
       return fail(409, "REVISION_CONFLICT", "The workbench was updated. Reload it before saving again.");
     }
     const previous = current ? readXhsWorkbenchState(current.payload) : undefined;
     const state = readXhsWorkbenchState(body.state, previous);
-    const saved = repository.upsert({
+    const saved = await repository.upsert({
       ...scope,
       name: "小红书运营",
       payload: state,
@@ -757,14 +757,14 @@ const isXhsCalendarDate = (value: string): boolean => {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 };
 
-const handleMeRequest = (
+const handleMeRequest = async (
   request: IncomingMessage,
   context: Required<ConfigApiContext>
-): ConfigApiResponse => {
+): Promise<ConfigApiResponse> => {
   if (request.method !== "GET") {
     return methodNotAllowed();
   }
-  const user = context.metadataStore.users.getById({ user_id: context.userId });
+  const user = await context.metadataStore.users.getById({ user_id: context.userId });
   return ok({
     user: authUserDto(user),
     workspace: defaultWorkspaceDto(context.workspaceId)
@@ -828,7 +828,7 @@ const handleChatUpload = async (
   // Best-effort: a failure to register must not fail the upload (the file is already on disk).
   let fileId: string | undefined;
   try {
-    const resolved = context.fileAssetService.createRef({
+    const resolved = await context.fileAssetService.createRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       session_id: sessionId,
@@ -913,23 +913,23 @@ const handleDatasourceUpload = async (
 
 // Deleting a session cascades to its branches. Check the stored claim directly:
 // a just-started run may not have registered its cancellation handle yet.
-function hasActiveConversationRun(store: MetadataStore, userId: string, sessionId: string): boolean {
+async function hasActiveConversationRun(store: MetadataStore, userId: string, sessionId: string): Promise<boolean> {
   const pending = new Set([sessionId]);
   for (const id of pending) {
-    if (store.runs.findActiveBySession({ user_id: userId, session_id: id })) return true;
-    const children = store.sessionBranches.listChildrenForParents({ user_id: userId, parent_session_ids: [id] });
+    if (await store.runs.findActiveBySession({ user_id: userId, session_id: id })) return true;
+    const children = await store.sessionBranches.listChildrenForParents({ user_id: userId, parent_session_ids: [id] });
     for (const child of children) pending.add(child.child_session_id);
   }
   return false;
 }
 
-function resolveDemoModel(context: Required<ConfigApiContext>, selectedProfileId?: string) {
-  const profileId = selectedProfileId ?? buildRunDefaults(context).activeLlmProfileId;
-  const profile = typeof profileId === "string" ? context.metadataStore.configResources.find({
+async function resolveDemoModel(context: Required<ConfigApiContext>, selectedProfileId?: string) {
+  const profileId = selectedProfileId ?? (await buildRunDefaults(context)).activeLlmProfileId;
+  const profile = typeof profileId === "string" ? await context.metadataStore.configResources.find({
     id: profileId, kind: "model-profile", user_id: context.userId, workspace_id: context.workspaceId
   }) : undefined;
   if (!profile || profile.status === "disabled") throw new Error("PROVIDER_CONFIG_MISSING:demo");
-  return resolveProfileProvider(profile, context);
+  return await resolveProfileProvider(profile, context);
 }
 
 const handleSessionRequest = async (
@@ -953,47 +953,47 @@ const handleSessionRequest = async (
       limit,
       ...(cursor ? { cursor } : {})
     });
-    const history = dataLabHistory(context, kind, records.map(session => session.id));
+    const history = await dataLabHistory(context, kind, records.map(session => session.id));
     return ok({
-      sessions: records.filter(session => history.visible(session.id)).map((session) => ({
+      sessions: (await Promise.all(records.filter(session => history.visible(session.id)).map(async (session) => ({
         ...sessionListDto(
           session,
-          resolveLiveSessionActiveRun({
+          await resolveLiveSessionActiveRun({
             metadataStore: context.metadataStore,
             userId: context.userId,
             sessionId: session.id
           })
         ),
         ...history.template(session.id)
-      })),
+      })))),
       ...(records.length === limit ? { nextCursor: encodeSessionCursor(records.at(-1) as SessionRecord) } : {})
     });
   }
   if (!sessionId) {
     return fail(400, "BAD_REQUEST", "Session id is required.");
   }
-  const dataLab = dataLabSessionRoute(request, context, segments, {
+  const dataLab = await dataLabSessionRoute(request, context, segments, {
     readBody: readJsonBody,
-    transaction: operation => withConfigTransaction(context.metadataStore, operation),
-    resolveModel: profileId => resolveDemoModel(context, profileId)
+    transaction: async operation => await withConfigTransaction(context.metadataStore, operation),
+    resolveModel: async profileId => await resolveDemoModel(context, profileId)
   });
   if (dataLab) return dataLab;
   if (action === "message-feedback" && segments.length === 2) {
     const scope = { sessionId, userId: context.userId, workspaceId: context.workspaceId };
-    if (request.method === "GET") return ok({ feedback: listMessageFeedback(context.metadataStore, scope) });
+    if (request.method === "GET") return ok({ feedback: await listMessageFeedback(context.metadataStore, scope) });
     if (request.method !== "POST") return methodNotAllowed();
     const { messageId, vote } = await readJsonBody(request);
     if (typeof messageId !== "string" || !messageId.trim() || messageId.length > 512 || (vote !== null && !isMessageVote(vote))) {
       return fail(400, "BAD_REQUEST", "A message id and a valid vote are required.");
     }
-    const result = withConfigTransaction(context.metadataStore, () =>
-      setMessageFeedback(context.metadataStore, scope, messageId, vote));
+    const result = await withConfigTransaction(context.metadataStore, async () =>
+      await setMessageFeedback(context.metadataStore, scope, messageId, vote));
     return result ? ok(result) : fail(404, "RESOURCE_NOT_FOUND", "The assistant reply was not found in this conversation.");
   }
   if (action === "mock-operations" && segments.length === 2) {
     const scope = { sessionId, userId: context.userId, workspaceId: context.workspaceId };
     if (request.method === "GET") {
-      return ok({ state: getMockOperations(context.metadataStore, scope) });
+      return ok({ state: await getMockOperations(context.metadataStore, scope) });
     }
     if (request.method !== "POST") return methodNotAllowed();
     const body = await readJsonBody(request);
@@ -1002,19 +1002,19 @@ const handleSessionRequest = async (
     if (!isMockOperationsAction(command) || (command !== "start" && !reportId)) {
       return fail(400, "BAD_REQUEST", "模拟监控操作或报告标识无效。");
     }
-    const result = withConfigTransaction(context.metadataStore, () =>
-      advanceMockOperations(context.metadataStore, scope, command, reportId));
+    const result = await withConfigTransaction(context.metadataStore, async () =>
+      await advanceMockOperations(context.metadataStore, scope, command, reportId));
     return "conflict" in result ? fail(409, "CONFLICT", result.conflict) : ok(result);
   }
   if (action === "shop-review" && segments.length === 2) {
     const scope = { sessionId, userId: context.userId, workspaceId: context.workspaceId };
-    if (request.method === "GET") return ok({ state: getShopReview(context.metadataStore, scope) });
+    if (request.method === "GET") return ok({ state: await getShopReview(context.metadataStore, scope) });
     if (request.method !== "POST") return methodNotAllowed();
     try {
       const command = isMultipart(request)
         ? { action: "import" as const, input: await readShopReviewImport(request) }
         : parseShopReviewCommand(await readJsonBody(request));
-      const result = withConfigTransaction(context.metadataStore, () => advanceShopReview(context.metadataStore, scope, command));
+      const result = await withConfigTransaction(context.metadataStore, async () => await advanceShopReview(context.metadataStore, scope, command));
       return "conflict" in result ? fail(409, "CONFLICT", result.conflict) : ok(result);
     } catch (error) {
       if (error instanceof ShopReviewDataError) return fail(400, "BAD_REQUEST", error.message);
@@ -1027,7 +1027,7 @@ const handleSessionRequest = async (
     if (!title) {
       throw new Error("SESSION_TITLE_REQUIRED");
     }
-    const session = context.metadataStore.sessions.create({
+    const session = await context.metadataStore.sessions.create({
       user_id: context.userId,
       id: sessionId,
       session_kind: newSessionKind(sessionId, body.sessionKind),
@@ -1037,11 +1037,11 @@ const handleSessionRequest = async (
     return ok(sessionTitleDto(session));
   }
   if (!action && request.method === "DELETE") {
-    const session = context.metadataStore.sessions.find({ user_id: context.userId, session_id: sessionId });
-    if (session?.session_kind === "general" && hasActiveConversationRun(context.metadataStore, context.userId, sessionId)) {
+    const session = await context.metadataStore.sessions.find({ user_id: context.userId, session_id: sessionId });
+    if (session?.session_kind === "general" && await hasActiveConversationRun(context.metadataStore, context.userId, sessionId)) {
       return fail(409, "CONFLICT", "Wait for the conversation or its branches to finish before deleting.");
     }
-    const result = context.metadataStore.sessions.delete({
+    const result = await context.metadataStore.sessions.delete({
       user_id: context.userId,
       session_id: sessionId
     });
@@ -1066,7 +1066,7 @@ const handleSessionRequest = async (
     }
     const title = stringValue(body.title);
     const branchTarget = checkpointId ? { checkpointId } : { runId: runId ?? "" };
-    const created = createSessionBranch({
+    const created = await createSessionBranch({
       activeSessionId: sessionId,
       metadataStore: context.metadataStore,
       ...branchTarget,
@@ -1083,8 +1083,8 @@ const handleSessionRequest = async (
     const limit = clampInteger(Number.parseInt(requestUrl.searchParams.get("limit") ?? "", 10), 1, 500, 200);
     return ok({
       sessionId,
-      checkpoints: context.metadataStore.checkpoints
-        .listBySession({ user_id: context.userId, session_id: sessionId, limit })
+      checkpoints: (await context.metadataStore.checkpoints
+        .listBySession({ user_id: context.userId, session_id: sessionId, limit }))
         .map(contextCheckpointDto)
     });
   }
@@ -1094,7 +1094,7 @@ const handleSessionRequest = async (
     }
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
     const limit = clampInteger(Number.parseInt(requestUrl.searchParams.get("limit") ?? "", 10), 1, 300, 200);
-    return ok(buildSessionTraceDag({
+    return ok(await buildSessionTraceDag({
       limit,
       metadataStore: context.metadataStore,
       sessionId,
@@ -1108,27 +1108,27 @@ const handleSessionRequest = async (
     return methodNotAllowed();
   }
 
-  const session = context.metadataStore.sessions.get({ user_id: context.userId, session_id: sessionId });
-  const lineage = resolveSessionLineage({
+  const session = await context.metadataStore.sessions.get({ user_id: context.userId, session_id: sessionId });
+  const lineage = await resolveSessionLineage({
     metadataStore: context.metadataStore,
     sessionId,
     userId: context.userId
   });
   const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
   const limit = clampInteger(Number.parseInt(requestUrl.searchParams.get("limit") ?? "", 10), 1, 200, 80);
-  const messages = listVisibleConversationMessages({
+  const messages = await listVisibleConversationMessages({
     lineage,
     limit,
     metadataStore: context.metadataStore,
     userId: context.userId
   });
-  const latestSummary = latestVisibleConversationSummary({
+  const latestSummary = await latestVisibleConversationSummary({
     lineage,
     metadataStore: context.metadataStore,
     sessionId,
     userId: context.userId
   });
-  const pendingInteractions = context.metadataStore.interactions.listPendingBySession({
+  const pendingInteractions = await context.metadataStore.interactions.listPendingBySession({
     user_id: context.userId,
     session_id: sessionId
   });
@@ -1139,15 +1139,15 @@ const handleSessionRequest = async (
     ...pendingInteractions.map((interaction) => interaction.run_id),
     ...(latestSummary?.source_run_id ? [latestSummary.source_run_id] : [])
   ])];
-  const runEventGroups = runIds.map((runId) => ({
+  const runEventGroups = (await Promise.all(runIds.map(async (runId) => ({
     runId,
-    events: context.metadataStore.runEvents.listByRun({ user_id: context.userId, run_id: runId })
-  }));
+    events: await context.metadataStore.runEvents.listByRun({ user_id: context.userId, run_id: runId })
+  }))));
   const visiblePositions = new Map(messages.map((message, index) => [message.id, index + 1]));
   const pendingInteractionRunIds = new Set(
     pendingInteractions.map((interaction) => interaction.run_id)
   );
-  const checkpoints = runCheckpointDtos({
+  const checkpoints = await runCheckpointDtos({
     context,
     messages,
     pendingInteractionRunIds,
@@ -1155,7 +1155,7 @@ const handleSessionRequest = async (
     runIds,
     visiblePositions
   });
-  const branchOptions = listConversationBranchOptions({
+  const branchOptions = await listConversationBranchOptions({
     lineage,
     metadataStore: context.metadataStore,
     sessionId,
@@ -1164,8 +1164,8 @@ const handleSessionRequest = async (
   // R-018: authoritative HITL tool names (ask_user / submit_plan) keyed by tool_call_id,
   // from the interactions table (all statuses). Overrides any mislabeled AG-UI event name.
   const authoritativeToolNames = new Map(
-    context.metadataStore.interactions
-      .listBySession({ user_id: context.userId, session_id: sessionId })
+    (await context.metadataStore.interactions
+      .listBySession({ user_id: context.userId, session_id: sessionId }))
       .map((interaction) => [interaction.tool_call_id, interaction.tool_name])
   );
   // R-018: tool_call_ids the run is currently suspended on (pending HITL). Authoritative
@@ -1182,7 +1182,7 @@ const handleSessionRequest = async (
     authoritativeToolNames
   );
 
-  const activeRun = resolveLiveSessionActiveRun({
+  const activeRun = await resolveLiveSessionActiveRun({
     metadataStore: context.metadataStore,
     userId: context.userId,
     sessionId
@@ -1222,7 +1222,7 @@ const handleCheckpointRequest = async (
   if (request.method !== "GET") {
     return methodNotAllowed();
   }
-  const checkpoint = context.metadataStore.checkpoints.get({
+  const checkpoint = await context.metadataStore.checkpoints.get({
     user_id: context.userId,
     checkpoint_id: checkpointId
   });
@@ -1232,7 +1232,7 @@ const handleCheckpointRequest = async (
   if (action !== "context-package") {
     return methodNotAllowed();
   }
-  const snapshot = context.metadataStore.contextPackageSnapshots.get({
+  const snapshot = await context.metadataStore.contextPackageSnapshots.get({
     user_id: context.userId,
     id: checkpoint.context_package_id
   });
@@ -1256,7 +1256,7 @@ const handleDatasourceRequest = async (
     return handleDatasourceUpload(request, context);
   }
   if (!id && request.method === "GET") {
-    return ok(context.metadataStore.dataSources.list({ user_id: context.userId }).map(dataSourceDto));
+    return ok((await context.metadataStore.dataSources.list({ user_id: context.userId })).map(dataSourceDto));
   }
   if (!id && request.method === "POST") {
     const body = await readJsonBody(request);
@@ -1276,12 +1276,12 @@ const handleDatasourceRequest = async (
       });
       return ok({ ...result, latencyMs: Date.now() - startedAt, status: "connected" });
     } catch (error) {
-      context.metadataStore.dataSources.touchTest({ user_id: context.userId, datasource_id: id, status: "failed" });
+      await context.metadataStore.dataSources.touchTest({ user_id: context.userId, datasource_id: id, status: "failed" });
       throw new Error(`DATASOURCE_TEST_FAILED:${messageOf(error)}`);
     }
   }
   if (action === "introspect" && request.method === "POST") {
-    const job = context.metadataStore.configJobs.create({
+    const job = await context.metadataStore.configJobs.create({
       workspace_id: context.workspaceId,
       user_id: context.userId,
       type: "datasource-introspect",
@@ -1293,7 +1293,7 @@ const handleDatasourceRequest = async (
     if (job.status !== "queued") {
       return ok(job, 202);
     }
-    context.metadataStore.configJobs.update({
+    await context.metadataStore.configJobs.update({
       id: job.id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -1302,7 +1302,7 @@ const handleDatasourceRequest = async (
     });
     try {
       const snapshot = await refreshDatasourceSchemaSnapshot(id, context);
-      const completed = context.metadataStore.configJobs.update({
+      const completed = await context.metadataStore.configJobs.update({
         id: job.id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
@@ -1312,7 +1312,7 @@ const handleDatasourceRequest = async (
       });
       return ok(completed, 202);
     } catch (error) {
-      context.metadataStore.configJobs.update({
+      await context.metadataStore.configJobs.update({
         id: job.id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
@@ -1362,21 +1362,21 @@ const handleDatasourceRequest = async (
     });
   }
   if (request.method === "GET") {
-    return ok(dataSourceDto(context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: id })));
+    return ok(dataSourceDto(await context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: id })));
   }
   if (request.method === "PATCH") {
     return ok(await saveDatasource(await readJsonBody(request), id, context));
   }
   if (request.method === "DELETE") {
-    const current = context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: id });
+    const current = await context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: id });
     if (current.credential_ref) {
-      context.metadataStore.secrets.delete({
+      await context.metadataStore.secrets.delete({
         ref: current.credential_ref,
         workspace_id: context.workspaceId,
         user_id: context.userId
       });
     }
-    context.metadataStore.dataSources.delete({ user_id: context.userId, datasource_id: id });
+    await context.metadataStore.dataSources.delete({ user_id: context.userId, datasource_id: id });
     return ok({ deleted: true, id });
   }
   return methodNotAllowed();
@@ -1390,14 +1390,14 @@ const handleDatalinkRequest = async (
   const target = segments[0];
   const action = segments[1];
   if (target === "servers" && request.method === "GET") {
-    return ok({ servers: listDatalinkServers(context) });
+    return ok({ servers: await listDatalinkServers(context) });
   }
   if (!target) {
     return methodNotAllowed();
   }
 
   const serverId = decodeURIComponent(target);
-  const resource = getDatalinkServer(context, serverId);
+  const resource = await getDatalinkServer(context, serverId);
   if (action === "graph" && request.method === "GET") {
     const result = await callDatalinkApi(resource, context, "/show");
     return ok({
@@ -1461,18 +1461,18 @@ type DatalinkApiCallResult = {
   text: string;
 };
 
-const listDatalinkServers = (context: Required<ConfigApiContext>): Record<string, unknown>[] =>
-  context.metadataStore.configResources.list({
+const listDatalinkServers = async (context: Required<ConfigApiContext>): Promise<Record<string, unknown>[]> =>
+  (await context.metadataStore.configResources.list({
     workspace_id: context.workspaceId,
     user_id: context.userId,
     kind: "mcp-server"
-  }).filter(isDatalinkServer).map(datalinkServerDto);
+  })).filter(isDatalinkServer).map(datalinkServerDto);
 
-const getDatalinkServer = (
+const getDatalinkServer = async (
   context: Required<ConfigApiContext>,
   serverId: string
-): ConfigResourceRecord => {
-  const resource = context.metadataStore.configResources.get({
+): Promise<ConfigResourceRecord> => {
+  const resource = await context.metadataStore.configResources.get({
     id: serverId,
     workspace_id: context.workspaceId,
     user_id: context.userId,
@@ -1544,7 +1544,7 @@ const callDatalinkApi = async (
   body?: Record<string, unknown>
 ): Promise<DatalinkApiCallResult> => {
   const url = datalinkApiEndpoint(resource, path);
-  const headers = new Headers(datalinkMcpHeaders(resource, context));
+  const headers = new Headers(await datalinkMcpHeaders(resource, context));
   headers.set("Accept", "application/json");
   if (body !== undefined) {
     headers.set("Content-Type", "application/json");
@@ -1594,12 +1594,12 @@ const datalinkApiEndpoint = (resource: ConfigResourceRecord, path: string): stri
   return new URL(path.replace(/^\/+/, ""), normalizedBase).toString();
 };
 
-const datalinkMcpHeaders = (
+const datalinkMcpHeaders = async (
   resource: ConfigResourceRecord,
   context: Required<ConfigApiContext>
-): Record<string, string> | undefined => {
+): Promise<Record<string, string> | undefined> => {
   const secret = resource.secret_ref
-    ? context.metadataStore.secrets.get({
+    ? await context.metadataStore.secrets.get({
         ref: resource.secret_ref,
         workspace_id: context.workspaceId,
         user_id: context.userId
@@ -1636,22 +1636,22 @@ const saveDatasource = async (
   body: Record<string, unknown>,
   id: string,
   context: Required<ConfigApiContext>
-): Promise<Record<string, unknown>> => withConfigTransaction(
+): Promise<Record<string, unknown>> => await withConfigTransaction(
   context.metadataStore,
-  () => saveDatasourceInTransaction(body, id, context)
+  async () => await saveDatasourceInTransaction(body, id, context)
 );
 
 const resolveDatasourceSchemaSnapshot = async (
   datasourceId: string,
   context: Required<ConfigApiContext>
 ): Promise<ConfigResourceRecord> => {
-  const snapshot = context.metadataStore.configResources.find({
+  const snapshot = await context.metadataStore.configResources.find({
     id: datasourceId,
     workspace_id: context.workspaceId,
     user_id: context.userId,
     kind: "datasource-schema"
   });
-  if (!snapshot || isDatasourceSchemaExpired(datasourceId, snapshot, context)) {
+  if (!snapshot || await isDatasourceSchemaExpired(datasourceId, snapshot, context)) {
     return refreshDatasourceSchemaSnapshot(datasourceId, context);
   }
   return snapshot;
@@ -1666,7 +1666,7 @@ const refreshDatasourceSchemaSnapshot = async (
     workspace_id: context.workspaceId,
     datasource_id: datasourceId
   });
-  return context.metadataStore.configResources.upsert({
+  return await context.metadataStore.configResources.upsert({
     id: datasourceId,
     workspace_id: context.workspaceId,
     user_id: context.userId,
@@ -1732,12 +1732,12 @@ const schemaStatsDto = (table: Record<string, unknown>): Record<string, unknown>
   sizeBytes: numberValue(table.size_bytes) ?? numberValue(table.sizeBytes)
 });
 
-const isDatasourceSchemaExpired = (
+const isDatasourceSchemaExpired = async (
   datasourceId: string,
   snapshot: ConfigResourceRecord,
   context: Required<ConfigApiContext>
-): boolean => {
-  const refreshIntervalSec = datasourceRefreshIntervalSec(datasourceId, context);
+): Promise<boolean> => {
+  const refreshIntervalSec = await datasourceRefreshIntervalSec(datasourceId, context);
   if (refreshIntervalSec === undefined) {
     return false;
   }
@@ -1752,23 +1752,23 @@ const isDatasourceSchemaExpired = (
   return Date.now() - inspectedTime >= refreshIntervalSec * 1000;
 };
 
-const datasourceRefreshIntervalSec = (
+const datasourceRefreshIntervalSec = async (
   datasourceId: string,
   context: Required<ConfigApiContext>
-): number | undefined => {
-  const datasource = context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: datasourceId });
+): Promise<number | undefined> => {
+  const datasource = await context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: datasourceId });
   const config = parseRecord(datasource.config_json);
   const introspection = recordValue(config.introspection);
   const refreshIntervalSec = numberValue(introspection?.refreshIntervalSec);
   return refreshIntervalSec !== undefined && refreshIntervalSec > 0 ? Math.floor(refreshIntervalSec) : undefined;
 };
 
-const saveDatasourceInTransaction = (
+const saveDatasourceInTransaction = async (
   body: Record<string, unknown>,
   id: string,
   context: Required<ConfigApiContext>
-): Record<string, unknown> => {
-  const existing = findDatasource(context.metadataStore, context.userId, id);
+): Promise<Record<string, unknown>> => {
+  const existing = await findDatasource(context.metadataStore, context.userId, id);
   const existingConfig = existing ? parseRecord(existing.config_json) : {};
   const rawConfig = recordValue(body.config) ?? recordValue(body.connection) ?? recordValue(body.settings) ?? {};
   const inputConfig = { ...rawConfig };
@@ -1777,7 +1777,7 @@ const saveDatasourceInTransaction = (
   const credentials = recordValue(body.credentials) ?? (inlinePassword ? { password: inlinePassword } : undefined);
   let secretRef = existing?.credential_ref;
   if (credentials) {
-    secretRef = context.metadataStore.secrets.put({
+    secretRef = await context.metadataStore.secrets.put({
       workspace_id: context.workspaceId,
       user_id: context.userId,
       owner_kind: "datasource",
@@ -1786,7 +1786,7 @@ const saveDatasourceInTransaction = (
       ...(secretRef ? { secret_ref: secretRef } : {})
     });
   } else if (body.clearCredentials === true && secretRef) {
-    context.metadataStore.secrets.delete({
+    await context.metadataStore.secrets.delete({
       ref: secretRef,
       workspace_id: context.workspaceId,
       user_id: context.userId
@@ -1812,7 +1812,7 @@ const saveDatasourceInTransaction = (
     builtin: booleanValue(body.builtin, booleanValue(existingConfig.builtin, false)),
     mode: "readonly"
   };
-  const record = context.metadataStore.dataSources.create({
+  const record = await context.metadataStore.dataSources.create({
     user_id: context.userId,
     id,
     name: stringValue(body.name) ?? existing?.name ?? id,
@@ -1835,33 +1835,33 @@ const handleGenericResourceRequest = async (
   const id = segments[0];
   const action = segments[1];
   if (!id && request.method === "GET") {
-    return ok(context.metadataStore.configResources.list({
+    return ok((await context.metadataStore.configResources.list({
       workspace_id: context.workspaceId,
       user_id: context.userId,
       kind
-    }).map(configResourceDto));
+    })).map(configResourceDto));
   }
   if (!id && request.method === "POST") {
     const body = kind === "skill" && isMultipart(request)
       ? await skillUploadBody(request, context)
       : await readJsonBody(request);
     const resourceId = stringValue(body.id) ?? slugify(stringValue(body.name) ?? `${kind}-${randomUUID()}`);
-    return ok(saveConfigResource(body, resourceId, kind, context), 201);
+    return ok(await saveConfigResource(body, resourceId, kind, context), 201);
   }
   if (!id) {
     return methodNotAllowed();
   }
-  const targetResource = context.metadataStore.configResources.get({
+  const targetResource = await context.metadataStore.configResources.get({
     id,
     workspace_id: context.workspaceId,
     user_id: context.userId,
     kind
   });
   if (kind === "knowledge-base" && action === "files" && !segments[2] && request.method === "GET") {
-    const documents = context.knowledgeService.listDocuments({
+    const documents = (await context.knowledgeService.listDocuments({
       user_id: context.userId,
       collection_id: id
-    }).map(knowledgeDocumentDto);
+    })).map(knowledgeDocumentDto);
     return ok({ documents });
   }
   if (kind === "knowledge-base" && action === "files" && segments[2] === "import" && request.method === "POST") {
@@ -1872,12 +1872,12 @@ const handleGenericResourceRequest = async (
     }
     const results = await Promise.all(fileIds.map(async (fileId) => {
       try {
-        const resolved = context.fileAssetService.getRef({
+        const resolved = await context.fileAssetService.getRef({
           user_id: context.userId,
           workspace_id: context.workspaceId,
           id: fileId
         });
-        const file = context.fileAssetService.readRef({
+        const file = await context.fileAssetService.readRef({
           user_id: context.userId,
           workspace_id: context.workspaceId,
           id: fileId
@@ -1898,7 +1898,7 @@ const handleGenericResourceRequest = async (
       }
     }));
     if (results.some((result) => result.status === "ready")) {
-      context.metadataStore.configResources.upsert({
+      await context.metadataStore.configResources.upsert({
         id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
@@ -1925,7 +1925,7 @@ const handleGenericResourceRequest = async (
     && request.method === "DELETE"
   ) {
     const documentId = decodeURIComponent(segments[2]);
-    return ok(context.knowledgeService.deleteDocument({
+    return ok(await context.knowledgeService.deleteDocument({
       user_id: context.userId,
       collection_id: id,
       document_id: documentId
@@ -1978,7 +1978,7 @@ const handleGenericResourceRequest = async (
       content,
       ...(mimeType ? { mime_type: mimeType } : {})
     });
-    context.metadataStore.configResources.upsert({
+    await context.metadataStore.configResources.upsert({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2010,7 +2010,7 @@ const handleGenericResourceRequest = async (
     }));
   }
   if (kind === "knowledge-base" && action === "reindex" && request.method === "POST") {
-    const job = context.metadataStore.configJobs.create({
+    const job = await context.metadataStore.configJobs.create({
       workspace_id: context.workspaceId,
       user_id: context.userId,
       type: "knowledge-reindex",
@@ -2022,7 +2022,7 @@ const handleGenericResourceRequest = async (
     if (job.status !== "queued") {
       return ok(job, 202);
     }
-    context.metadataStore.configJobs.update({
+    await context.metadataStore.configJobs.update({
       id: job.id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2035,19 +2035,19 @@ const handleGenericResourceRequest = async (
         workspace_id: context.workspaceId,
         collection_id: id
       });
-      return ok(context.metadataStore.configJobs.update({
+      return ok(await context.metadataStore.configJobs.update({
         id: job.id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
         status: "completed",
         progress: 100,
         result: {
-          documents: context.knowledgeService.listDocuments({ user_id: context.userId, collection_id: id }).length,
+          documents: (await context.knowledgeService.listDocuments({ user_id: context.userId, collection_id: id })).length,
           ...result
         }
       }), 202);
     } catch (error) {
-      context.metadataStore.configJobs.update({
+      await context.metadataStore.configJobs.update({
         id: job.id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
@@ -2058,10 +2058,10 @@ const handleGenericResourceRequest = async (
     }
   }
   if (kind === "skill" && action === "replace" && request.method === "POST") {
-    return ok(saveConfigResource(await skillUploadBody(request, context), id, kind, context));
+    return ok(await saveConfigResource(await skillUploadBody(request, context), id, kind, context));
   }
   if (kind === "skill" && action === "validate" && request.method === "POST") {
-    const current = context.metadataStore.configResources.get({
+    const current = await context.metadataStore.configResources.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2070,7 +2070,7 @@ const handleGenericResourceRequest = async (
     return ok({ id, revision: current.revision, validationStatus: "valid" });
   }
   if (kind === "skill" && action === "package" && request.method === "GET") {
-    const current = context.metadataStore.configResources.get({
+    const current = await context.metadataStore.configResources.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2083,7 +2083,7 @@ const handleGenericResourceRequest = async (
     });
   }
   if (kind === "skill" && action === "download" && request.method === "GET") {
-    const current = context.metadataStore.configResources.get({
+    const current = await context.metadataStore.configResources.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2093,12 +2093,12 @@ const handleGenericResourceRequest = async (
     if (!packageFileRefId) {
       throw new Error(`SKILL_PACKAGE_FILE_REF_REQUIRED:${id}`);
     }
-    const resolved = context.fileAssetService.getRef({
+    const resolved = await context.fileAssetService.getRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id: packageFileRefId
     });
-    const file = context.fileAssetService.readRef({
+    const file = await context.fileAssetService.readRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id: packageFileRefId
@@ -2114,7 +2114,7 @@ const handleGenericResourceRequest = async (
   }
   if (action === "test" && request.method === "POST") {
     const startedAt = Date.now();
-    const resource = context.metadataStore.configResources.get({
+    const resource = await context.metadataStore.configResources.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2127,7 +2127,7 @@ const handleGenericResourceRequest = async (
       } catch (error) {
         // Persist failed status best-effort; never let a revision race mask the probe reason.
         try {
-          persistResourceTestStatus({
+          await persistResourceTestStatus({
             context,
             resource,
             status: "failed"
@@ -2139,7 +2139,7 @@ const handleGenericResourceRequest = async (
         }
         throw new Error(mcpTestFailureMessage(error));
       }
-      const updated = persistResourceTestStatus({
+      const updated = await persistResourceTestStatus({
         context,
         resource,
         status: "connected",
@@ -2156,12 +2156,12 @@ const handleGenericResourceRequest = async (
     if (kind === "model-profile") {
       let probe: { model: string; text: string };
       try {
-        const provider = resolveProfileProvider(resource, context);
+        const provider = await resolveProfileProvider(resource, context);
         probe = await probeModelProvider(provider, numberValue(resource.payload.timeoutMs) ?? 30000);
       } catch (error) {
         // Persist failed status best-effort; never let a revision race mask the probe reason.
         try {
-          persistResourceTestStatus({
+          await persistResourceTestStatus({
             context,
             resource,
             status: "failed"
@@ -2180,7 +2180,7 @@ const handleGenericResourceRequest = async (
       if (resource.id === "server-default") {
         payload.llmEnvFingerprint = llmEnvFingerprint(context.serverModelEnv);
       }
-      const updated = persistResourceTestStatus({
+      const updated = await persistResourceTestStatus({
         context,
         resource,
         status: "connected",
@@ -2210,7 +2210,7 @@ const handleGenericResourceRequest = async (
     });
   }
   if (action === "tools" && request.method === "GET" && kind === "mcp-server") {
-    const resource = context.metadataStore.configResources.get({
+    const resource = await context.metadataStore.configResources.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2219,7 +2219,7 @@ const handleGenericResourceRequest = async (
     return ok(await listMcpTools(resource, context));
   }
   if (request.method === "GET") {
-    return ok(configResourceDto(context.metadataStore.configResources.get({
+    return ok(configResourceDto(await context.metadataStore.configResources.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2227,34 +2227,34 @@ const handleGenericResourceRequest = async (
     })));
   }
   if (request.method === "PATCH") {
-    return ok(saveConfigResource(await readJsonBody(request), id, kind, context));
+    return ok(await saveConfigResource(await readJsonBody(request), id, kind, context));
   }
   if (request.method === "DELETE") {
-    const current = context.metadataStore.configResources.get({
+    const current = await context.metadataStore.configResources.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
       kind
     });
     if (kind === "knowledge-base") {
-      context.metadataStore.db.prepare(
+      await context.metadataStore.db.prepare(
         "DELETE FROM knowledge_embeddings WHERE user_id = ? AND collection_id = ?"
       ).run(context.userId, id);
-      context.metadataStore.db.prepare(
+      await context.metadataStore.db.prepare(
         "DELETE FROM knowledge_chunks WHERE user_id = ? AND collection_id = ?"
       ).run(context.userId, id);
-      context.metadataStore.db.prepare(
+      await context.metadataStore.db.prepare(
         "DELETE FROM knowledge_documents WHERE user_id = ? AND collection_id = ?"
       ).run(context.userId, id);
     }
-    context.metadataStore.configResources.delete({
+    await context.metadataStore.configResources.delete({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
       kind
     });
     if (current.secret_ref) {
-      context.metadataStore.secrets.delete({
+      await context.metadataStore.secrets.delete({
         ref: current.secret_ref,
         workspace_id: context.workspaceId,
         user_id: context.userId
@@ -2265,23 +2265,23 @@ const handleGenericResourceRequest = async (
   return methodNotAllowed();
 };
 
-const saveConfigResource = (
+const saveConfigResource = async (
   body: Record<string, unknown>,
   id: string,
   kind: ConfigResourceKind,
   context: Required<ConfigApiContext>
-): Record<string, unknown> => withConfigTransaction(
+): Promise<Record<string, unknown>> => await withConfigTransaction(
   context.metadataStore,
-  () => saveConfigResourceInTransaction(body, id, kind, context)
+  async () => await saveConfigResourceInTransaction(body, id, kind, context)
 );
 
-const saveConfigResourceInTransaction = (
+const saveConfigResourceInTransaction = async (
   body: Record<string, unknown>,
   id: string,
   kind: ConfigResourceKind,
   context: Required<ConfigApiContext>
-): Record<string, unknown> => {
-  const current = context.metadataStore.configResources.find({
+): Promise<Record<string, unknown>> => {
+  const current = await context.metadataStore.configResources.find({
     id,
     workspace_id: context.workspaceId,
     user_id: context.userId,
@@ -2297,7 +2297,7 @@ const saveConfigResourceInTransaction = (
   const credentials = resourceCredentials(body, kind);
   let secretRef = current?.secret_ref;
   if (credentials) {
-    secretRef = context.metadataStore.secrets.put({
+    secretRef = await context.metadataStore.secrets.put({
       workspace_id: context.workspaceId,
       user_id: context.userId,
       owner_kind: kind,
@@ -2306,7 +2306,7 @@ const saveConfigResourceInTransaction = (
       ...(secretRef ? { secret_ref: secretRef } : {})
     });
   } else if (body.clearCredentials === true && secretRef) {
-    context.metadataStore.secrets.delete({
+    await context.metadataStore.secrets.delete({
       ref: secretRef,
       workspace_id: context.workspaceId,
       user_id: context.userId
@@ -2320,7 +2320,7 @@ const saveConfigResourceInTransaction = (
   const payload = Object.fromEntries(Object.entries(body).filter(([key]) => !reserved.has(key)));
   const mergedPayload = { ...(current?.payload ?? {}), ...payload };
   if (kind === "model-profile") {
-    validateModelFallback(id, mergedPayload, context);
+    await validateModelFallback(id, mergedPayload, context);
   }
   const description = stringValue(body.description) ?? current?.description;
   const expectedRevision = numberValue(body.revision);
@@ -2336,7 +2336,7 @@ const saveConfigResourceInTransaction = (
           : false
       })
     : explicitStatus ?? current?.status ?? defaultResourceStatus(kind);
-  const record = context.metadataStore.configResources.upsert({
+  const record = await context.metadataStore.configResources.upsert({
     id,
     workspace_id: context.workspaceId,
     user_id: context.userId,
@@ -2353,11 +2353,11 @@ const saveConfigResourceInTransaction = (
   return configResourceDto(record);
 };
 
-const validateModelFallback = (
+const validateModelFallback = async (
   profileId: string,
   payload: Record<string, unknown>,
   context: Required<ConfigApiContext>
-): void => {
+): Promise<void> => {
   const visited = new Set([profileId]);
   let fallbackId = stringValue(payload.fallbackProfileId);
   while (fallbackId) {
@@ -2365,7 +2365,7 @@ const validateModelFallback = (
       throw new Error(`MODEL_FALLBACK_CYCLE:${fallbackId}`);
     }
     visited.add(fallbackId);
-    const fallback = context.metadataStore.configResources.get({
+    const fallback = await context.metadataStore.configResources.get({
       id: fallbackId,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2375,24 +2375,24 @@ const validateModelFallback = (
   }
 };
 
-const handleJobRequest = (
+const handleJobRequest = async (
   request: IncomingMessage,
   segments: string[],
   context: Required<ConfigApiContext>
-): ConfigApiResponse => {
+): Promise<ConfigApiResponse> => {
   const id = segments[0];
   if (!id) {
     return fail(400, "BAD_REQUEST", "Job id is required.");
   }
   if (request.method === "GET") {
-    return ok(artifactExportJobDto(context.metadataStore.configJobs.get({
+    return ok(artifactExportJobDto(await context.metadataStore.configJobs.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId
     })));
   }
   if (request.method === "POST" && segments[1] === "cancel") {
-    const current = context.metadataStore.configJobs.get({
+    const current = await context.metadataStore.configJobs.get({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId
@@ -2400,7 +2400,7 @@ const handleJobRequest = (
     if (current.status !== "queued" && current.status !== "running") {
       return ok(artifactExportJobDto(current));
     }
-    return ok(artifactExportJobDto(context.metadataStore.configJobs.update({
+    return ok(artifactExportJobDto(await context.metadataStore.configJobs.update({
       id,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -2424,15 +2424,15 @@ const handleRunRequest = async (
   }
   const body = await readJsonBody(request);
   const reason = stringValue(body.reason);
-  const run = context.metadataStore.runs.find({ user_id: context.userId, run_id: id });
+  const run = await context.metadataStore.runs.find({ user_id: context.userId, run_id: id });
   if (!run) return fail(404, "RESOURCE_NOT_FOUND", "Run not found.");
   if (run.status === "canceled") return ok({ canceled: true, runId: id, sessionId: run.session_id });
-  const canceled = RunLifecycle.cancel(context.metadataStore, run, reason ?? "RUN_CANCELLED");
+  const canceled = await RunLifecycle.cancel(context.metadataStore, run, reason ?? "RUN_CANCELLED");
   if (!canceled.length) return ok({ canceled: false, reason: "not_active", runId: id }, 409);
 
   // Durable cancellation wins first. The local handle accelerates interruption, and
   // remote owners observe the same change on their next lease renewal.
-  const local = context.runCancelRegistry.cancel({
+  const local = await context.runCancelRegistry.cancel({
     userId: context.userId, runId: id, ...(reason ? { reason } : {})
   });
   return ok({ canceled: true, runId: id, sessionId: run.session_id, persistedOnly: !local.canceled });
@@ -2448,7 +2448,7 @@ const handleQueryHistoryRequest = async (
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
     const limit = clampInteger(Number.parseInt(requestUrl.searchParams.get("limit") ?? "", 10), 1, 200, 50);
     const favorite = requestUrl.searchParams.get("favorite");
-    const records = context.metadataStore.queryHistory.list({
+    const records = await context.metadataStore.queryHistory.list({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       limit,
@@ -2472,7 +2472,7 @@ const handleQueryHistoryRequest = async (
     return methodNotAllowed();
   }
   if ((segments[1] === "favorite" || segments[1] === "unfavorite") && request.method === "POST") {
-    const record = context.metadataStore.queryHistory.setFavorite({
+    const record = await context.metadataStore.queryHistory.setFavorite({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id,
@@ -2485,7 +2485,7 @@ const handleQueryHistoryRequest = async (
     if (typeof body.favorite !== "boolean") {
       throw new Error("QUERY_HISTORY_FAVORITE_REQUIRED");
     }
-    return ok(queryHistoryDto(context.metadataStore.queryHistory.setFavorite({
+    return ok(queryHistoryDto(await context.metadataStore.queryHistory.setFavorite({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id,
@@ -2534,7 +2534,7 @@ const handleFileRequest = async (
     } else if (scopeParam === "session") {
       hasSessionFilter = true;
     }
-    const listOne = (source?: string) => context.fileAssetService.listRefs({
+    const listOne = async (source?: string) => await context.fileAssetService.listRefs({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       ...(source ? { source: source as FileAssetRefSource } : {}),
@@ -2542,8 +2542,8 @@ const handleFileRequest = async (
       ...(hasSessionFilter ? { has_session: true } : {})
     });
     const all = sources
-      ? sources.map((source) => listOne(source)).flat()
-      : listOne();
+      ? (await Promise.all(sources.map(async (source) => await listOne(source)))).flat()
+      : await listOne();
     return ok({ files: all.filter(isListableFileAssetRef).map(fileAssetRefDto) });
   }
   if (!id && request.method === "POST") {
@@ -2583,8 +2583,8 @@ const handleFileRequest = async (
       },
       workspaceRoot
     });
-    const files = upload.files.map((file) => {
-      const resolved = context.fileAssetService.createRef({
+    const files = (await Promise.all(upload.files.map(async (file) => {
+      const resolved = await context.fileAssetService.createRef({
         user_id: context.userId,
         workspace_id: context.workspaceId,
         session_id: sessionId,
@@ -2601,7 +2601,7 @@ const handleFileRequest = async (
       try {
         const targetPath = resolve(sessionDir, safeFilename(resolved.ref.filename));
         if (targetPath.startsWith(`${sessionDir}${sep}`)) {
-          context.fileAssetService.materializeRefToPath({
+          await context.fileAssetService.materializeRefToPath({
             ref: resolved.ref,
             targetPath,
             linkStrategy: "hardlink"
@@ -2611,7 +2611,7 @@ const handleFileRequest = async (
         // session materialization is best-effort; the ref is already persisted
       }
       return fileAssetRefDto(resolved);
-    });
+    })));
     return ok({ files }, 201);
   }
   if (!id) {
@@ -2622,7 +2622,7 @@ const handleFileRequest = async (
   // reuses promoteFileToWorkspace (idempotent, no byte copy), and materializes the file
   // into the workspace root so other sessions can read it.
   if (segments[1] === "promote" && request.method === "POST") {
-    const source = context.fileAssetService.getRef({
+    const source = await context.fileAssetService.getRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id
@@ -2647,7 +2647,7 @@ const handleFileRequest = async (
     try {
       const targetPath = resolve(workspaceDir, safeFilename(source.ref.filename));
       if (targetPath.startsWith(`${workspaceDir}${sep}`)) {
-        context.fileAssetService.materializeRefToPath({
+        await context.fileAssetService.materializeRefToPath({
           ref: source.ref,
           targetPath,
           linkStrategy: "hardlink"
@@ -2656,7 +2656,7 @@ const handleFileRequest = async (
     } catch {
       // best-effort; the ref promotion below is the source of truth
     }
-    const resolved = context.fileAssetService.promoteFileToWorkspace({
+    const resolved = await context.fileAssetService.promoteFileToWorkspace({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       file_asset_ref_id: id,
@@ -2669,12 +2669,12 @@ const handleFileRequest = async (
     });
   }
   if (request.method === "GET" && segments[1] === "download") {
-    const resolved = context.fileAssetService.getRef({
+    const resolved = await context.fileAssetService.getRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id
     });
-    const file = context.fileAssetService.readRef({
+    const file = await context.fileAssetService.readRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id
@@ -2689,14 +2689,14 @@ const handleFileRequest = async (
     };
   }
   if (request.method === "GET") {
-    return ok(fileAssetRefDto(context.fileAssetService.getRef({
+    return ok(fileAssetRefDto(await context.fileAssetService.getRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id
     })));
   }
   if (request.method === "DELETE") {
-    const deleted = context.fileAssetService.deleteRef({
+    const deleted = await context.fileAssetService.deleteRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id
@@ -2711,12 +2711,12 @@ const handleFileRequest = async (
  * `SessionArtifactsRestore` expects: stable `fileId` (nullable for pure-preview
  * table/chart), `downloadUrl` only when there is a backing file, parsed `preview_json`.
  */
-const sessionArtifactDto = (artifact: ArtifactRecord, context: Required<ConfigApiContext>): Record<string, unknown> => {
+const sessionArtifactDto = async (artifact: ArtifactRecord, context: Required<ConfigApiContext>): Promise<Record<string, unknown>> => {
   const origin = artifactOriginFromMetadata(artifact.metadata_json);
   const storedPreview = parseStoredArtifactPreview(artifact.preview_json);
   const meta = parseMetadataJson(artifact.metadata_json);
   const logicalKey = typeof meta?.logical_key === "string" ? meta.logical_key : undefined;
-  const versions = context.metadataStore.artifactVersions.listByArtifact({
+  const versions = await context.metadataStore.artifactVersions.listByArtifact({
     user_id: context.userId,
     artifact_id: artifact.id
   });
@@ -2773,7 +2773,7 @@ const parseMetadataJson = (metadataJson: string | undefined): Record<string, unk
 };
 
 const isListableFileAssetRef = (
-  input: ReturnType<FileAssetService["listRefs"]>[number]
+  input: Awaited<ReturnType<FileAssetService["listRefs"]>>[number]
 ): boolean => {
   if (input.ref.source === "skill-package") {
     return false;
@@ -2799,23 +2799,23 @@ const handleArtifactRequest = async (
     if (!sessionId) {
       throw new Error("ARTIFACT_LIST_SESSION_ID_REQUIRED");
     }
-    const records = context.metadataStore.artifacts.listBySession({
+    const records = await context.metadataStore.artifacts.listBySession({
       user_id: context.userId,
       session_id: sessionId
     });
-    return ok({ artifacts: records.map((a) => sessionArtifactDto(a, context)) });
+    return ok({ artifacts: (await Promise.all(records.map(async (a) => await sessionArtifactDto(a, context)))) });
   }
   // R-022: promote a file-type artifact into a cross-session workspace asset.
   if (segments[1] === "promote") {
     if (request.method !== "POST") {
       return methodNotAllowed();
     }
-    const artifact = context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
+    const artifact = await context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
     if (!artifact.file_asset_ref_id) {
       // Only file-backed artifacts (table/chart preview-only types) can be promoted.
       throw new Error("ARTIFACT_PROMOTE_NO_FILE");
     }
-    const resolved = context.fileAssetService.promoteFileToWorkspace({
+    const resolved = await context.fileAssetService.promoteFileToWorkspace({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       file_asset_ref_id: artifact.file_asset_ref_id,
@@ -2831,14 +2831,14 @@ const handleArtifactRequest = async (
     if (request.method !== "POST") {
       return methodNotAllowed();
     }
-    const artifact = context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
+    const artifact = await context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
     const body = await readJsonBody(request);
     const format = (stringValue(body.format) ?? "csv").toLowerCase();
     if (format !== "csv" && format !== "xlsx") {
       throw new Error(`ARTIFACT_EXPORT_FORMAT_UNSUPPORTED:${format}`);
     }
     const idempotencyKey = stringValue(body.idempotencyKey);
-    const job = context.metadataStore.configJobs.create({
+    const job = await context.metadataStore.configJobs.create({
       workspace_id: context.workspaceId,
       user_id: context.userId,
       type: "artifact-export",
@@ -2856,8 +2856,8 @@ const handleArtifactRequest = async (
   // Versions list: GET /api/v1/artifacts/:id/versions
   if (segments[1] === "versions" && !segments[2]) {
     if (request.method !== "GET") return methodNotAllowed();
-    const artifact = context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
-    const versions = context.metadataStore.artifactVersions.listByArtifact({
+    const artifact = await context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
+    const versions = await context.metadataStore.artifactVersions.listByArtifact({
       user_id: context.userId,
       artifact_id: artifact.id
     });
@@ -2877,15 +2877,15 @@ const handleArtifactRequest = async (
   if (segments[1] === "versions" && segments[2] && segments[3] === "download") {
     if (request.method !== "GET") return methodNotAllowed();
     const versionId = segments[2];
-    const version = context.metadataStore.artifactVersions.get({
+    const version = await context.metadataStore.artifactVersions.get({
       user_id: context.userId,
       version_id: versionId
     });
     if (!version.file_asset_ref_id) {
       throw new Error("VERSION_UNAVAILABLE");
     }
-    const artifact = context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
-    const file = context.fileAssetService.readRef({
+    const artifact = await context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
+    const file = await context.fileAssetService.readRef({
       user_id: context.userId,
       workspace_id: context.workspaceId,
       id: version.file_asset_ref_id
@@ -2903,7 +2903,7 @@ const handleArtifactRequest = async (
   if (request.method !== "GET") {
     return methodNotAllowed();
   }
-  const artifact = context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
+  const artifact = await context.metadataStore.artifacts.get({ user_id: context.userId, artifact_id: id });
   if (segments[1] === "preview") {
     const storedPreview = parseStoredArtifactPreview(artifact.preview_json);
     // Session-file ingest stores a metadata stub (path/mime/type) without body text.
@@ -2911,7 +2911,7 @@ const handleArtifactRequest = async (
     if (isRenderableArtifactPreview(storedPreview, artifact.type)) {
       return ok(storedPreview);
     }
-    const synthesized = synthesizeArtifactPreviewFromFile(artifact, context);
+    const synthesized = await synthesizeArtifactPreviewFromFile(artifact, context);
     if (synthesized) {
       return ok(synthesized);
     }
@@ -2924,7 +2924,7 @@ const handleArtifactRequest = async (
       throw new Error(`ARTIFACT_EXPORT_FORMAT_UNSUPPORTED:${format}`);
     }
     const file = artifact.file_asset_ref_id
-      ? context.fileAssetService.readRef({
+      ? await context.fileAssetService.readRef({
           user_id: context.userId,
           workspace_id: context.workspaceId,
           id: artifact.file_asset_ref_id
@@ -3128,21 +3128,21 @@ const runEventRefDto = (runId: string, events: RunEventRecord[]): Record<string,
   ...(events.at(-1) ? { lastSeq: events.at(-1)?.seq } : {})
 });
 
-const runCheckpointDtos = (input: {
+const runCheckpointDtos = async (input: {
   context: Required<ConfigApiContext>;
   messages: ConversationMessageRecord[];
   pendingInteractionRunIds?: Set<string>;
   runEventGroups: Array<{ events: RunEventRecord[]; runId: string }>;
   runIds: string[];
   visiblePositions?: Map<string, number>;
-}): Record<string, unknown>[] => {
+}): Promise<Record<string, unknown>[]> => {
   const eventsByRun = new Map(input.runEventGroups.map((group) => [group.runId, group.events]));
-  return input.runIds.flatMap((runId) => {
+  return (await Promise.all(input.runIds.map(async (runId) => {
     const events = eventsByRun.get(runId) ?? [];
-    const artifactIds = input.context.metadataStore.artifacts
-      .listByRun({ user_id: input.context.userId, run_id: runId })
+    const artifactIds = (await input.context.metadataStore.artifacts
+      .listByRun({ user_id: input.context.userId, run_id: runId }))
       .map((artifact) => artifact.id);
-    const run = input.context.metadataStore.runs.find({
+    const run = await input.context.metadataStore.runs.find({
       user_id: input.context.userId,
       run_id: runId
     });
@@ -3179,7 +3179,7 @@ const runCheckpointDtos = (input: {
         ...(input.visiblePositions ? { visiblePositions: input.visiblePositions } : {})
       })
     ];
-  });
+  }))).flat();
 };
 
 /** Map a terminal AG-UI run status to its canonical terminal event name, if any. */
@@ -3546,10 +3546,10 @@ const queueArtifactExportJob = (input: {
   void Promise.resolve().then(async () => {
     const { artifact, context, format, job } = input;
     try {
-      if (isJobCanceled(context, job.id)) {
+      if (await isJobCanceled(context, job.id)) {
         return;
       }
-      context.metadataStore.configJobs.update({
+      await context.metadataStore.configJobs.update({
         id: job.id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
@@ -3557,7 +3557,7 @@ const queueArtifactExportJob = (input: {
         progress: 10
       });
       const file = artifact.file_asset_ref_id
-        ? context.fileAssetService.readRef({
+        ? await context.fileAssetService.readRef({
             user_id: context.userId,
             workspace_id: context.workspaceId,
             id: artifact.file_asset_ref_id
@@ -3570,17 +3570,17 @@ const queueArtifactExportJob = (input: {
       const filename = format === "xlsx"
         ? safeDownloadNameWithExtension(artifact.name, "xlsx")
         : safeDownloadNameWithExtension(artifact.name, "csv");
-      if (isJobCanceled(context, job.id)) {
+      if (await isJobCanceled(context, job.id)) {
         return;
       }
-      context.metadataStore.configJobs.update({
+      await context.metadataStore.configJobs.update({
         id: job.id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
         status: "running",
         progress: 80
       });
-      const resolved = context.fileAssetService.createRef({
+      const resolved = await context.fileAssetService.createRef({
         user_id: context.userId,
         workspace_id: context.workspaceId,
         filename,
@@ -3595,10 +3595,10 @@ const queueArtifactExportJob = (input: {
           job_id: job.id
         }
       });
-      if (isJobCanceled(context, job.id)) {
+      if (await isJobCanceled(context, job.id)) {
         return;
       }
-      context.metadataStore.configJobs.update({
+      await context.metadataStore.configJobs.update({
         id: job.id,
         workspace_id: context.workspaceId,
         user_id: context.userId,
@@ -3615,10 +3615,10 @@ const queueArtifactExportJob = (input: {
         }
       });
     } catch (error) {
-      if (isJobCanceled(input.context, input.job.id)) {
+      if (await isJobCanceled(input.context, input.job.id)) {
         return;
       }
-      input.context.metadataStore.configJobs.update({
+      await input.context.metadataStore.configJobs.update({
         id: input.job.id,
         workspace_id: input.context.workspaceId,
         user_id: input.context.userId,
@@ -3632,12 +3632,12 @@ const queueArtifactExportJob = (input: {
   });
 };
 
-const isJobCanceled = (context: Required<ConfigApiContext>, jobId: string): boolean =>
-  context.metadataStore.configJobs.get({
+const isJobCanceled = async (context: Required<ConfigApiContext>, jobId: string): Promise<boolean> =>
+  (await context.metadataStore.configJobs.get({
     id: jobId,
     workspace_id: context.workspaceId,
     user_id: context.userId
-  }).status === "canceled";
+  })).status === "canceled";
 
 const artifactFileContent = (storagePath: string | undefined): { body: Buffer; mimeType: string } | undefined => {
   if (!storagePath) {
@@ -3652,14 +3652,14 @@ const artifactFileContent = (storagePath: string | undefined): { body: Buffer; m
 };
 
 /** When preview_json is absent but the artifact is file-backed, synthesize a text preview. */
-const synthesizeArtifactPreviewFromFile = (
+const synthesizeArtifactPreviewFromFile = async (
   artifact: ArtifactRecord,
   context: Required<ConfigApiContext>
-): Record<string, unknown> | null => {
+): Promise<Record<string, unknown> | null> => {
   if (!artifact.file_asset_ref_id) {
     return null;
   }
-  const file = context.fileAssetService.readRef({
+  const file = await context.fileAssetService.readRef({
     user_id: context.userId,
     workspace_id: context.workspaceId,
     id: artifact.file_asset_ref_id
@@ -4083,12 +4083,12 @@ const handleWorkspaceConfigPatch = async (
   context: Required<ConfigApiContext>
 ): Promise<ConfigApiResponse> => {
   const body = await readJsonBody(request);
-  const updated = withConfigTransaction(context.metadataStore, () => {
+  const updated = await withConfigTransaction(context.metadataStore, async () => {
     const datasourceUpdates = workspaceUpdates(body.datasources);
     for (const update of datasourceUpdates) {
-      const current = context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: update.id });
+      const current = await context.metadataStore.dataSources.get({ user_id: context.userId, datasource_id: update.id });
       const config = parseRecord(current.config_json);
-      context.metadataStore.dataSources.create({
+      await context.metadataStore.dataSources.create({
         user_id: context.userId,
         id: current.id,
         name: current.name,
@@ -4108,13 +4108,13 @@ const handleWorkspaceConfigPatch = async (
     ];
     for (const group of groups) {
       for (const update of workspaceUpdates(body[group.key])) {
-        const current = context.metadataStore.configResources.get({
+        const current = await context.metadataStore.configResources.get({
           id: update.id,
           workspace_id: context.workspaceId,
           user_id: context.userId,
           kind: group.kind
         });
-        context.metadataStore.configResources.upsert({
+        await context.metadataStore.configResources.upsert({
           id: current.id,
           workspace_id: current.workspace_id,
           user_id: current.user_id,
@@ -4130,47 +4130,47 @@ const handleWorkspaceConfigPatch = async (
         });
       }
     }
-    return buildWorkspaceConfig(context);
+    return await buildWorkspaceConfig(context);
   });
   return ok(updated);
 };
 
-const buildWorkspaceConfig = (context: Required<ConfigApiContext>): Record<string, unknown> => ({
-  datasources: context.metadataStore.dataSources.list({ user_id: context.userId }).map(dataSourceDto),
-  knowledgeBases: listConfig(context, "knowledge-base"),
-  mcpServers: listConfig(context, "mcp-server"),
-  modelProfiles: listConfig(context, "model-profile"),
-  skills: listConfig(context, "skill")
+const buildWorkspaceConfig = async (context: Required<ConfigApiContext>): Promise<Record<string, unknown>> => ({
+  datasources: (await context.metadataStore.dataSources.list({ user_id: context.userId })).map(dataSourceDto),
+  knowledgeBases: await listConfig(context, "knowledge-base"),
+  mcpServers: await listConfig(context, "mcp-server"),
+  modelProfiles: await listConfig(context, "model-profile"),
+  skills: await listConfig(context, "skill")
 });
 
-const buildRunDefaults = (context: Required<ConfigApiContext>): Record<string, unknown> => {
-  const datasourceIds = context.metadataStore.dataSources.list({ user_id: context.userId })
+const buildRunDefaults = async (context: Required<ConfigApiContext>): Promise<Record<string, unknown>> => {
+  const datasourceIds = (await context.metadataStore.dataSources.list({ user_id: context.userId }))
     .filter((item) => booleanValue(parseRecord(item.config_json).defaultEnabled, true) && item.status === "ready")
     .map((item) => item.id);
-  const enabled = (kind: ConfigResourceKind): ConfigResourceRecord[] =>
-    context.metadataStore.configResources.list({
+  const enabled = async (kind: ConfigResourceKind): Promise<ConfigResourceRecord[]> =>
+    (await context.metadataStore.configResources.list({
       workspace_id: context.workspaceId,
       user_id: context.userId,
       kind
-    }).filter((item) => item.default_enabled);
-  const modelProfiles = enabled("model-profile");
+    })).filter((item) => item.default_enabled);
+  const modelProfiles = await enabled("model-profile");
   return {
     enabledDatasourceIds: datasourceIds,
-    enabledKnowledgeIds: enabled("knowledge-base").map((item) => item.id),
-    enabledMcpServerIds: enabled("mcp-server").map((item) => item.id),
-    enabledSkillIds: enabled("skill").map((item) => item.id),
+    enabledKnowledgeIds: (await enabled("knowledge-base")).map((item) => item.id),
+    enabledMcpServerIds: (await enabled("mcp-server")).map((item) => item.id),
+    enabledSkillIds: (await enabled("skill")).map((item) => item.id),
     ...(datasourceIds[0] ? { activeDatasourceId: datasourceIds[0] } : {}),
     activeLlmProfileId: preferConnectedResourceId(modelProfiles),
-    activeSkillId: enabled("skill")[0]?.id
+    activeSkillId: (await enabled("skill"))[0]?.id
   };
 };
 
-const listConfig = (context: Required<ConfigApiContext>, kind: ConfigResourceKind): Record<string, unknown>[] =>
-  context.metadataStore.configResources.list({
+const listConfig = async (context: Required<ConfigApiContext>, kind: ConfigResourceKind): Promise<Record<string, unknown>[]> =>
+  (await context.metadataStore.configResources.list({
     workspace_id: context.workspaceId,
     user_id: context.userId,
     kind
-  }).map(configResourceDto);
+  })).map(configResourceDto);
 
 const authUserDto = (user: UserRecord): Record<string, unknown> => ({
   id: user.id,
@@ -4267,14 +4267,14 @@ const skillUploadBody = async (
   const upload = await readMultipartUpload(request);
   const parsed = await parseSkillPackage(upload.file);
   const knownTools = new Set<string>(STATIC_AGENT_TOOL_NAMES);
-  for (const toolName of skillUploadMcpToolNames(upload.fields, context)) {
+  for (const toolName of await skillUploadMcpToolNames(upload.fields, context)) {
     knownTools.add(toolName);
   }
   const unknownTools = parsed.allowedTools.filter((tool) => !knownTools.has(tool) && !isLegacyMcpToolName(tool));
   if (unknownTools.length > 0) {
     throw new Error(`SKILL_ALLOWED_TOOL_UNKNOWN:${unknownTools.join(",")}`);
   }
-  const packageRef = context.fileAssetService.createRef({
+  const packageRef = await context.fileAssetService.createRef({
     user_id: context.userId,
     workspace_id: context.workspaceId,
     filename: parsed.packageFileName,
@@ -4324,14 +4324,14 @@ const skillUploadBody = async (
   };
 };
 
-const skillUploadMcpToolNames = (
+const skillUploadMcpToolNames = async (
   fields: Record<string, string>,
   context: Required<ConfigApiContext>
-): string[] => {
+): Promise<string[]> => {
   const serverIds = csvStringValue(fields.defaultMcpIds ?? fields.default_mcp_ids);
   const names: string[] = [];
   for (const serverId of serverIds) {
-    const resource = context.metadataStore.configResources.get({
+    const resource = await context.metadataStore.configResources.get({
       id: serverId,
       workspace_id: context.workspaceId,
       user_id: context.userId,
@@ -4381,7 +4381,7 @@ const handleSkillSelectionPreview = async (
   const body = await readJsonBody(request);
   const userInput = stringValue(body.user_input) ?? stringValue(body.userInput) ?? "";
   const runConfig = recordValue(body.run_config) ?? recordValue(body.runConfig) ?? {};
-  const effectiveRunConfig = resolveEffectiveRunConfig(
+  const effectiveRunConfig = await resolveEffectiveRunConfig(
     {
       context: [],
       forwardedProps: { run_config: runConfig },
@@ -4394,7 +4394,7 @@ const handleSkillSelectionPreview = async (
     undefined,
     context.workspaceId
   );
-  const selection = selectSkillsForRun({
+  const selection = await selectSkillsForRun({
     metadataStore: context.metadataStore,
     runConfig: effectiveRunConfig,
     userId: context.userId,
@@ -4574,20 +4574,11 @@ const workspaceUpdates = (value: unknown): Array<{ id: string; defaultEnabled: b
   });
 };
 
-const withConfigTransaction = <T>(metadataStore: MetadataStore, operation: () => T): T => {
-  metadataStore.db.exec("BEGIN IMMEDIATE");
+const withConfigTransaction = <T>(metadataStore: MetadataStore, operation: () => T | Promise<T>): Promise<T> =>
+  metadataStore.db.transaction(operation);
+const findDatasource = async (store: MetadataStore, userId: string, id: string): Promise<DataSourceRecord | undefined> => {
   try {
-    const result = operation();
-    metadataStore.db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    metadataStore.db.exec("ROLLBACK");
-    throw error;
-  }
-};
-const findDatasource = (store: MetadataStore, userId: string, id: string): DataSourceRecord | undefined => {
-  try {
-    return store.dataSources.get({ user_id: userId, datasource_id: id });
+    return await store.dataSources.get({ user_id: userId, datasource_id: id });
   } catch {
     return undefined;
   }
@@ -4682,7 +4673,7 @@ const listMcpTools = async (
     throw new Error("MCP_SERVER_CONFIG_INVALID");
   }
   const secret = resource.secret_ref
-    ? context.metadataStore.secrets.get({
+    ? await context.metadataStore.secrets.get({
         ref: resource.secret_ref,
         workspace_id: context.workspaceId,
         user_id: context.userId
@@ -4841,17 +4832,17 @@ const mcpTestFailureMessage = (error: unknown): string => {
  * concurrent saves can bump revision while the probe runs; keep merging onto
  * the latest row. If retries still conflict, force-write without expected_revision.
  */
-const persistResourceTestStatus = (input: {
+const persistResourceTestStatus = async (input: {
   context: Required<ConfigApiContext>;
   resource: ConfigResourceRecord;
   status: "connected" | "failed";
   payload?: Record<string, unknown>;
-}): ConfigResourceRecord => {
-  const write = (
+}): Promise<ConfigResourceRecord> => {
+  const write = async (
     current: ConfigResourceRecord,
     options?: { force?: boolean },
-  ): ConfigResourceRecord =>
-    input.context.metadataStore.configResources.upsert({
+  ): Promise<ConfigResourceRecord> =>
+    await input.context.metadataStore.configResources.upsert({
       id: current.id,
       workspace_id: input.context.workspaceId,
       user_id: input.context.userId,
@@ -4866,8 +4857,8 @@ const persistResourceTestStatus = (input: {
       ...(options?.force ? {} : { expected_revision: current.revision })
     });
 
-  const readLatest = (): ConfigResourceRecord =>
-    input.context.metadataStore.configResources.get({
+  const readLatest = async (): Promise<ConfigResourceRecord> =>
+    await input.context.metadataStore.configResources.get({
       id: input.resource.id,
       workspace_id: input.context.workspaceId,
       user_id: input.context.userId,
@@ -4879,13 +4870,13 @@ const persistResourceTestStatus = (input: {
   let lastError: unknown;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      return write(current);
+      return await write(current);
     } catch (error) {
       lastError = error;
       if (!isRevisionConflictError(error)) {
         throw error;
       }
-      current = readLatest();
+      current = await readLatest();
       if (current.status === input.status && input.status === "connected") {
         return current;
       }
@@ -4893,22 +4884,22 @@ const persistResourceTestStatus = (input: {
   }
   if (input.status === "connected") {
     // Probe already succeeded — force persist so the UI never sees REVISION_CONFLICT.
-    return write(readLatest(), { force: true });
+    return await write(await readLatest(), { force: true });
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 };
 
-const resolveProfileProvider = (
+const resolveProfileProvider = async (
   resource: ConfigResourceRecord,
   context: Required<ConfigApiContext>
-): Exclude<ReturnType<typeof createModelProviderFromEnv>, { kind: "mock" }> => {
+): Promise<Exclude<ReturnType<typeof createModelProviderFromEnv>, { kind: "mock" }>> => {
   const provider = resource.id === "server-default"
     ? createModelProviderFromEnv(context.serverModelEnv)
     : createModelProviderFromProfile({
         provider: stringValue(resource.payload.provider) ?? "openai-compatible",
         model: stringValue(resource.payload.modelName) ?? stringValue(resource.payload.model) ?? "",
         base_url: stringValue(resource.payload.baseUrl) ?? stringValue(resource.payload.base_url) ?? "",
-        ...profileApiKey(resource, context)
+        ...await profileApiKey(resource, context)
       });
   if (provider.kind === "mock") {
     throw new Error(`PROVIDER_CONFIG_MISSING:${resource.id}`);
@@ -4916,14 +4907,14 @@ const resolveProfileProvider = (
   return provider;
 };
 
-const profileApiKey = (
+const profileApiKey = async (
   resource: ConfigResourceRecord,
   context: Required<ConfigApiContext>
-): { api_key?: string } => {
+): Promise<{ api_key?: string }> => {
   if (!resource.secret_ref) {
     return {};
   }
-  const secret = context.metadataStore.secrets.get({
+  const secret = await context.metadataStore.secrets.get({
     ref: resource.secret_ref,
     workspace_id: context.workspaceId,
     user_id: context.userId

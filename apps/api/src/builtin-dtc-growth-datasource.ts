@@ -40,11 +40,11 @@ const FILTER_VALUE_ALIASES: readonly AnalysisFilterValueAlias[] = ["orders", "ad
   }))
 );
 
-export const builtinDtcGrowthFilterValueAliases = (
+export const builtinDtcGrowthFilterValueAliases = async (
   metadataStore: MetadataStore,
   userId: string
-): readonly AnalysisFilterValueAlias[] => {
-  const dataSource = metadataStore.dataSources.find({ user_id: userId, datasource_id: DTC_GROWTH_DATASOURCE_ID });
+): Promise<readonly AnalysisFilterValueAlias[]> => {
+  const dataSource = await metadataStore.dataSources.find({ user_id: userId, datasource_id: DTC_GROWTH_DATASOURCE_ID });
   return dataSource?.type === "sqlite" && dataSource.status === "ready" && parseConfig(dataSource.config_json).builtin === true
     ? FILTER_VALUE_ALIASES
     : [];
@@ -78,9 +78,9 @@ export type EnsureBuiltinDtcGrowthDatasourceResult = {
  * Ensure the current user has a usable DTC Growth Review sqlite datasource.
  * Safe to call repeatedly; intended to run from builtin config bootstrap.
  */
-export const ensureBuiltinDtcGrowthDatasource = (
+export const ensureBuiltinDtcGrowthDatasource = async (
   input: EnsureBuiltinDtcGrowthDatasourceInput
-): EnsureBuiltinDtcGrowthDatasourceResult => {
+): Promise<EnsureBuiltinDtcGrowthDatasourceResult> => {
   const fixturePath = input.fixturePath ?? resolveDtcGrowthFixturePath();
   if (!existsSync(fixturePath)) {
     console.warn(`[builtin] DTC Growth fixture missing at ${fixturePath}; skip auto-provision`);
@@ -111,7 +111,7 @@ export const ensureBuiltinDtcGrowthDatasource = (
     throw new Error("WORKSPACE_PATH_ESCAPE");
   }
 
-  const existing = input.metadataStore.dataSources.find({
+  const existing = await input.metadataStore.dataSources.find({
     user_id: input.userId,
     datasource_id: DTC_GROWTH_DATASOURCE_ID
   });
@@ -146,7 +146,7 @@ export const ensureBuiltinDtcGrowthDatasource = (
   };
 
   if (!existing) {
-    input.metadataStore.dataSources.create({
+    await input.metadataStore.dataSources.create({
       user_id: input.userId,
       id: DTC_GROWTH_DATASOURCE_ID,
       name: DTC_GROWTH_DATASOURCE_NAME,
@@ -158,7 +158,7 @@ export const ensureBuiltinDtcGrowthDatasource = (
     return { action: "created", filePath: targetPath };
   }
 
-  input.metadataStore.dataSources.create({
+  await input.metadataStore.dataSources.create({
     user_id: input.userId,
     id: DTC_GROWTH_DATASOURCE_ID,
     name: existing.name || DTC_GROWTH_DATASOURCE_NAME,

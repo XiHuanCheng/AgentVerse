@@ -6,8 +6,8 @@ import { EventType } from "@ag-ui/core";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
 const databasePath = `storage/metadata/metadata-smoke-${Date.now()}.sqlite`;
-const store = createMetadataStore({ database_path: databasePath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: databasePath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -17,12 +17,12 @@ try {
   const sessionId = "session-smoke";
   const runId = "run-smoke";
 
-  store.sessions.create({
+  await store.sessions.create({
     user_id: userId,
     id: sessionId,
     title: "metadata smoke"
   });
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: runId,
     session_id: sessionId,
@@ -31,7 +31,7 @@ try {
     status: "running"
   });
 
-  const duplicateClaim = store.runs.claim({
+  const duplicateClaim = await store.runs.claim({
     user_id: userId,
     id: runId,
     session_id: sessionId,
@@ -44,7 +44,7 @@ try {
     throw new Error("Expected duplicate run claim to return the existing run");
   }
 
-  const childRun = store.runs.create({
+  const childRun = await store.runs.create({
     user_id: userId,
     id: "run-smoke-child",
     session_id: sessionId,
@@ -59,7 +59,7 @@ try {
   }
 
   const writer = new RunEventWriter(store.runEvents);
-  writer.write({
+  await writer.write({
     user_id: userId,
     run_id: runId,
     session_id: sessionId,
@@ -69,7 +69,7 @@ try {
       runId
     }
   });
-  writer.write({
+  await writer.write({
     user_id: userId,
     run_id: runId,
     session_id: sessionId,
@@ -80,8 +80,8 @@ try {
     }
   });
 
-  const replayed = writer.replay({ user_id: userId, run_id: runId });
-  const otherUserReplay = writer.replay({ user_id: "other-user", run_id: runId });
+  const replayed = await writer.replay({ user_id: userId, run_id: runId });
+  const otherUserReplay = await writer.replay({ user_id: "other-user", run_id: runId });
 
   if (replayed.length !== 2) {
     throw new Error(`Expected 2 replayed events, got ${replayed.length}`);
@@ -91,16 +91,16 @@ try {
     throw new Error("Expected user-scoped replay to hide another user's run events");
   }
 
-  const otherIdentity = createVerifiedTestIdentity(store, {
+  const otherIdentity = await createVerifiedTestIdentity(store, {
     email: "metadata-smoke-other@example.test",
   });
   const otherUserId = otherIdentity.userId;
-  store.sessions.create({
+  await store.sessions.create({
     user_id: otherUserId,
     id: sessionId,
     title: "same session id in another user scope"
   });
-  store.runs.create({
+  await store.runs.create({
     user_id: otherUserId,
     id: runId,
     session_id: sessionId,
@@ -108,7 +108,7 @@ try {
     user_input: "same run id in another user scope",
     status: "running"
   });
-  writer.write({
+  await writer.write({
     user_id: otherUserId,
     run_id: runId,
     session_id: sessionId,
@@ -119,7 +119,7 @@ try {
     }
   });
 
-  const otherUserOwnReplay = writer.replay({ user_id: otherUserId, run_id: runId });
+  const otherUserOwnReplay = await writer.replay({ user_id: otherUserId, run_id: runId });
 
   if (otherUserOwnReplay.length !== 1) {
     throw new Error("Expected identical session/run IDs to remain isolated by user");
@@ -133,5 +133,5 @@ try {
     `Metadata smoke OK: session=${sessionId}, run=${runId}, replayed=${replayed.length}, isolatedUsers=2`
   );
 } finally {
-  store.close();
+  await store.close();
 }

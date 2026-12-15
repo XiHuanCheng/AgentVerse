@@ -19,20 +19,20 @@ const databasePath = `storage/metadata/long-term-memory-smoke-${Date.now()}.sqli
 const sessionId = "long-term-memory-session";
 const runId = "long-term-memory-run";
 const datasourceId = "api-duckdb-demo";
-const store = createMetadataStore({ database_path: databasePath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: databasePath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
 
 try {
-  store.sessions.create({
+  await store.sessions.create({
     user_id: userId,
     id: sessionId,
     title: "long-term memory smoke",
     selected_datasource_id: datasourceId
   });
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: runId,
     session_id: sessionId,
@@ -41,7 +41,7 @@ try {
     status: "running",
     datasource_id: datasourceId
   });
-  const userMemory = store.longTermMemories.upsert({
+  const userMemory = await store.longTermMemories.upsert({
     id: "memory-user-gmv",
     user_id: userId,
     scope: "user",
@@ -50,7 +50,7 @@ try {
     confidence: 0.9,
     source: "smoke"
   });
-  const duplicate = store.longTermMemories.upsert({
+  const duplicate = await store.longTermMemories.upsert({
     id: "memory-user-gmv-duplicate",
     user_id: userId,
     scope: "user",
@@ -62,7 +62,7 @@ try {
   assertEqual(duplicate.id, userMemory.id, "Expected long-term memory upsert to be idempotent by scope/content hash");
   assertEqual(duplicate.confidence, 0.95, "Expected duplicate memory upsert to refresh confidence");
 
-  store.longTermMemories.upsert({
+  await store.longTermMemories.upsert({
     id: "memory-session-orders",
     user_id: userId,
     scope: "session",
@@ -71,7 +71,7 @@ try {
     content_text: "当前会话正在围绕 orders 表做 GMV 和退款率分析。",
     source_run_id: runId
   });
-  store.longTermMemories.upsert({
+  await store.longTermMemories.upsert({
     id: "memory-datasource-orders",
     user_id: userId,
     scope: "datasource",
@@ -82,7 +82,7 @@ try {
     source: "smoke"
   });
 
-  const memories = store.longTermMemories.listRelevant({
+  const memories = await store.longTermMemories.listRelevant({
     user_id: userId,
     session_id: sessionId,
     datasource_id: datasourceId,
@@ -90,8 +90,8 @@ try {
     limit: 3
   });
   assertEqual(memories.length, 3, "Expected relevant user/session/datasource memories");
-  store.longTermMemories.markAccessed({ user_id: userId, memory_ids: memories.map((memory) => memory.id) });
-  const accessed = store.longTermMemories.get({ user_id: userId, memory_id: memories[0].id });
+  await store.longTermMemories.markAccessed({ user_id: userId, memory_ids: memories.map((memory) => memory.id) });
+  const accessed = await store.longTermMemories.get({ user_id: userId, memory_id: memories[0].id });
   if (!accessed.last_accessed_at) {
     throw new Error("Expected long-term memory access timestamp to be recorded");
   }
@@ -119,7 +119,7 @@ try {
     modelName: "long-term-memory-smoke",
     runState
   });
-  const compiled = budgetProcessor.processInputStep({
+  const compiled = await budgetProcessor.processInputStep({
     messages: [createMessage("current-user", "user", "继续分析 GMV 和退款率")],
     systemMessages: [],
     tools: {},
@@ -133,6 +133,7 @@ try {
   }
 
   const configuredAgent = await createDataFoundry({
+    explicitProtocol: { protocolId: "general-task", protocolVersion: "1" },
     dataGateway: {},
     emitter: { emit: () => undefined },
     longTermMemory: { records: memories },
@@ -164,7 +165,7 @@ try {
   await configuredAgent.destroyWorkspace();
 
   const extractionRunId = "long-term-memory-extraction-run";
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: extractionRunId,
     session_id: sessionId,
@@ -173,7 +174,7 @@ try {
     status: "running",
     datasource_id: datasourceId
   });
-  const currentUserRecord = store.conversationMessages.append({
+  const currentUserRecord = await store.conversationMessages.append({
     user_id: userId,
     session_id: sessionId,
     run_id: extractionRunId,
@@ -184,7 +185,7 @@ try {
     content: { text: "以后分析 GMV 时请默认同时看 refund rate" },
     message_id: "ltm-extraction-user"
   });
-  const assistantRecord = store.conversationMessages.append({
+  const assistantRecord = await store.conversationMessages.append({
     user_id: userId,
     session_id: sessionId,
     run_id: extractionRunId,
@@ -219,7 +220,7 @@ try {
     userId
   });
   assertEqual(extractedAgain[0].id, extracted[0].id, "Expected repeated extraction to be idempotent");
-  const sensitiveRecord = store.conversationMessages.append({
+  const sensitiveRecord = await store.conversationMessages.append({
     user_id: userId,
     session_id: sessionId,
     run_id: extractionRunId,
@@ -241,7 +242,7 @@ try {
 
   console.log(`Long-term memory smoke OK: memories=${memories.length}, processors=${processorIds.length}`);
 } finally {
-  store.close();
+  await store.close();
   rmSync(databasePath, { force: true });
 }
 

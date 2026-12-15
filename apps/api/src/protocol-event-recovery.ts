@@ -2,18 +2,18 @@ import type { BaseEvent } from "@ag-ui/client";
 import { createCustomEvent, type ProtocolEvent } from "@datafoundry/agent-runtime";
 
 type ProtocolEventJournal = {
-  acknowledgeEvent(event: ProtocolEvent): void;
-  pendingEvents(runId: string): ProtocolEvent[];
+  acknowledgeEvent(event: ProtocolEvent): unknown;
+  pendingEvents(runId: string): ProtocolEvent[] | Promise<ProtocolEvent[]>;
 };
 
 /** Deliver durable protocol journal entries that were not published before a previous process stopped. */
-export const replayPendingProtocolEvents = (input: {
+export const replayPendingProtocolEvents = async (input: {
   runId: string;
   stateStore: ProtocolEventJournal;
-  emit(event: BaseEvent): void;
-}): void => {
-  for (const event of input.stateStore.pendingEvents(input.runId)) {
-    input.emit(createCustomEvent(event.type, event));
-    input.stateStore.acknowledgeEvent(event);
+  emit(event: BaseEvent): unknown;
+}): Promise<void> => {
+  for (const event of await input.stateStore.pendingEvents(input.runId)) {
+    await input.emit(createCustomEvent(event.type, event));
+    await input.stateStore.acknowledgeEvent(event);
   }
 };

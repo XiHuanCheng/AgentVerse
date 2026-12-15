@@ -22,24 +22,24 @@ let scope: { user_id: string; run_id: string };
 let runCancelRegistry: RunCancelRegistry;
 const session_id = "test-session";
 
-beforeEach(() => {
+beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "agentverse-runs-"));
   const options = { database_path: join(root, "metadata.sqlite") };
-  owner = createMetadataStore(options);
-  peer = createMetadataStore(options);
-  scope = { user_id: createVerifiedTestIdentity(owner).userId, run_id: "test-run" };
-  owner.sessions.create({ id: session_id, user_id: scope.user_id });
+  owner = await createMetadataStore(options);
+  peer = await createMetadataStore(options);
+  scope = { user_id: (await createVerifiedTestIdentity(owner)).userId, run_id: "test-run" };
+  await owner.sessions.create({ id: session_id, user_id: scope.user_id });
   runCancelRegistry = new RunCancelRegistry();
 });
 
-afterEach(() => {
-  owner.close();
-  peer.close();
+afterEach(async () => {
+  await owner.close();
+  await peer.close();
   rmSync(root, { recursive: true, force: true });
 });
 
-function begin() {
-  return RunLifecycle.claim(owner, {
+async function begin() {
+  return await RunLifecycle.claim(owner, {
     id: scope.run_id, user_id: scope.user_id, session_id, user_input: "Question"
   });
 }
@@ -56,39 +56,39 @@ async function request(path: string, method = "GET") {
 }
 
 it("keeps both session reads side-effect free before a cancel handle exists", async () => {
-  begin();
-  const before = owner.runs.get(scope);
-  const events = owner.runEvents.listByRun(scope);
+  await begin();
+  const before = await owner.runs.get(scope);
+  const events = await owner.runEvents.listByRun(scope);
   const activeRun = { activeRunId: scope.run_id, status: "running" };
   expect(await request("/api/v1/sessions")).toMatchObject({ sessions: [{ activeRun }] });
   expect(await request("/api/v1/sessions/" + session_id + "/conversation")).toMatchObject({ activeRun });
-  expect(owner.runs.get(scope)).toEqual(before);
-  expect(owner.runEvents.listByRun(scope)).toEqual(events);
+  expect(await owner.runs.get(scope)).toEqual(before);
+  expect(await owner.runEvents.listByRun(scope)).toEqual(events);
 });
 
 it("cancels before registration, fencing off a delayed tool launch and terminal callback", async () => {
-  const execution = begin();
+  const execution = await begin();
   expect(await request("/api/v1/runs/" + scope.run_id + "/cancel", "POST")).toMatchObject({ canceled: true });
-  expect(execution.isCurrent()).toBe(false);
-  expect(execution.heartbeat()).toBe(false);
-  expect(execution.transition({ status: "completed" })).toEqual([]);
-  expect(owner.runs.get(scope)).toMatchObject({ status: "canceled", version: 1 });
-  expect(owner.runEvents.listByRun(scope).filter(record => record.event_type === EventType.RUN_FINISHED)).toHaveLength(1);
+  expect(await execution.isCurrent()).toBe(false);
+  expect(await execution.heartbeat()).toBe(false);
+  expect(await execution.transition({ status: "completed" })).toEqual([]);
+  expect(await owner.runs.get(scope)).toMatchObject({ status: "canceled", version: 1 });
+  expect((await owner.runEvents.listByRun(scope)).filter(record => record.event_type === EventType.RUN_FINISHED)).toHaveLength(1);
 });
 
-it("preserves another API's live lease, rejects expired writes and reclaims once", () => {
-  const execution = begin();
+it("preserves another API's live lease, rejects expired writes and reclaims once", async () => {
+  const execution = await begin();
   const local = new RunCancelRegistry();
   local.register({ userId: scope.user_id, runId: scope.run_id, sessionId: session_id, cancel: () => {} });
-  const reclaim = () => reclaimOrphanedQueuedAndRunningRuns({ metadataStore: peer });
-  expect(reclaim()).toBe(0);
-  expect(execution.heartbeat()).toBe(true);
-  peer.db.exec("UPDATE runs SET lease_until_ms = 1");
-  expect(execution.heartbeat()).toBe(false);
-  expect(execution.transition({ status: "completed" })).toEqual([]);
-  expect(reclaim()).toBe(1);
-  expect(reclaim()).toBe(0);
-  expect(owner.runs.get(scope)).toMatchObject({ status: "canceled", error_message: "STALE_ACTIVE_RUN_RECLAIMED" });
+  const reclaim = async () => await reclaimOrphanedQueuedAndRunningRuns({ metadataStore: peer });
+  expect(await reclaim()).toBe(0);
+  expect(await execution.heartbeat()).toBe(true);
+  await peer.db.exec("UPDATE runs SET lease_until_ms = 1");
+  expect(await execution.heartbeat()).toBe(false);
+  expect(await execution.transition({ status: "completed" })).toEqual([]);
+  expect(await reclaim()).toBe(1);
+  expect(await reclaim()).toBe(0);
+  expect(await owner.runs.get(scope)).toMatchObject({ status: "canceled", error_message: "STALE_ACTIVE_RUN_RECLAIMED" });
 });
 
 function approval(): InteractionResume {
@@ -101,81 +101,101 @@ function approval(): InteractionResume {
   };
 }
 
-function suspend(execution: RunLifecycle) {
+async function suspend(execution: RunLifecycle) {
   const adapter = new InteractionRuntimeAdapter(owner, scope.user_id, session_id, scope.run_id);
   const interrupt = { type: "mastra_suspend", ...approval().interrupt };
   const event = { type: EventType.CUSTOM, name: "on_interrupt", value: JSON.stringify(interrupt) };
-  return execution.transition({
+  return await execution.transition({
     status: "suspended",
-    prepare: () => [adapter.capture(event as BaseEvent)!.event, event as BaseEvent]
+    prepare: async () => [(await adapter.capture(event as BaseEvent))!.event, event as BaseEvent]
   });
 }
 
-it("rolls back state, interaction and events together if journal insertion fails", () => {
-  const execution = begin();
-  owner.db.exec(`
+it("rolls back state, interaction and events together if journal insertion fails", async () => {
+  const execution = await begin();
+  await owner.db.exec(`
     CREATE TRIGGER fail_delta BEFORE INSERT ON run_events
     WHEN NEW.event_type = 'STATE_DELTA'
     BEGIN SELECT RAISE(ABORT, 'injected journal failure'); END;
   `);
-  expect(() => suspend(execution)).toThrow("injected journal failure");
-  expect(peer.runs.get(scope)).toMatchObject({ status: "running", version: 0 });
-  expect(peer.interactions.listPendingBySession(execution.attempt)).toHaveLength(0);
-  expect(peer.runEvents.listByRun(scope)).toHaveLength(execution.started.length);
-  expect(execution.isCurrent()).toBe(true);
+  await expect(async () => await suspend(execution)).rejects.toThrow("injected journal failure");
+  expect(await peer.runs.get(scope)).toMatchObject({ status: "running", version: 0 });
+  expect(await peer.interactions.listPendingBySession(execution.attempt)).toHaveLength(0);
+  expect(await peer.runEvents.listByRun(scope)).toHaveLength(execution.started.length);
+  expect(await execution.isCurrent()).toBe(true);
 });
 
-it("keeps approvals after restart, validates identity and consumes each request once", () => {
-  const first = begin();
-  suspend(first);
-  owner.close();
-  owner = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-  expect(reclaimOrphanedQueuedAndRunningRuns({ metadataStore: owner })).toBe(0);
-  const suspended = owner.runs.get(scope);
+it("keeps approvals after restart, validates identity and consumes each request once", async () => {
+  const first = await begin();
+  await suspend(first);
+  await owner.close();
+  owner = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+  expect(await reclaimOrphanedQueuedAndRunningRuns({ metadataStore: owner })).toBe(0);
+  const suspended = await owner.runs.get(scope);
   expect(suspended).toMatchObject({ status: "suspended", version: 1 });
-  expect(owner.runEvents.listByRun(scope).some(record => record.event_type === EventType.RUN_FINISHED)).toBe(false);
+  expect((await owner.runEvents.listByRun(scope)).some(record => record.event_type === EventType.RUN_FINISHED)).toBe(false);
   const forged = approval();
   forged.interrupt.toolCallId = "not-pending";
-  expect(() => RunLifecycle.resume(owner, suspended, forged)).toThrow("INTERACTION_NOT_FOUND");
+  await expect(async () => await RunLifecycle.resume(owner, suspended, forged)).rejects.toThrow("INTERACTION_NOT_FOUND");
   const modified = approval();
   modified.interrupt.args = { plan: "forged" };
-  expect(() => RunLifecycle.resume(owner, suspended, modified)).toThrow("INTERACTION_IDENTITY_MISMATCH");
-  expect(owner.runs.get(scope)).toEqual(suspended);
-  const resumed = RunLifecycle.resume(owner, suspended, approval());
+  await expect(async () => await RunLifecycle.resume(owner, suspended, modified)).rejects.toThrow("INTERACTION_IDENTITY_MISMATCH");
+  expect(await owner.runs.get(scope)).toEqual(suspended);
+  const resumed = await RunLifecycle.resume(owner, suspended, approval());
   expect(resumed.attempt).toMatchObject({ status: "running", version: 2 });
   expect(resumed.attempt.lease_token).not.toBe(first.attempt.lease_token);
-  expect(peer.runs.compareAndSet({ expected: first.attempt, status: "completed" })).toBe(false);
-  expect(() => RunLifecycle.resume(peer, suspended, approval())).toThrow("INTERACTION_NOT_RESUMABLE");
-  expect(owner.interactions.listPendingBySession(first.attempt)).toHaveLength(0);
-  expect(resumed.transition({ status: "completed" })).toHaveLength(2);
-  expect(owner.runEvents.listByRun(scope).filter(record => JSON.parse(record.payload_json).name === "interaction.resolved")).toHaveLength(1);
+  expect(await peer.runs.compareAndSet({ expected: first.attempt, status: "completed" })).toBe(false);
+  await expect(async () => await RunLifecycle.resume(peer, suspended, approval())).rejects.toThrow("INTERACTION_NOT_RESUMABLE");
+  expect(await owner.interactions.listPendingBySession(first.attempt)).toHaveLength(0);
+  expect(await resumed.transition({ status: "completed" })).toHaveLength(2);
+  expect((await owner.runEvents.listByRun(scope)).filter(record => JSON.parse(record.payload_json).name === "interaction.resolved")).toHaveLength(1);
 });
 
 it("closes pending interactions atomically on cancellation and rejects a late approval", async () => {
-  const execution = begin();
-  suspend(execution);
-  const suspended = owner.runs.get(scope);
+  const execution = await begin();
+  await suspend(execution);
+  const suspended = await owner.runs.get(scope);
   const path = "/api/v1/runs/" + scope.run_id + "/cancel";
   await request(path, "POST");
-  const history = owner.runEvents.listByRun(scope);
+  const history = await owner.runEvents.listByRun(scope);
   await request(path, "POST");
-  expect(owner.interactions.listPendingBySession(suspended)).toHaveLength(0);
-  expect(owner.interactions.getByToolCall({ ...scope, tool_call_id: "approve-1" }).status).toBe("canceled");
-  expect(() => RunLifecycle.resume(owner, suspended, approval())).toThrow("INTERACTION_NOT_RESUMABLE");
-  expect(owner.runEvents.listByRun(scope)).toEqual(history);
+  expect(await owner.interactions.listPendingBySession(suspended)).toHaveLength(0);
+  expect((await owner.interactions.getByToolCall({ ...scope, tool_call_id: "approve-1" })).status).toBe("canceled");
+  await expect(async () => await RunLifecycle.resume(owner, suspended, approval())).rejects.toThrow("INTERACTION_NOT_RESUMABLE");
+  expect(await owner.runEvents.listByRun(scope)).toEqual(history);
 });
 
-it("ends a rejected approval without re-entering the executor", () => {
-  suspend(begin());
-  const rejection = RunLifecycle.resume(owner, owner.runs.get(scope), { ...approval(), response: false });
-  expect(rejection.isCurrent()).toBe(false);
+it("ends a rejected approval without re-entering the executor", async () => {
+  await suspend(await begin());
+  const rejection = await RunLifecycle.resume(owner, await owner.runs.get(scope), { ...approval(), response: false });
+  expect(await rejection.isCurrent()).toBe(false);
   expect(rejection.attempt).toMatchObject({ status: "canceled", version: 2 });
-  expect(owner.interactions.getByToolCall({ ...scope, tool_call_id: "approve-1" }).status).toBe("canceled");
+  expect((await owner.interactions.getByToolCall({ ...scope, tool_call_id: "approve-1" })).status).toBe("canceled");
 });
 
-it("replays committed events in order even if the stream fails after commit", () => {
-  const execution = begin();
-  const events = execution.transition({ status: "completed" });
+it("does not let another producer overtake a slow checkpoint projection", async () => {
+  const execution = await begin();
+  const delivered: BaseEvent[] = [];
+  const pipeline = new RunEventPipeline({
+    execution,
+    checkpointProjector: { observe: async envelope => {
+      if (envelope.seq === 3) await new Promise(resolve => setTimeout(resolve, 60));
+    } },
+    conversationMemoryObserver: { observe: () => {} },
+    taskPlanProjector: { observe: () => [] },
+    toolCallResultBridge: new ToolCallResultBridge(),
+    sink: event => delivered.push(event)
+  });
+  const inputs = ["session.title", "sql_audit"].map(name => ({ type: EventType.CUSTOM, name, value: {} }));
+  await Promise.all(inputs.map(event => pipeline.emit(event)));
+  expect(delivered).toEqual(inputs);
+  const replay = await peer.runEvents.listByRun(scope);
+  expect(replay.slice(-2).map(row => JSON.parse(row.payload_json))).toEqual(inputs);
+});
+
+it("replays committed events in order even if the stream fails after commit", async () => {
+  const execution = await begin();
+  const events = await execution.transition({ status: "completed" });
   const pipeline = new RunEventPipeline({
     execution,
     conversationMemoryObserver: { observe: () => {} },
@@ -183,35 +203,35 @@ it("replays committed events in order even if the stream fails after commit", ()
     toolCallResultBridge: new ToolCallResultBridge(),
     sink: () => { throw new Error("disconnected"); }
   });
-  expect(() => events.forEach(envelope => pipeline.deliverCommitted(envelope))).toThrow("disconnected");
-  const replay = peer.runEvents.listByRun(scope);
+  await expect(pipeline.deliverCommitted(events[0]!)).rejects.toThrow("disconnected");
+  const replay = await peer.runEvents.listByRun(scope);
   expect(replay.map(record => record.seq)).toEqual([1, 2, 3, 4]);
   expect(replay.map(record => JSON.parse(record.payload_json))).toEqual(
     [...execution.started, ...events].map(envelope => envelope.event)
   );
-  expect(peer.runs.get(scope).status).toBe("completed");
-  expect(execution.appendEvent({ type: EventType.RUN_ERROR, message: "late" })).toBeUndefined();
-  expect(execution.transition({ status: "failed" })).toEqual([]);
-  expect(() => begin()).toThrow("RUN_CLAIM_CONFLICT");
-  expect(peer.runEvents.listByRun(scope)).toEqual(replay);
+  expect((await peer.runs.get(scope)).status).toBe("completed");
+  expect(await execution.appendEvent({ type: EventType.RUN_ERROR, message: "late" })).toBeUndefined();
+  expect(await execution.transition({ status: "failed" })).toEqual([]);
+  await expect(async () => await begin()).rejects.toThrow("RUN_CLAIM_CONFLICT");
+  expect(await peer.runEvents.listByRun(scope)).toEqual(replay);
 });
 
-it("fences concurrent claims and makes timeouts terminal", () => {
-  const execution = begin();
-  expect(() => RunLifecycle.claim(peer, {
+it("fences concurrent claims and makes timeouts terminal", async () => {
+  const execution = await begin();
+  await expect(async () => await RunLifecycle.claim(peer, {
     id: "run-two", user_id: scope.user_id, session_id, user_input: "another question"
-  })).toThrow("RUN_ALREADY_ACTIVE");
-  execution.transition({ status: "failed", errorMessage: "RUN_TIMEOUT:1000" });
-  expect(execution.transition({ status: "completed" })).toEqual([]);
-  expect(peer.runs.get(scope)).toMatchObject({ status: "failed", error_message: "RUN_TIMEOUT:1000" });
-  expect(peer.runEvents.listByRun(scope).at(-1)?.event_type).toBe(EventType.RUN_ERROR);
+  })).rejects.toThrow("RUN_ALREADY_ACTIVE");
+  await execution.transition({ status: "failed", errorMessage: "RUN_TIMEOUT:1000" });
+  expect(await execution.transition({ status: "completed" })).toEqual([]);
+  expect(await peer.runs.get(scope)).toMatchObject({ status: "failed", error_message: "RUN_TIMEOUT:1000" });
+  expect((await peer.runEvents.listByRun(scope)).at(-1)?.event_type).toBe(EventType.RUN_ERROR);
 });
 
-it("recovers legacy queued and running rows once, excluding suspended records", () => {
+it("recovers legacy queued and running rows once, excluding suspended records", async () => {
   for (const status of ["running", "queued", "suspended"] as const) {
-    owner.runs.create({ user_id: scope.user_id, id: status, session_id, user_input: "legacy", status });
+    await owner.runs.create({ user_id: scope.user_id, id: status, session_id, user_input: "legacy", status });
   }
-  expect(reclaimOrphanedQueuedAndRunningRuns({ metadataStore: peer })).toBe(2);
-  expect(reclaimOrphanedQueuedAndRunningRuns({ metadataStore: peer })).toBe(0);
-  expect(owner.runs.get({ ...scope, run_id: "suspended" }).status).toBe("suspended");
+  expect(await reclaimOrphanedQueuedAndRunningRuns({ metadataStore: peer })).toBe(2);
+  expect(await reclaimOrphanedQueuedAndRunningRuns({ metadataStore: peer })).toBe(0);
+  expect((await owner.runs.get({ ...scope, run_id: "suspended" })).status).toBe("suspended");
 });

@@ -30,7 +30,7 @@ describe("createRunProtocolBoundary", () => {
       runtimeOptions: { onEvent: (event) => firstEvents.push(event) }
     });
 
-    expect(first.protocolRuntime.getState("run-requirement-extraction").domain).toMatchObject({
+    expect((await first.protocolRuntime.getState("run-requirement-extraction")).domain).toMatchObject({
       requirements: expect.arrayContaining([expect.objectContaining({ id: "R1", description: "核对利润公式" })])
     });
     await first.dispose();
@@ -54,7 +54,7 @@ describe("createRunProtocolBoundary", () => {
     expect(extractionCount).toBe(1);
     expect(firstEvents.length).toBeGreaterThan(0);
     expect(restoredEvents).toEqual([]);
-    expect(restored.protocolRuntime.getState("run-requirement-extraction").domain).toMatchObject({
+    expect((await restored.protocolRuntime.getState("run-requirement-extraction")).domain).toMatchObject({
       requirements: expect.arrayContaining([expect.objectContaining({ id: "R1" })])
     });
   });
@@ -104,7 +104,7 @@ describe("createRunProtocolBoundary", () => {
         expected_columns: ["incremental_profit"]
       }
     });
-    let state = boundary.protocolRuntime.getState("run-requirement-evidence");
+    let state = await boundary.protocolRuntime.getState("run-requirement-evidence");
     expect((state.domain as { requirements: Array<{ id: string; status: string }> }).requirements).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: "R1", status: "evidenced" })])
     );
@@ -130,7 +130,7 @@ describe("createRunProtocolBoundary", () => {
         evidence_refs: ["artifact-profit"]
       }]
     });
-    state = boundary.protocolRuntime.getState("run-requirement-evidence");
+    state = await boundary.protocolRuntime.getState("run-requirement-evidence");
     expect(state.domain).toMatchObject({
       evidenceBindings: [{ id: "E1", artifactId: "artifact-profit", auditLogId: "audit-profit" }],
       reportedClaims: [{
@@ -140,7 +140,7 @@ describe("createRunProtocolBoundary", () => {
         values: []
       }]
     });
-    const terminal = boundary.protocolRuntime.proposeCompletion({
+    const terminal = await boundary.protocolRuntime.proposeCompletion({
       runId: "run-requirement-evidence",
       segmentId: boundary.segmentId,
       expectedRevision: state.revision
@@ -324,7 +324,7 @@ describe("createRunProtocolBoundary", () => {
     });
     expect(query.observation).not.toHaveProperty("analysis_claim_commit");
 
-    const state = boundary.protocolRuntime.getState("run-result-invariant-failure").domain as DataAnalysisState;
+    const state = (await boundary.protocolRuntime.getState("run-result-invariant-failure")).domain as DataAnalysisState;
     expect(state.validationPassed).toBe(false);
     expect(state.evidenceBindings).toEqual([]);
     expect(state.queryAttempts[0]?.resultValidationFindings).toEqual([
@@ -390,7 +390,7 @@ describe("createRunProtocolBoundary", () => {
       actionName: "inspect_schema",
       input: {}
     });
-    expect(boundary.protocolRuntime.getState("run-1").phase).toBe("query_planning");
+    expect((await boundary.protocolRuntime.getState("run-1")).phase).toBe("query_planning");
 
     await boundary.actionRouter.execute({
       runId: "run-1",
@@ -399,7 +399,7 @@ describe("createRunProtocolBoundary", () => {
       actionName: "run_sql_readonly",
       input: { schema_id: "schema-1", sql: "select 1" }
     });
-    const state = boundary.protocolRuntime.getState("run-1");
+    const state = await boundary.protocolRuntime.getState("run-1");
     expect(state.phase).toBe("synthesis");
     expect(state.actions.map((action) => action.actionName)).toEqual([
       "inspect_schema",
@@ -410,7 +410,7 @@ describe("createRunProtocolBoundary", () => {
       "analysis.result.validate",
       "analysis.evidence.bind"
     ]);
-    const terminal = boundary.protocolRuntime.proposeCompletion({
+    const terminal = await boundary.protocolRuntime.proposeCompletion({
       runId: "run-1",
       segmentId: boundary.segmentId,
       expectedRevision: state.revision
@@ -478,11 +478,11 @@ describe("createRunProtocolBoundary", () => {
       query: "分析订单销售额",
       physicalSchema: { schema_id: "schema-1" }
     }]);
-    expect(boundary.protocolRuntime.getState("run-semantic").actions.map((action) => action.actionName)).toEqual([
+    expect((await boundary.protocolRuntime.getState("run-semantic")).actions.map((action) => action.actionName)).toEqual([
       "inspect_schema",
       "semantic.context.resolve"
     ]);
-    expect(boundary.protocolRuntime.getState("run-semantic").phase).toBe("query_planning");
+    expect((await boundary.protocolRuntime.getState("run-semantic")).phase).toBe("query_planning");
     expect(events).toContainEqual(expect.objectContaining({
       type: "protocol.action.succeeded",
       payload: {
@@ -567,7 +567,7 @@ describe("createRunProtocolBoundary", () => {
       physicalSchema: expect.objectContaining({ schema_id: "schema-shipments" }),
       semanticResolution: expect.objectContaining({ provider: "datalink", mode: "live" })
     })]);
-    const state = boundary.protocolRuntime.getState("run-contract-grounding");
+    const state = await boundary.protocolRuntime.getState("run-contract-grounding");
     expect(state.phase).toBe("query_planning");
     expect(state.actions.map((action) => action.actionName)).toEqual([
       "inspect_schema",
@@ -623,7 +623,7 @@ describe("createRunProtocolBoundary", () => {
       input: {}
     })).resolves.toBeDefined();
     expect(groundingInputs).toHaveLength(1);
-    expect(boundary.protocolRuntime.getState("run-contract-grounding").domain).toMatchObject({
+    expect((await boundary.protocolRuntime.getState("run-contract-grounding")).domain).toMatchObject({
       contractGrounded: true,
       contractDatasourceRevision: "schema-v1"
     });
@@ -640,7 +640,7 @@ describe("createRunProtocolBoundary", () => {
       stateStore,
       projectContext: () => ({ packageId: "context-handoff", revision: 0 })
     });
-    first.handoffCoordinator.handoff({
+    await first.handoffCoordinator.handoff({
       runId: "run-handoff",
       segmentId: first.segmentId,
       expectedRevision: 0,
@@ -661,7 +661,7 @@ describe("createRunProtocolBoundary", () => {
 
     expect(restored.route.definition.id).toBe("data-analysis");
     expect(restored.segmentId).toBe("run-handoff:segment:2");
-    expect(restored.protocolRuntime.getState("run-handoff").status).toBe("active");
+    expect((await restored.protocolRuntime.getState("run-handoff")).status).toBe("active");
   });
 
   it("rejects non-read-only SQL before the data executor runs", async () => {
@@ -858,7 +858,7 @@ describe("createRunProtocolBoundary", () => {
         avoid: [expect.stringContaining("same invalid SQL")]
       }
     });
-    const state = boundary.protocolRuntime.getState("run-query-contract-failure");
+    const state = await boundary.protocolRuntime.getState("run-query-contract-failure");
     expect(state.phase).toBe("query_planning");
     expect(state.actions.map((action) => action.actionName)).toEqual([
       "inspect_schema",
@@ -1003,7 +1003,7 @@ describe("createRunProtocolBoundary", () => {
       });
     }
 
-    expect(boundary.protocolRuntime.getState("run-complex-budget").actions.length).toBeGreaterThan(100);
+    expect((await boundary.protocolRuntime.getState("run-complex-budget")).actions.length).toBeGreaterThan(100);
   });
 
   it("recovers after a SQL execution failure and completes a later query attempt", async () => {
@@ -1083,7 +1083,7 @@ describe("createRunProtocolBoundary", () => {
       input: { schema_id: "schema-1", sql: "select missing_column" }
     })).rejects.toThrow("no such column: missing_column");
 
-    expect(boundary.protocolRuntime.getState("run-sql-recovery")).toMatchObject({
+    expect(await boundary.protocolRuntime.getState("run-sql-recovery")).toMatchObject({
       phase: "execution",
       domain: { queryExecuted: false, validationPassed: false }
     });
@@ -1102,10 +1102,10 @@ describe("createRunProtocolBoundary", () => {
       input: { schema_id: "schema-1", sql: "select 3" }
     });
 
-    const state = boundary.protocolRuntime.getState("run-sql-recovery");
+    const state = await boundary.protocolRuntime.getState("run-sql-recovery");
     expect(state.phase).toBe("synthesis");
     expect(state.actions.filter((action) => action.status === "failed")).toHaveLength(1);
-    const terminal = boundary.protocolRuntime.proposeCompletion({
+    const terminal = await boundary.protocolRuntime.proposeCompletion({
       runId: "run-sql-recovery",
       segmentId: boundary.segmentId,
       expectedRevision: state.revision
@@ -1158,9 +1158,9 @@ describe("createRunProtocolBoundary", () => {
       input: { schema_id: "schema-1", sql: "select 1" }
     });
 
-    const state = boundary.protocolRuntime.getState("run-invalid-result");
+    const state = await boundary.protocolRuntime.getState("run-invalid-result");
     expect(state).toMatchObject({ phase: "validation", domain: { validationPassed: false } });
-    const completion = boundary.protocolRuntime.proposeCompletion({
+    const completion = await boundary.protocolRuntime.proposeCompletion({
       runId: "run-invalid-result",
       segmentId: boundary.segmentId,
       expectedRevision: state.revision
@@ -1276,7 +1276,7 @@ describe("createRunProtocolBoundary", () => {
       availableTools: ["inspect_schema", "protocol_handoff"],
       protocolDisabledTools: ["analysis_requirements_commit"]
     });
-    expect(boundary.protocolRuntime.getState("run-agent-handoff")).toMatchObject({
+    expect(await boundary.protocolRuntime.getState("run-agent-handoff")).toMatchObject({
       protocolId: "data-analysis",
       phase: "scope",
       status: "active"
@@ -1288,7 +1288,7 @@ describe("createRunProtocolBoundary", () => {
       actionName: "inspect_schema",
       input: {}
     });
-    expect(boundary.protocolRuntime.getState("run-agent-handoff").phase).toBe("query_planning");
+    expect((await boundary.protocolRuntime.getState("run-agent-handoff")).phase).toBe("query_planning");
   });
 
   it("rejects a model-requested handoff to the active protocol without restarting analysis", async () => {
@@ -1302,7 +1302,7 @@ describe("createRunProtocolBoundary", () => {
       projectContext: () => ({ packageId: "context-same-protocol-handoff", revision: 0 })
     });
     const segmentId = boundary.segmentId;
-    const stateBefore = boundary.protocolRuntime.getState("run-same-protocol-handoff", segmentId);
+    const stateBefore = await boundary.protocolRuntime.getState("run-same-protocol-handoff", segmentId);
 
     await expect(boundary.actionRouter.execute({
       runId: "run-same-protocol-handoff",
@@ -1316,7 +1316,7 @@ describe("createRunProtocolBoundary", () => {
       }
     })).rejects.toThrow("PROTOCOL_HANDOFF_SAME_PROTOCOL");
 
-    const stateAfter = boundary.protocolRuntime.getState("run-same-protocol-handoff", segmentId);
+    const stateAfter = await boundary.protocolRuntime.getState("run-same-protocol-handoff", segmentId);
     expect(boundary.segmentId).toBe(segmentId);
     expect(stateAfter).toMatchObject({
       protocolId: stateBefore.protocolId,
@@ -1363,7 +1363,7 @@ describe("createRunProtocolBoundary", () => {
       }
     })).rejects.toThrow("PROTOCOL_HANDOFF_UNRESOLVED_STRICT_GOALS");
     expect(boundary.segmentId).toBe("run-handoff-gate:segment:1");
-    expect(boundary.protocolRuntime.getState("run-handoff-gate")).toMatchObject({
+    expect(await boundary.protocolRuntime.getState("run-handoff-gate")).toMatchObject({
       protocolId: "data-analysis",
       status: "active"
     });
@@ -1400,11 +1400,11 @@ describe("createRunProtocolBoundary", () => {
       }
     });
 
-    expect(boundary.protocolRuntime.getState("run-route-correction", firstSegmentId)).toMatchObject({
+    expect(await boundary.protocolRuntime.getState("run-route-correction", firstSegmentId)).toMatchObject({
       protocolId: "data-analysis",
       status: "aborted"
     });
-    expect(boundary.protocolRuntime.getState("run-route-correction")).toMatchObject({
+    expect(await boundary.protocolRuntime.getState("run-route-correction")).toMatchObject({
       protocolId: "general-task",
       status: "active"
     });
@@ -1525,7 +1525,7 @@ describe("createRunProtocolBoundary", () => {
     });
 
     expect(extractorInputs).toEqual(["帮我分析当前数据\n(后续指示: 再次尝试)"]);
-    expect(boundary.protocolRuntime.getState("run-intent-extraction").domain).toMatchObject({
+    expect((await boundary.protocolRuntime.getState("run-intent-extraction")).domain).toMatchObject({
       requirements: expect.arrayContaining([expect.objectContaining({ id: "R1", description: "分析当前数据" })])
     });
   });
@@ -1619,7 +1619,7 @@ describe("createRunProtocolBoundary", () => {
     });
 
     expect(extractorInputs).toEqual(["先聊聊,可能要查数"]);
-    expect(boundary.protocolRuntime.getState("run-handoff-extraction").domain).toMatchObject({
+    expect((await boundary.protocolRuntime.getState("run-handoff-extraction")).domain).toMatchObject({
       requirements: expect.arrayContaining([expect.objectContaining({ description: "查数" })])
     });
   });

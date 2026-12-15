@@ -7,13 +7,13 @@ import { ProtocolRuntime } from "./protocol-runtime.js";
 import type { AgentProtocolDefinition, ProtocolEvent } from "./types.js";
 
 describe("ProtocolHandoffCoordinator", () => {
-  it("atomically ends the current segment and starts the target segment", () => {
+  it("atomically ends the current segment and starts the target segment", async () => {
     const store = new InMemoryProtocolStateStore();
     const registry = new ProtocolRegistry();
     registry.register(createDefinition("general-task"));
     registry.register(createDefinition("data-analysis"));
     const currentRuntime = new ProtocolRuntime(createDefinition("general-task"), store);
-    const current = currentRuntime.start({
+    const current = await currentRuntime.start({
       runId: "run-1",
       segmentId: "run-1:segment:1",
       contextPackageRef: { packageId: "context-1", revision: 3 }
@@ -23,7 +23,7 @@ describe("ProtocolHandoffCoordinator", () => {
       onEvent: (event) => events.push(event)
     });
 
-    const result = coordinator.handoff({
+    const result = await coordinator.handoff({
       runId: "run-1",
       segmentId: current.segmentId,
       expectedRevision: current.revision,
@@ -51,26 +51,26 @@ describe("ProtocolHandoffCoordinator", () => {
     ]);
   });
 
-  it("derives unresolved strict goals from protocol state instead of trusting the caller", () => {
+  it("derives unresolved strict goals from protocol state instead of trusting the caller", async () => {
     const store = new InMemoryProtocolStateStore();
     const registry = new ProtocolRegistry();
     registry.register(createDefinition("general-task"));
     registry.register(createDefinition("data-analysis"));
-    const current = new ProtocolRuntime(createDefinition("data-analysis"), store).start({
+    const current = await new ProtocolRuntime(createDefinition("data-analysis"), store).start({
       runId: "run-strict",
       segmentId: "run-strict:segment:1",
       contextPackageRef: { packageId: "context-strict", revision: 0 }
     });
     const coordinator = new ProtocolHandoffCoordinator(registry, store);
 
-    expect(() => coordinator.handoff({
+    await expect(coordinator.handoff({
       runId: "run-strict",
       segmentId: current.segmentId,
       expectedRevision: current.revision,
       authorizedProtocolIds: ["general-task", "data-analysis"],
       target: { protocolId: "general-task", protocolVersion: "1" },
       reasonCodes: ["MODEL_REQUESTED"]
-    })).toThrow("PROTOCOL_HANDOFF_UNRESOLVED_STRICT_GOALS");
+    })).rejects.toThrow("PROTOCOL_HANDOFF_UNRESOLVED_STRICT_GOALS");
     expect(store.get("run-strict", current.segmentId)).toMatchObject({ status: "active", revision: 1 });
     expect(store.pendingEvents("run-strict").map((event) => event.type)).toEqual([
       "protocol.run.started",
@@ -80,25 +80,25 @@ describe("ProtocolHandoffCoordinator", () => {
     ]);
   });
 
-  it("rejects a handoff to the active protocol without replacing its segment state", () => {
+  it("rejects a handoff to the active protocol without replacing its segment state", async () => {
     const store = new InMemoryProtocolStateStore();
     const registry = new ProtocolRegistry();
     registry.register(createDefinition("data-analysis"));
-    const current = new ProtocolRuntime(createDefinition("data-analysis"), store).start({
+    const current = await new ProtocolRuntime(createDefinition("data-analysis"), store).start({
       runId: "run-same-protocol",
       segmentId: "run-same-protocol:segment:1",
       contextPackageRef: { packageId: "context-same-protocol", revision: 4 }
     });
     const coordinator = new ProtocolHandoffCoordinator(registry, store);
 
-    expect(() => coordinator.handoff({
+    await expect(coordinator.handoff({
       runId: current.runId,
       segmentId: current.segmentId,
       expectedRevision: current.revision,
       authorizedProtocolIds: ["general-task", "data-analysis"],
       target: { protocolId: "data-analysis", protocolVersion: "1" },
       reasonCodes: ["MODEL_REQUESTED"]
-    })).toThrow("PROTOCOL_HANDOFF_SAME_PROTOCOL");
+    })).rejects.toThrow("PROTOCOL_HANDOFF_SAME_PROTOCOL");
 
     expect(store.get("run-same-protocol")).toMatchObject({
       protocolId: "data-analysis",
@@ -120,18 +120,18 @@ describe("ProtocolHandoffCoordinator", () => {
     ]);
   });
 
-  it("aborts an untouched misrouted strict segment during an authoritative route correction", () => {
+  it("aborts an untouched misrouted strict segment during an authoritative route correction", async () => {
     const store = new InMemoryProtocolStateStore();
     const registry = new ProtocolRegistry();
     registry.register(createDefinition("general-task"));
     registry.register(createDefinition("data-analysis"));
-    const current = new ProtocolRuntime(createDefinition("data-analysis"), store).start({
+    const current = await new ProtocolRuntime(createDefinition("data-analysis"), store).start({
       runId: "run-correction",
       segmentId: "run-correction:segment:1",
       contextPackageRef: { packageId: "context-correction", revision: 0 }
     });
 
-    const result = new ProtocolHandoffCoordinator(registry, store).handoff({
+    const result = await new ProtocolHandoffCoordinator(registry, store).handoff({
       runId: current.runId,
       segmentId: current.segmentId,
       expectedRevision: current.revision,

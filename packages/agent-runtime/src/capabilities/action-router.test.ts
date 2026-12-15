@@ -21,7 +21,7 @@ describe("ActionRouter", () => {
       executed = true;
       return { value: 1 };
     });
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     const router = new ActionRouter(registry, runtime, {
       serverPolicy: () => ({ allowed: false, reasonCode: "SERVER_POLICY_DENIED" }),
       projectContext: () => ({ packageId: "context-1", revision: 1 })
@@ -35,7 +35,7 @@ describe("ActionRouter", () => {
       input: { value: 1 }
     })).rejects.toThrow("ACTION_REJECTED:SERVER_POLICY_DENIED:test.calculate");
     expect(executed).toBe(false);
-    expect(runtime.getState("run-1", "segment-1").actions).toMatchObject([{
+    expect((await runtime.getState("run-1", "segment-1")).actions).toMatchObject([{
       actionName: "test.calculate",
       status: "rejected",
       reasonCode: "SERVER_POLICY_DENIED"
@@ -44,7 +44,7 @@ describe("ActionRouter", () => {
 
   it("validates, executes, reduces state, and records the output context", async () => {
     const registry = createRegistry(async () => ({ value: 2 }));
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     const router = new ActionRouter(registry, runtime, {
       serverPolicy: () => ({ allowed: true }),
       projectContext: () => ({ packageId: "context-1", revision: 1 })
@@ -63,7 +63,7 @@ describe("ActionRouter", () => {
       observation: { value: 2 },
       contextPackageRef: { packageId: "context-1", revision: 1 }
     });
-    expect(runtime.getState("run-1", "segment-1")).toMatchObject({
+    expect(await runtime.getState("run-1", "segment-1")).toMatchObject({
       revision: 2,
       domain: { total: 2 }
     });
@@ -75,7 +75,7 @@ describe("ActionRouter", () => {
       executions += 1;
       return { value: 2 };
     });
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     const router = new ActionRouter(registry, runtime, {
       serverPolicy: () => ({ allowed: true }),
       projectContext: () => ({ packageId: "context-1", revision: 1 })
@@ -94,11 +94,11 @@ describe("ActionRouter", () => {
 
     expect(second).toEqual(first);
     expect(executions).toBe(1);
-    expect(runtime.getState("run-1", "segment-1").actions).toHaveLength(1);
+    expect((await runtime.getState("run-1", "segment-1")).actions).toHaveLength(1);
   });
 
   it("returns the governed context package and observation projection", async () => {
-    const router = new ActionRouter(createRegistry(async () => ({ value: 2 })), createRuntime(), {
+    const router = new ActionRouter(createRegistry(async () => ({ value: 2 })), await createRuntime(), {
       serverPolicy: () => ({ allowed: true }),
       projectContext: () => ({
         contextPackageRef: { packageId: "context-1", revision: 1 },
@@ -121,7 +121,7 @@ describe("ActionRouter", () => {
 
   it("executes runtime automatic actions after a successful primary action", async () => {
     let revision = 0;
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     const router = new ActionRouter(createRegistry(async () => ({ value: 2 })), runtime, {
       serverPolicy: () => ({ allowed: true }),
       projectContext: () => ({ packageId: "context-1", revision: ++revision }),
@@ -138,13 +138,13 @@ describe("ActionRouter", () => {
       input: { value: 2 }
     });
 
-    expect(runtime.getState("run-1", "segment-1").actions.map((action) => action.actionName))
+    expect((await runtime.getState("run-1", "segment-1")).actions.map((action) => action.actionName))
       .toEqual(["test.calculate", "test.audit"]);
   });
 
   it("projects the model-visible observation after automatic actions update protocol state", async () => {
     let revision = 0;
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     const router = new ActionRouter(createRegistry(async () => ({ value: 2 })), runtime, {
       serverPolicy: () => ({ allowed: true }),
       projectContext: () => ({ packageId: "context-1", revision: ++revision }),
@@ -167,7 +167,7 @@ describe("ActionRouter", () => {
     });
 
     expect(result.observation).toEqual({ value: 2, actionName: "test.calculate", protocolTotal: 2 });
-    expect(runtime.getState("run-1", "segment-1").actions.map((action) => action.actionName))
+    expect((await runtime.getState("run-1", "segment-1")).actions.map((action) => action.actionName))
       .toEqual(["test.calculate", "test.audit"]);
   });
 
@@ -185,7 +185,7 @@ describe("ActionRouter", () => {
       }
     };
     const runtime = new ProtocolRuntime(definition, new InMemoryProtocolStateStore());
-    runtime.start({ runId: "run-1", segmentId: "segment-1", contextPackageRef });
+    await runtime.start({ runId: "run-1", segmentId: "segment-1", contextPackageRef });
     let revision = 0;
     const router = new ActionRouter(registry, runtime, {
       serverPolicy: () => ({ allowed: true }),
@@ -203,12 +203,12 @@ describe("ActionRouter", () => {
       input: { value: 2 }
     });
 
-    expect(runtime.getState("run-1", "segment-1").actions.map((action) => action.actionName))
+    expect((await runtime.getState("run-1", "segment-1")).actions.map((action) => action.actionName))
       .toEqual(["test.audit", "test.calculate"]);
   });
 
   it("records a failed action when its executor throws", async () => {
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     const router = new ActionRouter(createRegistry(async () => {
       throw new Error("EXECUTOR_FAILED");
     }), runtime, {
@@ -224,7 +224,7 @@ describe("ActionRouter", () => {
       input: { value: 2 }
     })).rejects.toThrow("EXECUTOR_FAILED");
 
-    expect(runtime.getState("run-1", "segment-1").actions).toMatchObject([{
+    expect((await runtime.getState("run-1", "segment-1")).actions).toMatchObject([{
       actionId: "action-failed",
       actionName: "test.calculate",
       status: "failed",
@@ -233,7 +233,7 @@ describe("ActionRouter", () => {
   });
 
   it("reports succeeded_uncommitted when external execution returns an invalid result", async () => {
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     const router = new ActionRouter(createRegistry(async () => ({ value: "invalid" })), runtime, {
       serverPolicy: () => ({ allowed: true }),
       projectContext: () => ({ packageId: "context-1", revision: 1 })
@@ -251,7 +251,7 @@ describe("ActionRouter", () => {
         recovery: { strategy: "refresh_and_replan" }
       }
     });
-    expect(runtime.getState("run-1", "segment-1").actions).toMatchObject([{
+    expect((await runtime.getState("run-1", "segment-1")).actions).toMatchObject([{
       actionId: "action-invalid-result",
       status: "failed"
     }]);
@@ -266,7 +266,7 @@ describe("ActionRouter", () => {
       await new Promise<void>((resolve) => releases.set(value, resolve));
       return { value };
     });
-    const runtime = createRuntime();
+    const runtime = await createRuntime();
     let contextRevision = 0;
     const router = new ActionRouter(registry, runtime, {
       serverPolicy: () => ({ allowed: true }),
@@ -295,7 +295,7 @@ describe("ActionRouter", () => {
     await first;
 
     expect(executions.sort()).toEqual([1, 2]);
-    expect(runtime.getState("run-1", "segment-1")).toMatchObject({
+    expect(await runtime.getState("run-1", "segment-1")).toMatchObject({
       revision: 4,
       domain: { total: 3 },
       actions: [
@@ -309,7 +309,7 @@ describe("ActionRouter", () => {
     let executions = 0;
     const store = new ConflictOnceProtocolStateStore();
     const runtime = new ProtocolRuntime(createProtocol(), store);
-    runtime.start({ runId: "run-1", segmentId: "segment-1", contextPackageRef });
+    await runtime.start({ runId: "run-1", segmentId: "segment-1", contextPackageRef });
     const router = new ActionRouter(createRegistry(async () => {
       executions += 1;
       return { value: 2 };
@@ -328,7 +328,7 @@ describe("ActionRouter", () => {
     });
 
     expect(executions).toBe(1);
-    expect(runtime.getState("run-1", "segment-1")).toMatchObject({
+    expect(await runtime.getState("run-1", "segment-1")).toMatchObject({
       revision: 3,
       domain: { total: 12 },
       actions: [{ actionId: "action-1", status: "succeeded" }]
@@ -361,9 +361,9 @@ class ConflictOnceProtocolStateStore extends InMemoryProtocolStateStore {
   }
 }
 
-const createRuntime = (): ProtocolRuntime<{ total: number }> => {
+const createRuntime = async (): Promise<ProtocolRuntime<{ total: number }>> => {
   const runtime = new ProtocolRuntime(createProtocol(), new InMemoryProtocolStateStore());
-  runtime.start({ runId: "run-1", segmentId: "segment-1", contextPackageRef });
+  await runtime.start({ runId: "run-1", segmentId: "segment-1", contextPackageRef });
   return runtime;
 };
 

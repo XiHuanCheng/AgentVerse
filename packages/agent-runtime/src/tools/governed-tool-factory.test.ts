@@ -43,7 +43,7 @@ describe("GovernedToolFactory protocol boundary", () => {
       }]
     });
     const runtime = new ProtocolRuntime(createProtocol(), new InMemoryProtocolStateStore());
-    runtime.start({
+    await runtime.start({
       runId: "run-1",
       segmentId: "segment-1",
       contextPackageRef: { packageId: "context-1", revision: 0 }
@@ -54,7 +54,7 @@ describe("GovernedToolFactory protocol boundary", () => {
     });
     const factory = new GovernedToolFactory(dispatcher, undefined, undefined, {
       actionRouter,
-      emitter: { emit: (event) => emitted.push(event) },
+      emitter: { emit: (event) => { emitted.push(event); } },
       runId: "run-1",
       segmentId: "segment-1"
     });
@@ -223,7 +223,7 @@ describe("GovernedToolFactory protocol boundary", () => {
           }, { rawResult: { created: true } });
         }
       },
-      emitter: { emit: (event) => emitted.push(event) },
+      emitter: { emit: (event) => { emitted.push(event); } },
       runId: "run-1",
       segmentId: "segment-1"
     });

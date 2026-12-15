@@ -64,7 +64,7 @@ export const createArtifactEvent = (artifact: ArtifactSummary & {
   file_id?: string;
   logical_key?: string;
   version?: number;
-}): BaseEvent =>
+}, options: { includePreview?: boolean } = {}): BaseEvent =>
   createCustomEvent("artifact", {
     id: artifact.id,
     type: artifact.type,
@@ -72,7 +72,9 @@ export const createArtifactEvent = (artifact: ArtifactSummary & {
     title: artifact.name,
     summary: artifactEventSummary(artifact),
     preview_available: artifact.preview_json !== undefined || Boolean(artifact.file_id),
-    ...(artifact.preview_json !== undefined ? { preview_json: artifact.preview_json } : {}),
+    ...(options.includePreview !== false && artifact.preview_json !== undefined
+      ? { preview_json: artifact.preview_json }
+      : {}),
     ...(artifact.download_url ? { download_url: artifact.download_url } : {}),
     ...(artifact.file_id ? { file_id: artifact.file_id } : {}),
     ...(artifact.run_id ? { run_id: artifact.run_id } : {}),

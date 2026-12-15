@@ -4,14 +4,14 @@ import { expect, it, vi } from "vitest";
 import { dataLabHistory, dataLabSessionRoute, platformOpsQuery } from "./index.js";
 
 it("guards shared and demo routes against cross-workspace reads and writes before consuming a body", async () => {
-  const metadataStore = createMetadataStore({ database_path: ":memory:" });
+  const metadataStore = await createMetadataStore({ database_path: ":memory:" });
   try {
-    const { userId, workspaceId } = createVerifiedTestIdentity(metadataStore);
+    const { userId, workspaceId } = await createVerifiedTestIdentity(metadataStore);
     const context = { metadataStore, userId, workspaceId };
     const other = { ...context, workspaceId: "another-workspace" };
     const id = "ops-1";
-    metadataStore.sessions.create({ user_id: userId, id });
-    metadataStore.configResources.upsert({
+    await metadataStore.sessions.create({ user_id: userId, id });
+    await metadataStore.configResources.upsert({
       id, kind: "platform-ops-demo", name: "Operations", workspace_id: workspaceId, user_id: userId
     });
     const readBody = vi.fn(async () => ({}));
@@ -21,8 +21,8 @@ it("guards shared and demo routes against cross-workspace reads and writes befor
       resolveModel: () => { throw new Error("Unexpected model call"); }
     };
     const post = { method: "POST" } as IncomingMessage;
-    expect(dataLabHistory(other, "datalab", [id]).visible(id)).toBe(false);
-    expect(dataLabHistory(context, "datalab", [id]).template(id)).toEqual({ taskTemplate: "platform-ops-demo" });
+    expect((await dataLabHistory(other, "datalab", [id])).visible(id)).toBe(false);
+    expect((await dataLabHistory(context, "datalab", [id])).template(id)).toEqual({ taskTemplate: "platform-ops-demo" });
     for (const segments of [[id], [id, "platform-ops-demo"], [id, "message-feedback"]]) {
       expect(await dataLabSessionRoute(post, other, segments, services)).toMatchObject({ status: 404 });
     }
@@ -35,6 +35,6 @@ it("guards shared and demo routes against cross-workspace reads and writes befor
     expect(await platformOpsQuery({ method: "GET" } as IncomingMessage, context, readBody)).toMatchObject({ status: 405 });
     expect(readBody).not.toHaveBeenCalled();
   } finally {
-    metadataStore.close();
+    await metadataStore.close();
   }
 });

@@ -3,7 +3,10 @@ import type { ArtifactSummary, ArtifactType, RunEventEnvelope } from "@datafound
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { DatabaseSync, type SQLOutputValue, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
+import { MetadataDatabase } from "./database.js";
+import { SqliteDriver } from "./sqlite.js";
+import { posterSchema } from "./poster-schema.js";
 
 import {
   ConfigJobRepository,
@@ -13,22 +16,11 @@ import {
 } from "./config-store.js";
 
 export * from "./config-store.js";
-export { posterSchema } from "./poster-schema.js";
+export { posterSchema };
 export { createPostgresMetadataStore } from "./postgres.js";
 export { installPostgres, schemaName } from "./postgres-schema.js";
 
-type SqlRow = Record<string,SQLOutputValue>;
-export interface MetadataDatabase {
-  readonly dialect?: "postgres";
-  allAsync?(sql:string, values:SQLInputValue[]):Promise<SqlRow[]>;
-  prepare(sql:string): {
-    get(...values:SQLInputValue[]):SqlRow | undefined;
-    all(...values:SQLInputValue[]):SqlRow[];
-    run(...values:SQLInputValue[]):{changes:number|bigint};
-  };
-  exec(sql:string):void;
-  close():void;
-}
+export { MetadataDatabase } from "./database.js";
 
 export type UserRecord = {
   id: string;
@@ -756,15 +748,15 @@ export class MetadataStore {
     this.sqlAuditLogs = new SqlAuditLogRepository(db);
   }
 
-  close(): void {
-    this.db.close();
+  async close(): Promise<void> {
+    await this.db.close();
   }
 }
 
 export class InteractionRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  request(input: {
+  async request(input: {
     id: string;
     user_id: string;
     session_id: string;
@@ -773,7 +765,7 @@ export class InteractionRepository {
     tool_name: InteractionRecord["tool_name"];
     payload: unknown;
     interrupt_event?: unknown;
-  }): InteractionRecord {
+  }): Promise<InteractionRecord> {
     const createdAt = new Date().toISOString();
     const interruptEventJson =
       input.interrupt_event === undefined
@@ -781,7 +773,7 @@ export class InteractionRepository {
         : typeof input.interrupt_event === "string"
           ? input.interrupt_event
           : JSON.stringify(input.interrupt_event);
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO interactions (
         id, user_id, session_id, run_id, tool_call_id, tool_name, payload_json, interrupt_event_json, status, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
@@ -797,11 +789,11 @@ export class InteractionRepository {
       interruptEventJson,
       createdAt
     );
-    return this.getByToolCall(input);
+    return await this.getByToolCall(input);
   }
 
-  listPendingBySession(input: { user_id: string; session_id: string }): InteractionRecord[] {
-    return this.db
+  async listPendingBySession(input: { user_id: string; session_id: string }): Promise<InteractionRecord[]> {
+    return (await this.db
       .prepare(`
         SELECT *
         FROM interactions
@@ -810,7 +802,7 @@ export class InteractionRepository {
           AND status = 'pending'
         ORDER BY created_at ASC
       `)
-      .all(input.user_id, input.session_id)
+      .all(input.user_id, input.session_id))
       .map((row) => mapInteractionRow(row))
       .filter((record): record is InteractionRecord => Boolean(record));
   }
@@ -820,8 +812,8 @@ export class InteractionRepository {
    * to authoritatively recover HITL tool names (ask_user / submit_plan) even after the
    * interaction has been resolved (R-018).
    */
-  listBySession(input: { user_id: string; session_id: string }): InteractionRecord[] {
-    return this.db
+  async listBySession(input: { user_id: string; session_id: string }): Promise<InteractionRecord[]> {
+    return (await this.db
       .prepare(`
         SELECT *
         FROM interactions
@@ -829,14 +821,14 @@ export class InteractionRepository {
           AND session_id = ?
         ORDER BY created_at ASC
       `)
-      .all(input.user_id, input.session_id)
+      .all(input.user_id, input.session_id))
       .map((row) => mapInteractionRow(row))
       .filter((record): record is InteractionRecord => Boolean(record));
   }
 
-  getByToolCall(input: { user_id: string; run_id: string; tool_call_id: string }): InteractionRecord {
+  async getByToolCall(input: { user_id: string; run_id: string; tool_call_id: string }): Promise<InteractionRecord> {
     const interaction = mapInteractionRow(
-      this.db.prepare(
+      await this.db.prepare(
         "SELECT * FROM interactions WHERE user_id = ? AND run_id = ? AND tool_call_id = ?"
       ).get(input.user_id, input.run_id, input.tool_call_id)
     );
@@ -846,14 +838,14 @@ export class InteractionRepository {
     return interaction;
   }
 
-  resolve(input: {
+  async resolve(input: {
     user_id: string;
     run_id: string;
     tool_call_id: string;
     resume_fingerprint: string;
     response: unknown;
-  }): InteractionRecord {
-    const current = this.getByToolCall(input);
+  }): Promise<InteractionRecord> {
+    const current = await this.getByToolCall(input);
     if (current.status === "resolved") {
       if (current.resume_fingerprint !== input.resume_fingerprint) {
         throw new Error(`INTERACTION_RESUME_MISMATCH:${input.tool_call_id}`);
@@ -861,7 +853,7 @@ export class InteractionRepository {
       return current;
     }
     const resolvedAt = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       UPDATE interactions
       SET status = 'resolved', resume_fingerprint = ?, response_json = ?, resolved_at = ?
       WHERE user_id = ? AND run_id = ? AND tool_call_id = ? AND status = 'pending'
@@ -873,17 +865,17 @@ export class InteractionRepository {
       input.run_id,
       input.tool_call_id
     );
-    return this.getByToolCall(input);
+    return await this.getByToolCall(input);
   }
 
-  cancel(input: {
+  async cancel(input: {
     user_id: string;
     run_id: string;
     tool_call_id: string;
     resume_fingerprint: string;
-  }): InteractionRecord {
+  }): Promise<InteractionRecord> {
     const resolvedAt = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       UPDATE interactions
       SET status = 'canceled', resume_fingerprint = ?, response_json = 'false', resolved_at = ?
       WHERE user_id = ? AND run_id = ? AND tool_call_id = ? AND status = 'pending'
@@ -894,46 +886,46 @@ export class InteractionRepository {
       input.run_id,
       input.tool_call_id
     );
-    return this.getByToolCall(input);
+    return await this.getByToolCall(input);
   }
 }
 
 export class UserRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  createPasswordUser(input: { id: string; email: string; display_name?: string }): UserRecord {
+  async createPasswordUser(input: { id: string; email: string; display_name?: string }): Promise<UserRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO users (id, email, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?)
     `).run(input.id, input.email.toLowerCase(), input.display_name ?? null, now, now);
-    return this.getById({ user_id: input.id });
+    return await this.getById({ user_id: input.id });
   }
 
-  findByEmail(input: { email: string }): Optional<UserRecord> {
-    return mapUserRow(this.db.prepare("SELECT * FROM users WHERE lower(email) = lower(?)").get(input.email));
+  async findByEmail(input: { email: string }): Promise<Optional<UserRecord>> {
+    return mapUserRow(await this.db.prepare("SELECT * FROM users WHERE lower(email) = lower(?)").get(input.email));
   }
 
-  markEmailVerified(input: { user_id: string; verified_at?: string }): UserRecord {
+  async markEmailVerified(input: { user_id: string; verified_at?: string }): Promise<UserRecord> {
     const verifiedAt = input.verified_at ?? new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?
     `).run(verifiedAt, verifiedAt, input.user_id);
-    return this.getById(input);
+    return await this.getById(input);
   }
 
-  touchPasswordUpdated(input: { user_id: string; updated_at?: string }): UserRecord {
+  async touchPasswordUpdated(input: { user_id: string; updated_at?: string }): Promise<UserRecord> {
     const updatedAt = input.updated_at ?? new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       UPDATE users SET password_updated_at = ?, updated_at = ? WHERE id = ?
     `).run(updatedAt, updatedAt, input.user_id);
-    return this.getById(input);
+    return await this.getById(input);
   }
 
-  list(): UserRecord[] {
-    return this.db
+  async list(): Promise<UserRecord[]> {
+    return (await this.db
       .prepare("SELECT * FROM users ORDER BY updated_at DESC")
-      .all()
+      .all())
       .map((row) => {
         const user = mapUserRow(row);
         if (!user) {
@@ -943,8 +935,8 @@ export class UserRepository {
       });
   }
 
-  getById(input: { user_id: string }): UserRecord {
-    const user = mapUserRow(this.db.prepare("SELECT * FROM users WHERE id = ?").get(input.user_id));
+  async getById(input: { user_id: string }): Promise<UserRecord> {
+    const user = mapUserRow(await this.db.prepare("SELECT * FROM users WHERE id = ?").get(input.user_id));
 
     if (!user) {
       throw new Error(`User not found: ${input.user_id}`);
@@ -957,9 +949,9 @@ export class UserRepository {
 export class UserPasswordCredentialRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  set(input: { user_id: string; password_hash: string; password_hash_params: string }): UserPasswordCredentialRecord {
+  async set(input: { user_id: string; password_hash: string; password_hash_params: string }): Promise<UserPasswordCredentialRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO user_password_credentials (user_id, password_hash, password_hash_params, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
@@ -967,17 +959,17 @@ export class UserPasswordCredentialRepository {
         password_hash_params = excluded.password_hash_params,
         updated_at = excluded.updated_at
     `).run(input.user_id, input.password_hash, input.password_hash_params, now, now);
-    return this.get({ user_id: input.user_id });
+    return await this.get({ user_id: input.user_id });
   }
 
-  find(input: { user_id: string }): Optional<UserPasswordCredentialRecord> {
+  async find(input: { user_id: string }): Promise<Optional<UserPasswordCredentialRecord>> {
     return mapUserPasswordCredentialRow(
-      this.db.prepare("SELECT * FROM user_password_credentials WHERE user_id = ?").get(input.user_id)
+      await this.db.prepare("SELECT * FROM user_password_credentials WHERE user_id = ?").get(input.user_id)
     );
   }
 
-  get(input: { user_id: string }): UserPasswordCredentialRecord {
-    const credential = this.find(input);
+  async get(input: { user_id: string }): Promise<UserPasswordCredentialRecord> {
+    const credential = await this.find(input);
     if (!credential) {
       throw new Error(`USER_PASSWORD_CREDENTIAL_NOT_FOUND:${input.user_id}`);
     }
@@ -988,7 +980,7 @@ export class UserPasswordCredentialRepository {
 export class AuthSessionRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: {
+  async create(input: {
     id: string;
     user_id: string;
     token_hash: string;
@@ -996,9 +988,9 @@ export class AuthSessionRepository {
     expires_at: string;
     ip_address?: string;
     user_agent?: string;
-  }): AuthSessionRecord {
+  }): Promise<AuthSessionRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO auth_sessions (
         id, user_id, token_hash, csrf_token_hash, user_agent, ip_address,
         expires_at, created_at, last_seen_at
@@ -1014,42 +1006,42 @@ export class AuthSessionRepository {
       now,
       now
     );
-    return this.get({ id: input.id });
+    return await this.get({ id: input.id });
   }
 
-  findByTokenHash(input: { token_hash: string; now?: string }): Optional<AuthSessionRecord> {
+  async findByTokenHash(input: { token_hash: string; now?: string }): Promise<Optional<AuthSessionRecord>> {
     const now = input.now ?? new Date().toISOString();
-    return mapAuthSessionRow(this.db.prepare(`
+    return mapAuthSessionRow(await this.db.prepare(`
       SELECT * FROM auth_sessions
       WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
     `).get(input.token_hash, now));
   }
 
-  get(input: { id: string }): AuthSessionRecord {
-    const session = mapAuthSessionRow(this.db.prepare("SELECT * FROM auth_sessions WHERE id = ?").get(input.id));
+  async get(input: { id: string }): Promise<AuthSessionRecord> {
+    const session = mapAuthSessionRow(await this.db.prepare("SELECT * FROM auth_sessions WHERE id = ?").get(input.id));
     if (!session) {
       throw new Error(`AUTH_SESSION_NOT_FOUND:${input.id}`);
     }
     return session;
   }
 
-  listByUser(input: { user_id: string }): AuthSessionRecord[] {
-    return this.db.prepare(`
+  async listByUser(input: { user_id: string }): Promise<AuthSessionRecord[]> {
+    return (await this.db.prepare(`
       SELECT * FROM auth_sessions
       WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
       ORDER BY last_seen_at DESC
-    `).all(input.user_id, new Date().toISOString())
+    `).all(input.user_id, new Date().toISOString()))
       .map(mapAuthSessionRow)
       .filter((record): record is AuthSessionRecord => Boolean(record));
   }
 
-  touch(input: { id: string; last_seen_at?: string }): void {
-    this.db.prepare("UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?")
+  async touch(input: { id: string; last_seen_at?: string }): Promise<void> {
+    await this.db.prepare("UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?")
       .run(input.last_seen_at ?? new Date().toISOString(), input.id);
   }
 
-  rotateCsrf(input: { id: string; csrf_token_hash: string }): AuthSessionRecord {
-    const result = this.db.prepare(`
+  async rotateCsrf(input: { id: string; csrf_token_hash: string }): Promise<AuthSessionRecord> {
+    const result = await this.db.prepare(`
       UPDATE auth_sessions
       SET csrf_token_hash = ?, last_seen_at = ?
       WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
@@ -1057,24 +1049,24 @@ export class AuthSessionRepository {
     if (result.changes !== 1) {
       throw new Error(`AUTH_SESSION_CSRF_ROTATE_FAILED:${input.id}`);
     }
-    return this.get({ id: input.id });
+    return await this.get({ id: input.id });
   }
 
-  revoke(input: { id: string; revoked_at?: string }): void {
-    this.db.prepare("UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
+  async revoke(input: { id: string; revoked_at?: string }): Promise<void> {
+    await this.db.prepare("UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
       .run(input.revoked_at ?? new Date().toISOString(), input.id);
   }
 
-  revokeByUser(input: { user_id: string; except_session_id?: string; revoked_at?: string }): void {
+  async revokeByUser(input: { user_id: string; except_session_id?: string; revoked_at?: string }): Promise<void> {
     const revokedAt = input.revoked_at ?? new Date().toISOString();
     if (input.except_session_id) {
-      this.db.prepare(`
+      await this.db.prepare(`
         UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, ?)
         WHERE user_id = ? AND id <> ? AND revoked_at IS NULL
       `).run(revokedAt, input.user_id, input.except_session_id);
       return;
     }
-    this.db.prepare(`
+    await this.db.prepare(`
       UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, ?)
       WHERE user_id = ? AND revoked_at IS NULL
     `).run(revokedAt, input.user_id);
@@ -1084,37 +1076,37 @@ export class AuthSessionRepository {
 export class AuthTokenRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: {
+  async create(input: {
     id: string;
     user_id: string;
     purpose: AuthTokenPurpose;
     token_hash: string;
     expires_at: string;
-  }): AuthTokenRecord {
+  }): Promise<AuthTokenRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO auth_tokens (id, user_id, purpose, token_hash, expires_at, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(input.id, input.user_id, input.purpose, input.token_hash, input.expires_at, now);
-    return this.get({ id: input.id });
+    return await this.get({ id: input.id });
   }
 
-  findValid(input: { purpose: AuthTokenPurpose; token_hash: string; now?: string }): Optional<AuthTokenRecord> {
-    return mapAuthTokenRow(this.db.prepare(`
+  async findValid(input: { purpose: AuthTokenPurpose; token_hash: string; now?: string }): Promise<Optional<AuthTokenRecord>> {
+    return mapAuthTokenRow(await this.db.prepare(`
       SELECT * FROM auth_tokens
       WHERE purpose = ? AND token_hash = ? AND consumed_at IS NULL AND expires_at > ?
     `).get(input.purpose, input.token_hash, input.now ?? new Date().toISOString()));
   }
 
-  consume(input: { id: string; consumed_at?: string }): AuthTokenRecord {
+  async consume(input: { id: string; consumed_at?: string }): Promise<AuthTokenRecord> {
     const consumedAt = input.consumed_at ?? new Date().toISOString();
-    this.db.prepare("UPDATE auth_tokens SET consumed_at = COALESCE(consumed_at, ?) WHERE id = ?")
+    await this.db.prepare("UPDATE auth_tokens SET consumed_at = COALESCE(consumed_at, ?) WHERE id = ?")
       .run(consumedAt, input.id);
-    return this.get(input);
+    return await this.get(input);
   }
 
-  get(input: { id: string }): AuthTokenRecord {
-    const token = mapAuthTokenRow(this.db.prepare("SELECT * FROM auth_tokens WHERE id = ?").get(input.id));
+  async get(input: { id: string }): Promise<AuthTokenRecord> {
+    const token = mapAuthTokenRow(await this.db.prepare("SELECT * FROM auth_tokens WHERE id = ?").get(input.id));
     if (!token) {
       throw new Error(`AUTH_TOKEN_NOT_FOUND:${input.id}`);
     }
@@ -1125,28 +1117,28 @@ export class AuthTokenRepository {
 export class WorkspaceRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  createPersonal(input: { id: string; owner_user_id: string; name: string }): WorkspaceRecord {
+  async createPersonal(input: { id: string; owner_user_id: string; name: string }): Promise<WorkspaceRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO workspaces (id, name, kind, owner_user_id, created_at, updated_at)
       VALUES (?, ?, 'personal', ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         updated_at = excluded.updated_at
     `).run(input.id, input.name, input.owner_user_id, now, now);
-    return this.get({ id: input.id });
+    return await this.get({ id: input.id });
   }
 
-  get(input: { id: string }): WorkspaceRecord {
-    const workspace = mapWorkspaceRow(this.db.prepare("SELECT * FROM workspaces WHERE id = ?").get(input.id));
+  async get(input: { id: string }): Promise<WorkspaceRecord> {
+    const workspace = mapWorkspaceRow(await this.db.prepare("SELECT * FROM workspaces WHERE id = ?").get(input.id));
     if (!workspace) {
       throw new Error(`WORKSPACE_NOT_FOUND:${input.id}`);
     }
     return workspace;
   }
 
-  findPersonalByUser(input: { user_id: string }): Optional<WorkspaceRecord> {
-    return mapWorkspaceRow(this.db.prepare(`
+  async findPersonalByUser(input: { user_id: string }): Promise<Optional<WorkspaceRecord>> {
+    return mapWorkspaceRow(await this.db.prepare(`
       SELECT * FROM workspaces WHERE kind = 'personal' AND owner_user_id = ? ORDER BY created_at ASC LIMIT 1
     `).get(input.user_id));
   }
@@ -1155,18 +1147,18 @@ export class WorkspaceRepository {
 export class WorkspaceMembershipRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  upsertOwner(input: { workspace_id: string; user_id: string }): WorkspaceMembershipRecord {
+  async upsertOwner(input: { workspace_id: string; user_id: string }): Promise<WorkspaceMembershipRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO workspace_memberships (workspace_id, user_id, role, created_at)
       VALUES (?, ?, 'owner', ?)
       ON CONFLICT(workspace_id, user_id) DO UPDATE SET role = 'owner'
     `).run(input.workspace_id, input.user_id, now);
-    return this.get(input);
+    return await this.get(input);
   }
 
-  get(input: { workspace_id: string; user_id: string }): WorkspaceMembershipRecord {
-    const membership = mapWorkspaceMembershipRow(this.db.prepare(`
+  async get(input: { workspace_id: string; user_id: string }): Promise<WorkspaceMembershipRecord> {
+    const membership = mapWorkspaceMembershipRow(await this.db.prepare(`
       SELECT * FROM workspace_memberships WHERE workspace_id = ? AND user_id = ?
     `).get(input.workspace_id, input.user_id));
     if (!membership) {
@@ -1179,7 +1171,7 @@ export class WorkspaceMembershipRepository {
 export class AuthAuditEventRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  append(input: {
+  async append(input: {
     id: string;
     event_type: string;
     email?: string;
@@ -1187,9 +1179,9 @@ export class AuthAuditEventRepository {
     metadata?: unknown;
     user_agent?: string;
     user_id?: string;
-  }): AuthAuditEventRecord {
+  }): Promise<AuthAuditEventRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO auth_audit_events (
         id, user_id, email, event_type, ip_address, user_agent, metadata_json, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1203,11 +1195,11 @@ export class AuthAuditEventRepository {
       input.metadata === undefined ? null : JSON.stringify(input.metadata),
       now
     );
-    return this.get({ id: input.id });
+    return await this.get({ id: input.id });
   }
 
-  get(input: { id: string }): AuthAuditEventRecord {
-    const event = mapAuthAuditEventRow(this.db.prepare("SELECT * FROM auth_audit_events WHERE id = ?").get(input.id));
+  async get(input: { id: string }): Promise<AuthAuditEventRecord> {
+    const event = mapAuthAuditEventRow(await this.db.prepare("SELECT * FROM auth_audit_events WHERE id = ?").get(input.id));
     if (!event) {
       throw new Error(`AUTH_AUDIT_EVENT_NOT_FOUND:${input.id}`);
     }
@@ -1218,10 +1210,10 @@ export class AuthAuditEventRepository {
 export class SessionRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateSessionInput): SessionRecord {
+  async create(input: CreateSessionInput): Promise<SessionRecord> {
     const now = new Date().toISOString();
 
-    this.db
+    await this.db
       .prepare(
         `
         INSERT INTO sessions (
@@ -1249,20 +1241,20 @@ export class SessionRepository {
         now
       );
 
-    return this.get({ user_id: input.user_id, session_id: input.id });
+    return await this.get({ user_id: input.user_id, session_id: input.id });
   }
 
-  get(input: { user_id: string; session_id: string }): SessionRecord {
-    const session = this.find(input);
+  async get(input: { user_id: string; session_id: string }): Promise<SessionRecord> {
+    const session = await this.find(input);
     if (!session) {
       throw new Error(`Session not found: ${input.session_id}`);
     }
     return session;
   }
 
-  find(input: { user_id: string; session_id: string }): SessionRecord | undefined {
+  async find(input: { user_id: string; session_id: string }): Promise<SessionRecord | undefined> {
     return mapSessionRow(
-      this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
+      await this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
     );
   }
 
@@ -1277,63 +1269,61 @@ export class SessionRepository {
     return {sql,args};
   }
 
-  list(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }): SessionRecord[] {
+  async list(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }): Promise<SessionRecord[]> {
     const {sql,args} = this.page(input);
-    return this.db.prepare(sql).all(...args).map(mapRequiredSessionRow);
+    return (await this.db.prepare(sql).all(...args)).map(mapRequiredSessionRow);
   }
 
   async listAsync(input: { cursor?: string; limit?: number; user_id: string; session_kind?: SessionKind }): Promise<SessionRecord[]> {
-    if (!this.db.allAsync) return this.list(input);
-    const {sql,args} = this.page(input);
-    return (await this.db.allAsync(sql,args)).map(mapRequiredSessionRow);
+    return this.list(input);
   }
 
-  touchLastMessage(input: { last_message_at?: string; session_id: string; user_id: string }): SessionRecord {
+  async touchLastMessage(input: { last_message_at?: string; session_id: string; user_id: string }): Promise<SessionRecord> {
     const now = new Date().toISOString();
     const lastMessageAt = input.last_message_at ?? now;
-    this.db
+    await this.db
       .prepare(`
         UPDATE sessions
         SET last_message_at = ?, updated_at = ?
         WHERE user_id = ? AND id = ?
       `)
       .run(lastMessageAt, now, input.user_id, input.session_id);
-    return this.get({ user_id: input.user_id, session_id: input.session_id });
+    return await this.get({ user_id: input.user_id, session_id: input.session_id });
   }
 
-  updateTitle(input: {
+  async updateTitle(input: {
     session_id: string;
     title: string;
     title_source: "llm" | "fallback" | "user";
     user_id: string;
-  }): SessionRecord {
+  }): Promise<SessionRecord> {
     const title = input.title.trim();
     if (!title) {
       throw new Error("SESSION_TITLE_REQUIRED");
     }
     const now = new Date().toISOString();
-    this.db
+    await this.db
       .prepare(`
         UPDATE sessions
         SET title = ?, title_source = ?, updated_at = ?
         WHERE user_id = ? AND id = ?
       `)
       .run(title, input.title_source, now, input.user_id, input.session_id);
-    return this.get({ user_id: input.user_id, session_id: input.session_id });
+    return await this.get({ user_id: input.user_id, session_id: input.session_id });
   }
 
-  updateAutoTitleIfAllowed(input: {
+  async updateAutoTitleIfAllowed(input: {
     session_id: string;
     title: string;
     title_source: "llm" | "fallback";
     user_id: string;
-  }): Optional<SessionRecord> {
+  }): Promise<Optional<SessionRecord>> {
     const title = input.title.trim();
     if (!title) {
       return undefined;
     }
     const now = new Date().toISOString();
-    const result = this.db
+    const result = await this.db
       .prepare(`
         UPDATE sessions
         SET title = ?, title_source = ?, updated_at = ?
@@ -1341,7 +1331,7 @@ export class SessionRepository {
           AND (title IS NULL OR title = '' OR COALESCE(title_source, '') != 'llm')
       `)
       .run(title, input.title_source, now, input.user_id, input.session_id);
-    return result.changes === 1 ? this.get({ user_id: input.user_id, session_id: input.session_id }) : undefined;
+    return result.changes === 1 ? await this.get({ user_id: input.user_id, session_id: input.session_id }) : undefined;
   }
 
   /**
@@ -1349,29 +1339,28 @@ export class SessionRepository {
    * artifacts, branches, etc.). Also cascades to descendant branch sessions.
    * Idempotent: missing sessions are a no-op (returns deleted: false).
    */
-  delete(input: { user_id: string; session_id: string }): { deleted: boolean; deletedSessionIds: string[] } {
+  async delete(input: { user_id: string; session_id: string }): Promise<{ deleted: boolean; deletedSessionIds: string[] }> {
     const existing = mapSessionRow(
-      this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
+      await this.db.prepare("SELECT * FROM sessions WHERE user_id = ? AND id = ?").get(input.user_id, input.session_id)
     );
     if (!existing) {
       return { deleted: false, deletedSessionIds: [] };
     }
 
-    const sessionIds = collectDescendantSessionIds(this.db, input.user_id, input.session_id);
+    const sessionIds = await collectDescendantSessionIds(this.db, input.user_id, input.session_id);
     sessionIds.push(input.session_id);
 
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    await this.db.transaction(async () => {
       const placeholders = sessionIds.map(() => "?").join(", ");
       const scope = [input.user_id, ...sessionIds];
-      const runIds = this.db.prepare(`
+      const runIds = (await this.db.prepare(`
         SELECT id FROM runs WHERE user_id = ? AND session_id IN (${placeholders})
-      `).all(...scope)
+      `).all(...scope))
         .map((row) => (isRecord(row) && typeof row.id === "string" ? row.id : null))
         .filter((id): id is string => Boolean(id));
       const runPlaceholders = runIds.map(() => "?").join(", ");
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM session_branches
         WHERE user_id = ?
           AND (
@@ -1381,17 +1370,17 @@ export class SessionRepository {
           )
       `).run(input.user_id, ...sessionIds, ...sessionIds, ...sessionIds);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM run_intent_bindings WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM session_intent_heads WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM session_intent_revisions WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM artifact_versions
         WHERE user_id = ?
           AND artifact_id IN (
@@ -1399,117 +1388,112 @@ export class SessionRepository {
           )
       `).run(input.user_id, input.user_id, ...sessionIds);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM artifacts WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         UPDATE checkpoints
         SET parent_checkpoint_id = NULL
         WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM checkpoints WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM trace_sections WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
       if (runIds.length > 0) {
-        this.db.prepare(`
+        await this.db.prepare(`
           DELETE FROM protocol_state_snapshots
           WHERE user_id = ? AND run_id IN (${runPlaceholders})
         `).run(input.user_id, ...runIds);
-        this.db.prepare(`
+        await this.db.prepare(`
           DELETE FROM protocol_event_journal
           WHERE user_id = ? AND run_id IN (${runPlaceholders})
         `).run(input.user_id, ...runIds);
       }
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM context_package_snapshots WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM conversation_messages WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM conversation_summaries WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM interactions WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM query_history WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM long_term_memories WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM run_events WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
       if (runIds.length > 0) {
-        this.db.prepare(`
+        await this.db.prepare(`
           DELETE FROM sql_audit_logs
           WHERE user_id = ? AND run_id IN (${runPlaceholders})
         `).run(input.user_id, ...runIds);
-        this.db.prepare(`
+        await this.db.prepare(`
           UPDATE runs
           SET parent_run_id = NULL
           WHERE user_id = ? AND parent_run_id IN (${runPlaceholders})
         `).run(input.user_id, ...runIds);
       }
 
-      this.db.prepare(`
+      await this.db.prepare(`
         UPDATE runs
         SET parent_run_id = NULL
         WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM runs WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM file_asset_refs WHERE user_id = ? AND session_id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM config_resources
         WHERE kind IN ('xhs-mock-operations', 'xhs-shop-review', 'xhs-shop-review-demo', 'platform-ops-demo', 'conversation-feedback')
           AND user_id = ? AND id IN (${placeholders})
       `).run(...scope);
 
-      this.db.prepare(`
+      await this.db.prepare(`
         DELETE FROM sessions WHERE user_id = ? AND id IN (${placeholders})
       `).run(...scope);
-
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
 
     return { deleted: true, deletedSessionIds: sessionIds };
   }
 }
 
-function collectDescendantSessionIds(db: MetadataDatabase, userId: string, sessionId: string): string[] {
+async function collectDescendantSessionIds(db: MetadataDatabase, userId: string, sessionId: string): Promise<string[]> {
   const ordered: string[] = [];
   const seen = new Set<string>();
   const stack = [sessionId];
 
   while (stack.length > 0) {
     const current = stack.pop() as string;
-    const children = db.prepare(`
+    const children = await db.prepare(`
       SELECT child_session_id
       FROM session_branches
       WHERE user_id = ? AND parent_session_id = ?
@@ -1533,9 +1517,9 @@ function collectDescendantSessionIds(db: MetadataDatabase, userId: string, sessi
 export class SessionBranchRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateSessionBranchInput): SessionBranchRecord {
+  async create(input: CreateSessionBranchInput): Promise<SessionBranchRecord> {
     const createdAt = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO session_branches (
         id, user_id, child_session_id, parent_session_id, root_session_id,
         fork_run_id, fork_checkpoint_id, fork_intent_revision_id, fork_message_end_position, created_at
@@ -1552,12 +1536,12 @@ export class SessionBranchRepository {
       input.fork_message_end_position,
       createdAt
     );
-    return this.getByChild({ user_id: input.user_id, child_session_id: input.child_session_id });
+    return await this.getByChild({ user_id: input.user_id, child_session_id: input.child_session_id });
   }
 
-  findByChild(input: { user_id: string; child_session_id: string }): Optional<SessionBranchRecord> {
+  async findByChild(input: { user_id: string; child_session_id: string }): Promise<Optional<SessionBranchRecord>> {
     return mapSessionBranchRow(
-      this.db.prepare(`
+      await this.db.prepare(`
         SELECT *
         FROM session_branches
         WHERE user_id = ? AND child_session_id = ?
@@ -1565,43 +1549,43 @@ export class SessionBranchRepository {
     );
   }
 
-  getByChild(input: { user_id: string; child_session_id: string }): SessionBranchRecord {
-    const branch = this.findByChild(input);
+  async getByChild(input: { user_id: string; child_session_id: string }): Promise<SessionBranchRecord> {
+    const branch = await this.findByChild(input);
     if (!branch) {
       throw new Error(`SESSION_BRANCH_NOT_FOUND:${input.child_session_id}`);
     }
     return branch;
   }
 
-  listChildrenForFork(input: {
+  async listChildrenForFork(input: {
     user_id: string;
     parent_session_id: string;
     fork_run_id: string;
-  }): SessionBranchRecord[] {
-    return this.db.prepare(`
+  }): Promise<SessionBranchRecord[]> {
+    return (await this.db.prepare(`
       SELECT *
       FROM session_branches
       WHERE user_id = ?
         AND parent_session_id = ?
         AND fork_run_id = ?
       ORDER BY created_at ASC, child_session_id ASC
-    `).all(input.user_id, input.parent_session_id, input.fork_run_id)
+    `).all(input.user_id, input.parent_session_id, input.fork_run_id))
       .map(mapRequiredSessionBranchRow);
   }
 
-  listChildrenForParents(input: { user_id: string; parent_session_ids: string[] }): SessionBranchRecord[] {
+  async listChildrenForParents(input: { user_id: string; parent_session_ids: string[] }): Promise<SessionBranchRecord[]> {
     const parentIds = [...new Set(input.parent_session_ids)].filter((id) => id.length > 0);
     if (parentIds.length === 0) {
       return [];
     }
     const placeholders = parentIds.map(() => "?").join(", ");
-    return this.db.prepare(`
+    return (await this.db.prepare(`
       SELECT *
       FROM session_branches
       WHERE user_id = ?
         AND parent_session_id IN (${placeholders})
       ORDER BY created_at ASC, child_session_id ASC
-    `).all(input.user_id, ...parentIds)
+    `).all(input.user_id, ...parentIds))
       .map(mapRequiredSessionBranchRow);
   }
 }
@@ -1610,23 +1594,23 @@ export class SessionIntentRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
   /** Compatibility wrapper for callers that replace the current task outright. */
-  upsert(input: {
+  async upsert(input: {
     user_id: string;
     session_id: string;
     protocol_id: string;
     protocol_version: string;
     intent_text: string;
     source_run_id: string;
-  }): SessionIntentRecord {
-    const current = this.find({ user_id: input.user_id, session_id: input.session_id });
-    return this.commit({
+  }): Promise<SessionIntentRecord> {
+    const current = await this.find({ user_id: input.user_id, session_id: input.session_id });
+    return await this.commit({
       ...input,
       ...(current ? { expected_head_revision_id: current.id, previous_revision_id: current.id } : {}),
       change_kind: current ? "replace" : "initial"
     });
   }
 
-  commit(input: {
+  async commit(input: {
     user_id: string;
     session_id: string;
     expected_head_revision_id?: string;
@@ -1637,19 +1621,14 @@ export class SessionIntentRepository {
     intent_text: string;
     change_kind: SessionIntentChangeKind;
     source_run_id: string;
-  }): SessionIntentRecord {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const revision = this.commitWithinTransaction(input);
-      this.db.exec("COMMIT");
+  }): Promise<SessionIntentRecord> {
+    return this.db.transaction(async () => {
+      const revision = await this.commitWithinTransaction(input);
       return revision;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
-  commitWithinTransaction(input: {
+  async commitWithinTransaction(input: {
     user_id: string;
     session_id: string;
     expected_head_revision_id?: string;
@@ -1660,15 +1639,15 @@ export class SessionIntentRepository {
     intent_text: string;
     change_kind: SessionIntentChangeKind;
     source_run_id: string;
-  }): SessionIntentRecord {
-    const currentHead = this.findHeadRevisionId({ user_id: input.user_id, session_id: input.session_id });
+  }): Promise<SessionIntentRecord> {
+    const currentHead = await this.findHeadRevisionId({ user_id: input.user_id, session_id: input.session_id });
     if (currentHead !== input.expected_head_revision_id) {
       throw new Error(`SESSION_INTENT_REVISION_CONFLICT:${input.session_id}`);
     }
     const id = randomUUID();
     const intentId = input.intent_id ?? randomUUID();
     const createdAt = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO session_intent_revisions (
         id, intent_id, user_id, session_id, previous_revision_id, protocol_id,
         protocol_version, intent_text, change_kind, source_run_id, created_at
@@ -1678,48 +1657,48 @@ export class SessionIntentRepository {
       input.protocol_id, input.protocol_version, input.intent_text, input.change_kind,
       input.source_run_id, createdAt
     );
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO session_intent_heads (user_id, session_id, revision_id, updated_at)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(user_id, session_id) DO UPDATE SET revision_id = excluded.revision_id, updated_at = excluded.updated_at
     `).run(input.user_id, input.session_id, id, createdAt);
-    return this.getRevision({ user_id: input.user_id, revision_id: id });
+    return await this.getRevision({ user_id: input.user_id, revision_id: id });
   }
 
-  findHeadRevisionId(input: { user_id: string; session_id: string }): string | undefined {
-    const row = this.db.prepare(`
+  async findHeadRevisionId(input: { user_id: string; session_id: string }): Promise<string | undefined> {
+    const row = await this.db.prepare(`
       SELECT revision_id FROM session_intent_heads WHERE user_id = ? AND session_id = ?
     `).get(input.user_id, input.session_id);
     return isRecord(row) ? optionalString(row.revision_id) : undefined;
   }
 
-  find(input: { user_id: string; session_id: string }): Optional<SessionIntentRecord> {
-    const revisionId = this.findHeadRevisionId(input);
-    return revisionId ? this.findRevision({ user_id: input.user_id, revision_id: revisionId }) : undefined;
+  async find(input: { user_id: string; session_id: string }): Promise<Optional<SessionIntentRecord>> {
+    const revisionId = await this.findHeadRevisionId(input);
+    return revisionId ? await this.findRevision({ user_id: input.user_id, revision_id: revisionId }) : undefined;
   }
 
-  findRevision(input: { user_id: string; revision_id: string }): Optional<SessionIntentRecord> {
-    return mapSessionIntentRow(this.db.prepare(`
+  async findRevision(input: { user_id: string; revision_id: string }): Promise<Optional<SessionIntentRecord>> {
+    return mapSessionIntentRow(await this.db.prepare(`
       SELECT * FROM session_intent_revisions WHERE user_id = ? AND id = ?
     `).get(input.user_id, input.revision_id));
   }
 
-  getRevision(input: { user_id: string; revision_id: string }): SessionIntentRecord {
-    const revision = this.findRevision(input);
+  async getRevision(input: { user_id: string; revision_id: string }): Promise<SessionIntentRecord> {
+    const revision = await this.findRevision(input);
     if (!revision) throw new Error(`SESSION_INTENT_REVISION_NOT_FOUND:${input.revision_id}`);
     return revision;
   }
 
-  bindRun(input: {
+  async bindRun(input: {
     user_id: string;
     run_id: string;
     session_id: string;
     base_revision_id?: string;
     active_revision_id?: string;
     task_relation: SessionIntentTaskRelation;
-  }): RunIntentBindingRecord {
+  }): Promise<RunIntentBindingRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO run_intent_bindings (
         user_id, run_id, session_id, base_revision_id, active_revision_id, task_relation, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1731,17 +1710,17 @@ export class SessionIntentRepository {
       input.user_id, input.run_id, input.session_id, input.base_revision_id ?? null,
       input.active_revision_id ?? null, input.task_relation, now
     );
-    return this.getRunBinding({ user_id: input.user_id, run_id: input.run_id });
+    return await this.getRunBinding({ user_id: input.user_id, run_id: input.run_id });
   }
 
-  findRunBinding(input: { user_id: string; run_id: string }): Optional<RunIntentBindingRecord> {
-    return mapRunIntentBindingRow(this.db.prepare(`
+  async findRunBinding(input: { user_id: string; run_id: string }): Promise<Optional<RunIntentBindingRecord>> {
+    return mapRunIntentBindingRow(await this.db.prepare(`
       SELECT * FROM run_intent_bindings WHERE user_id = ? AND run_id = ?
     `).get(input.user_id, input.run_id));
   }
 
-  getRunBinding(input: { user_id: string; run_id: string }): RunIntentBindingRecord {
-    const binding = this.findRunBinding(input);
+  async getRunBinding(input: { user_id: string; run_id: string }): Promise<RunIntentBindingRecord> {
+    const binding = await this.findRunBinding(input);
     if (!binding) throw new Error(`RUN_INTENT_BINDING_NOT_FOUND:${input.run_id}`);
     return binding;
   }
@@ -1750,19 +1729,19 @@ export class SessionIntentRepository {
    * Resolve the governing intent for a session. A branch without its own head uses
    * the immutable revision captured at fork time; it never reads a mutable parent.
    */
-  resolveForSession(input: {
+  async resolveForSession(input: {
     user_id: string;
     session_id: string;
     max_depth?: number;
-  }): Optional<SessionIntentRecord> {
-    const ownIntent = this.find({ user_id: input.user_id, session_id: input.session_id });
+  }): Promise<Optional<SessionIntentRecord>> {
+    const ownIntent = await this.find({ user_id: input.user_id, session_id: input.session_id });
     if (ownIntent) return ownIntent;
-    const branch = this.db.prepare(`
+    const branch = await this.db.prepare(`
       SELECT fork_intent_revision_id FROM session_branches WHERE user_id = ? AND child_session_id = ?
     `).get(input.user_id, input.session_id);
     const forkRevisionId = isRecord(branch) ? optionalString(branch.fork_intent_revision_id) : undefined;
     return forkRevisionId
-      ? this.findRevision({ user_id: input.user_id, revision_id: forkRevisionId })
+      ? await this.findRevision({ user_id: input.user_id, revision_id: forkRevisionId })
       : undefined;
   }
 }
@@ -1770,15 +1749,19 @@ export class SessionIntentRepository {
 export class DataSourceRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateDataSourceInput): DataSourceRecord {
+  create(input: CreateDataSourceInput): Promise<DataSourceRecord> {
+    return this.db.transaction(() => this.createWithinTransaction(input));
+  }
+
+  private async createWithinTransaction(input: CreateDataSourceInput): Promise<DataSourceRecord> {
     const now = new Date().toISOString();
-    const current = this.find({ user_id: input.user_id, datasource_id: input.id });
+    const current = await this.find({ user_id: input.user_id, datasource_id: input.id });
     if (input.expected_revision !== undefined && current?.revision !== input.expected_revision) {
       throw new Error(`REVISION_CONFLICT:${input.id}`);
     }
     const revision = current ? current.revision + 1 : 1;
 
-    this.db
+    await this.db
       .prepare(
         `
         INSERT INTO data_sources (
@@ -1810,20 +1793,20 @@ export class DataSourceRepository {
         now
       );
 
-    return this.get({ user_id: input.user_id, datasource_id: input.id });
+    return await this.get({ user_id: input.user_id, datasource_id: input.id });
   }
 
   /** Find one datasource without throwing. */
-  find(input: { user_id: string; datasource_id: string }): DataSourceRecord | undefined {
+  async find(input: { user_id: string; datasource_id: string }): Promise<DataSourceRecord | undefined> {
     return mapDataSourceRow(
-      this.db.prepare("SELECT * FROM data_sources WHERE user_id = ? AND id = ?")
+      await this.db.prepare("SELECT * FROM data_sources WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.datasource_id)
     );
   }
 
-  get(input: { user_id: string; datasource_id: string }): DataSourceRecord {
+  async get(input: { user_id: string; datasource_id: string }): Promise<DataSourceRecord> {
     const dataSource = mapDataSourceRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM data_sources WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.datasource_id)
     );
@@ -1835,18 +1818,18 @@ export class DataSourceRepository {
     return dataSource;
   }
 
-  list(input: { user_id: string; enabled_only?: boolean }): DataSourceRecord[] {
+  async list(input: { user_id: string; enabled_only?: boolean }): Promise<DataSourceRecord[]> {
     const sql = input.enabled_only
       ? "SELECT * FROM data_sources WHERE user_id = ? AND status = 'ready' ORDER BY updated_at DESC"
       : "SELECT * FROM data_sources WHERE user_id = ? AND status <> 'deleted' ORDER BY updated_at DESC";
 
-    return this.db.prepare(sql).all(input.user_id).map(mapRequiredDataSourceRow);
+    return (await this.db.prepare(sql).all(input.user_id)).map(mapRequiredDataSourceRow);
   }
 
-  touchTest(input: { user_id: string; datasource_id: string; status: DataSourceRecord["status"] }): DataSourceRecord {
+  async touchTest(input: { user_id: string; datasource_id: string; status: DataSourceRecord["status"] }): Promise<DataSourceRecord> {
     const now = new Date().toISOString();
 
-    this.db
+    await this.db
       .prepare(
         `
         UPDATE data_sources
@@ -1856,12 +1839,12 @@ export class DataSourceRepository {
       )
       .run(input.status, now, now, input.user_id, input.datasource_id);
 
-    return this.get({ user_id: input.user_id, datasource_id: input.datasource_id });
+    return await this.get({ user_id: input.user_id, datasource_id: input.datasource_id });
   }
 
   /** Tombstone one datasource while preserving SQL audit foreign-key history. */
-  delete(input: { user_id: string; datasource_id: string }): void {
-    const result = this.db.prepare(`
+  async delete(input: { user_id: string; datasource_id: string }): Promise<void> {
+    const result = await this.db.prepare(`
       UPDATE data_sources
       SET status = 'deleted', credential_ref = NULL, revision = revision + 1, updated_at = ?
       WHERE user_id = ? AND id = ? AND status <> 'deleted'
@@ -1884,8 +1867,8 @@ const transitions: Record<RunRecord["status"], readonly RunRecord["status"][]> =
 export class RunRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateRunInput): RunRecord {
-    const result = this.claim(input);
+  async create(input: CreateRunInput): Promise<RunRecord> {
+    const result = await this.claim(input);
 
     if (!result.created) {
       throw new Error(`Run already exists: ${input.id}`);
@@ -1894,10 +1877,10 @@ export class RunRepository {
     return result.run;
   }
 
-  claim(input: CreateRunInput): ClaimRunResult {
+  async claim(input: CreateRunInput): Promise<ClaimRunResult> {
     const now = new Date().toISOString();
 
-    const result = this.db
+    const result = await this.db
       .prepare(
         `
         INSERT INTO runs (
@@ -1927,17 +1910,17 @@ export class RunRepository {
 
     return {
       created: result.changes === 1,
-      run: this.get({ user_id: input.user_id, run_id: input.id })
+      run: await this.get({ user_id: input.user_id, run_id: input.id })
     };
   }
 
-  find(input: { user_id: string; run_id: string }): Optional<RunRecord> {
+  async find(input: { user_id: string; run_id: string }): Promise<Optional<RunRecord>> {
     return mapRunRow(
-      this.db.prepare("SELECT * FROM runs WHERE user_id = ? AND id = ?").get(input.user_id, input.run_id)
+      await this.db.prepare("SELECT * FROM runs WHERE user_id = ? AND id = ?").get(input.user_id, input.run_id)
     );
   }
 
-  findActiveBySession(input: { exclude_run_id?: string; session_id: string; user_id: string }): Optional<RunRecord> {
+  async findActiveBySession(input: { exclude_run_id?: string; session_id: string; user_id: string }): Promise<Optional<RunRecord>> {
     const params: Array<string> = [input.user_id, input.session_id];
     let sql = `
       SELECT *
@@ -1953,16 +1936,16 @@ export class RunRepository {
     }
 
     sql += " ORDER BY started_at DESC LIMIT 1";
-    return mapRunRow(this.db.prepare(sql).get(...params));
+    return mapRunRow(await this.db.prepare(sql).get(...params));
   }
 
-  listByStatuses(input: { statuses: Array<RunRecord["status"]>; limit?: number }): RunRecord[] {
+  async listByStatuses(input: { statuses: Array<RunRecord["status"]>; limit?: number }): Promise<RunRecord[]> {
     if (input.statuses.length === 0) {
       return [];
     }
     const limit = Math.max(1, Math.min(input.limit ?? 500, 2000));
     const placeholders = input.statuses.map(() => "?").join(", ");
-    const rows = this.db
+    const rows = await this.db
       .prepare(
         `
         SELECT *
@@ -1978,8 +1961,8 @@ export class RunRepository {
       .filter((run): run is RunRecord => run !== undefined);
   }
 
-  get(input: { user_id: string; run_id: string }): RunRecord {
-    const run = this.find(input);
+  async get(input: { user_id: string; run_id: string }): Promise<RunRecord> {
+    const run = await this.find(input);
 
     if (!run) {
       throw new Error(`Run not found: ${input.run_id}`);
@@ -1988,58 +1971,49 @@ export class RunRepository {
     return run;
   }
 
-  /** Serialize the ownership check, interaction write and ordered event append. Never await inside. */
-  transaction<T>(operation: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = operation();
-      if (result instanceof Promise) throw new Error("ASYNC_RUN_TRANSACTION");
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+  /** Keep ownership, interactions and ordered events on the same connection. */
+  transaction<T>(operation: () => T | Promise<T>): Promise<T> {
+    return this.db.transaction(operation);
   }
 
-  expired(nowMs: number): RunRecord[] {
-    return this.db.prepare(`
+  async expired(nowMs: number): Promise<RunRecord[]> {
+    return (await this.db.prepare(`
       SELECT * FROM runs
       WHERE status IN ('queued','running') AND (lease_until_ms IS NULL OR lease_until_ms <= ?)
       ORDER BY started_at LIMIT 500
-    `).all(nowMs).map(mapRunRow).filter((run): run is RunRecord => Boolean(run));
+    `).all(nowMs)).map(mapRunRow).filter((run): run is RunRecord => Boolean(run));
   }
 
-  owns(run: RunRecord, nowMs: number): boolean {
-    return Boolean(this.db.prepare(`
+  async owns(run: RunRecord, nowMs: number): Promise<boolean> {
+    return Boolean(await this.db.prepare(`
       SELECT 1 FROM runs WHERE user_id = ? AND id = ? AND version = ? AND status = 'running'
       AND lease_token = ? AND lease_until_ms > ?
     `).get(run.user_id, run.id, run.version, run.lease_token ?? null, nowMs));
   }
 
-  renew(run: RunRecord, nowMs: number, untilMs: number): boolean {
-    return this.db.prepare(`
+  async renew(run: RunRecord, nowMs: number, untilMs: number): Promise<boolean> {
+    return (await this.db.prepare(`
       UPDATE runs SET lease_until_ms = ?
       WHERE user_id = ? AND id = ? AND version = ? AND status = 'running'
       AND lease_token = ? AND lease_until_ms > ?
-    `).run(untilMs, run.user_id, run.id, run.version, run.lease_token ?? null, nowMs).changes === 1;
+    `).run(untilMs, run.user_id, run.id, run.version, run.lease_token ?? null, nowMs)).changes === 1;
   }
 
   /** Control requests may cancel a live owner. Reapers must re-check expiry under the write lock. */
-  compareAndSet(input: {
+  async compareAndSet(input: {
     expected: RunRecord;
     status: RunRecord["status"];
     error_message?: string | undefined;
     lease?: RunLease;
     mode?: "owner" | "cancel" | "reclaim";
-  }): boolean {
+  }): Promise<boolean> {
     const { expected, status, lease, mode = "owner" } = input;
     if (!transitions[expected.status].includes(status) || (mode !== "owner" && status !== "canceled")) {
       return false;
     }
     const now = Date.now();
     const finishedAt = transitions[status].length === 0 ? new Date(now).toISOString() : null;
-    return this.db.prepare(`
+    return (await this.db.prepare(`
       UPDATE runs SET status = ?, finished_at = ?, error_message = ?, version = version + 1,
                       lease_token = ?, lease_until_ms = ?
       WHERE user_id = ? AND id = ? AND status = ? AND version = ? AND lease_token IS NOT DISTINCT FROM ?
@@ -2050,32 +2024,36 @@ export class RunRepository {
       status, finishedAt, input.error_message ?? null, lease?.token ?? null, lease?.untilMs ?? null,
       expected.user_id, expected.id, expected.status, expected.version, expected.lease_token ?? null,
       mode, mode, now, mode, now
-    ).changes === 1;
+    )).changes === 1;
   }
 
   /** Low-level compatibility for unleased fixtures. Executions always use RunLifecycle. */
-  updateStatus(input: {
+  async updateStatus(input: {
     user_id: string;
     run_id: string;
     status: RunRecord["status"];
     error_message?: string;
-  }): RunRecord {
-    const current = this.get(input);
+  }): Promise<RunRecord> {
+    const current = await this.get(input);
     if (current.status === input.status) return current;
-    if (current.lease_token || !this.compareAndSet({ expected: current, status: input.status, error_message: input.error_message })) {
+    if (current.lease_token || !await this.compareAndSet({ expected: current, status: input.status, error_message: input.error_message })) {
       throw new Error(`RUN_TRANSITION_REJECTED:${input.run_id}:${current.status}:${input.status}`);
     }
-    return this.get(input);
+    return await this.get(input);
   }
 }
 
 export class RunEventRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  append(input: WriteRunEventInput): RunEventRecord {
+  append(input: WriteRunEventInput): Promise<RunEventRecord> {
+    return this.db.transaction(() => this.appendWithinTransaction(input));
+  }
+
+  private async appendWithinTransaction(input: WriteRunEventInput): Promise<RunEventRecord> {
     const protocolEventId = protocolEventIdFromBaseEvent(input.event);
     if (protocolEventId) {
-      const existing = mapRunEventRow(this.db.prepare(`
+      const existing = mapRunEventRow(await this.db.prepare(`
         SELECT * FROM run_events
         WHERE user_id = ? AND run_id = ?
           AND json_extract(payload_json, '$.value.eventId') = ?
@@ -2085,11 +2063,11 @@ export class RunEventRepository {
         return existing;
       }
     }
-    const seq = this.nextSeq({ user_id: input.user_id, run_id: input.run_id });
+    const seq = await this.nextSeq({ user_id: input.user_id, run_id: input.run_id });
     const createdAt = new Date().toISOString();
     const id = `${input.run_id}:${seq}`;
 
-    this.db
+    await this.db
       .prepare(
         `
         INSERT INTO run_events (id, user_id, run_id, session_id, seq, event_type, payload_json, created_at)
@@ -2107,19 +2085,19 @@ export class RunEventRepository {
         createdAt
       );
 
-    return this.getBySeq({ user_id: input.user_id, run_id: input.run_id, seq });
+    return await this.getBySeq({ user_id: input.user_id, run_id: input.run_id, seq });
   }
 
-  listByRun(input: { user_id: string; run_id: string }): RunEventRecord[] {
-    return this.db
+  async listByRun(input: { user_id: string; run_id: string }): Promise<RunEventRecord[]> {
+    return (await this.db
       .prepare("SELECT * FROM run_events WHERE user_id = ? AND run_id = ? ORDER BY seq ASC")
-      .all(input.user_id, input.run_id)
+      .all(input.user_id, input.run_id))
       .map(mapRequiredRunEventRow);
   }
 
-  private getBySeq(input: { user_id: string; run_id: string; seq: number }): RunEventRecord {
+  private async getBySeq(input: { user_id: string; run_id: string; seq: number }): Promise<RunEventRecord> {
     const event = mapRunEventRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM run_events WHERE user_id = ? AND run_id = ? AND seq = ?")
         .get(input.user_id, input.run_id, input.seq)
     );
@@ -2131,8 +2109,8 @@ export class RunEventRepository {
     return event;
   }
 
-  private nextSeq(input: { user_id: string; run_id: string }): number {
-    const row = this.db
+  private async nextSeq(input: { user_id: string; run_id: string }): Promise<number> {
+    const row = await this.db
       .prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM run_events WHERE user_id = ? AND run_id = ?")
       .get(input.user_id, input.run_id);
 
@@ -2156,7 +2134,11 @@ const protocolEventIdFromBaseEvent = (event: BaseEvent): string | undefined => {
 export class ConversationMessageRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  append(input: CreateConversationMessageInput): ConversationMessageRecord {
+  append(input: CreateConversationMessageInput): Promise<ConversationMessageRecord> {
+    return this.db.transaction(() => this.appendWithinTransaction(input));
+  }
+
+  private async appendWithinTransaction(input: CreateConversationMessageInput): Promise<ConversationMessageRecord> {
     const createdAt = new Date().toISOString();
     const contentJson = JSON.stringify(input.content ?? { text: input.content_text });
     // Include message_id when present so empty tool-parent rows (same role +
@@ -2171,9 +2153,9 @@ export class ConversationMessageRepository {
         })
       )
       .digest("hex");
-    const position = this.nextPosition({ user_id: input.user_id, session_id: input.session_id });
+    const position = await this.nextPosition({ user_id: input.user_id, session_id: input.session_id });
 
-    const result = this.db
+    const result = await this.db
       .prepare(
         `
         INSERT OR IGNORE INTO conversation_messages (
@@ -2199,18 +2181,18 @@ export class ConversationMessageRepository {
       );
 
     if (result.changes === 1) {
-      return this.get({ user_id: input.user_id, message_record_id: input.id });
+      return await this.get({ user_id: input.user_id, message_record_id: input.id });
     }
 
     const existing = input.message_id
-      ? this.findByMessageId({
+      ? await this.findByMessageId({
         user_id: input.user_id,
         session_id: input.session_id,
         message_id: input.message_id
       })
       : undefined;
 
-    return existing ?? this.getByRunHash({
+    return existing ?? await this.getByRunHash({
       user_id: input.user_id,
       session_id: input.session_id,
       run_id: input.run_id,
@@ -2219,9 +2201,9 @@ export class ConversationMessageRepository {
     });
   }
 
-  get(input: { user_id: string; message_record_id: string }): ConversationMessageRecord {
+  async get(input: { user_id: string; message_record_id: string }): Promise<ConversationMessageRecord> {
     const message = mapConversationMessageRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM conversation_messages WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.message_record_id)
     );
@@ -2233,18 +2215,18 @@ export class ConversationMessageRepository {
     return message;
   }
 
-  listRecent(input: {
+  async listRecent(input: {
     user_id: string;
     session_id: string;
     limit: number;
     exclude_run_id?: string;
-  }): ConversationMessageRecord[] {
+  }): Promise<ConversationMessageRecord[]> {
     const limit = Math.max(0, Math.floor(input.limit));
     if (limit === 0) {
       return [];
     }
     const rows = input.exclude_run_id
-      ? this.db
+      ? await this.db
         .prepare(
           `
           SELECT * FROM conversation_messages
@@ -2254,7 +2236,7 @@ export class ConversationMessageRepository {
         `
         )
         .all(input.user_id, input.session_id, input.exclude_run_id, limit)
-      : this.db
+      : await this.db
         .prepare(
           `
           SELECT * FROM conversation_messages
@@ -2268,12 +2250,12 @@ export class ConversationMessageRepository {
     return rows.map(mapRequiredConversationMessageRow).reverse();
   }
 
-  listBySessionRange(input: {
+  async listBySessionRange(input: {
     user_id: string;
     session_id: string;
     max_position?: number;
     exclude_run_id?: string;
-  }): ConversationMessageRecord[] {
+  }): Promise<ConversationMessageRecord[]> {
     const params: Array<string | number> = [input.user_id, input.session_id];
     let sql = `
       SELECT *
@@ -2289,28 +2271,28 @@ export class ConversationMessageRepository {
       params.push(input.exclude_run_id);
     }
     sql += " ORDER BY position ASC";
-    return this.db.prepare(sql).all(...params).map(mapRequiredConversationMessageRow);
+    return (await this.db.prepare(sql).all(...params)).map(mapRequiredConversationMessageRow);
   }
 
-  findByReference(input: {
+  async findByReference(input: {
     user_id: string;
     session_id: string;
     message_id: string;
-  }): ConversationMessageRecord | undefined {
-    return this.findByMessageId(input) ?? mapConversationMessageRow(
-      this.db.prepare(`
+  }): Promise<ConversationMessageRecord | undefined> {
+    return await this.findByMessageId(input) ?? mapConversationMessageRow(
+      await this.db.prepare(`
         SELECT * FROM conversation_messages WHERE user_id = ? AND session_id = ? AND id = ?
       `).get(input.user_id, input.session_id, input.message_id)
     );
   }
 
-  findLatestAssistantByRun(input: {
+  async findLatestAssistantByRun(input: {
     user_id: string;
     session_id: string;
     run_id: string;
-  }): ConversationMessageRecord | undefined {
+  }): Promise<ConversationMessageRecord | undefined> {
     return mapConversationMessageRow(
-      this.db
+      await this.db
         .prepare(
           `
           SELECT * FROM conversation_messages
@@ -2324,27 +2306,27 @@ export class ConversationMessageRepository {
     );
   }
 
-  private findByMessageId(input: {
+  private async findByMessageId(input: {
     user_id: string;
     session_id: string;
     message_id: string;
-  }): Optional<ConversationMessageRecord> {
+  }): Promise<Optional<ConversationMessageRecord>> {
     return mapConversationMessageRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM conversation_messages WHERE user_id = ? AND session_id = ? AND message_id = ?")
         .get(input.user_id, input.session_id, input.message_id)
     );
   }
 
-  private getByRunHash(input: {
+  private async getByRunHash(input: {
     user_id: string;
     session_id: string;
     run_id: string;
     role: ConversationMessageRole;
     content_hash: string;
-  }): ConversationMessageRecord {
+  }): Promise<ConversationMessageRecord> {
     const message = mapConversationMessageRow(
-      this.db
+      await this.db
         .prepare(
           `
           SELECT * FROM conversation_messages
@@ -2361,8 +2343,8 @@ export class ConversationMessageRepository {
     return message;
   }
 
-  private nextPosition(input: { user_id: string; session_id: string }): number {
-    const row = this.db
+  private async nextPosition(input: { user_id: string; session_id: string }): Promise<number> {
+    const row = await this.db
       .prepare(
         `
         SELECT COALESCE(MAX(position), 0) + 1 AS next_position
@@ -2383,7 +2365,7 @@ export class ConversationMessageRepository {
 export class ConversationSummaryRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateConversationSummaryInput): ConversationSummaryRecord {
+  async create(input: CreateConversationSummaryInput): Promise<ConversationSummaryRecord> {
     const createdAt = new Date().toISOString();
     const summaryHash = createHash("sha256")
       .update(JSON.stringify({
@@ -2393,7 +2375,7 @@ export class ConversationSummaryRepository {
       }))
       .digest("hex");
 
-    const result = this.db
+    const result = await this.db
       .prepare(
         `
         INSERT OR IGNORE INTO conversation_summaries (
@@ -2416,10 +2398,10 @@ export class ConversationSummaryRepository {
       );
 
     if (result.changes === 1) {
-      return this.get({ user_id: input.user_id, summary_id: input.id });
+      return await this.get({ user_id: input.user_id, summary_id: input.id });
     }
 
-    return this.getByRange({
+    return await this.getByRange({
       user_id: input.user_id,
       session_id: input.session_id,
       from_position: input.from_position,
@@ -2427,9 +2409,9 @@ export class ConversationSummaryRepository {
     });
   }
 
-  get(input: { user_id: string; summary_id: string }): ConversationSummaryRecord {
+  async get(input: { user_id: string; summary_id: string }): Promise<ConversationSummaryRecord> {
     const summary = mapConversationSummaryRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM conversation_summaries WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.summary_id)
     );
@@ -2441,9 +2423,9 @@ export class ConversationSummaryRepository {
     return summary;
   }
 
-  latest(input: { user_id: string; session_id: string }): Optional<ConversationSummaryRecord> {
+  async latest(input: { user_id: string; session_id: string }): Promise<Optional<ConversationSummaryRecord>> {
     return mapConversationSummaryRow(
-      this.db
+      await this.db
         .prepare(
           `
           SELECT * FROM conversation_summaries
@@ -2456,14 +2438,14 @@ export class ConversationSummaryRepository {
     );
   }
 
-  private getByRange(input: {
+  private async getByRange(input: {
     user_id: string;
     session_id: string;
     from_position: number;
     to_position: number;
-  }): ConversationSummaryRecord {
+  }): Promise<ConversationSummaryRecord> {
     const summary = mapConversationSummaryRow(
-      this.db
+      await this.db
         .prepare(
           `
           SELECT * FROM conversation_summaries
@@ -2484,11 +2466,11 @@ export class ConversationSummaryRepository {
 export class LongTermMemoryRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  upsert(input: CreateLongTermMemoryInput): LongTermMemoryRecord {
+  async upsert(input: CreateLongTermMemoryInput): Promise<LongTermMemoryRecord> {
     const now = new Date().toISOString();
     const contentJson = JSON.stringify(input.content ?? { text: input.content_text });
     const memoryHash = createLongTermMemoryHash(input);
-    const result = this.db
+    const result = await this.db
       .prepare(
         `
         INSERT INTO long_term_memories (
@@ -2527,12 +2509,12 @@ export class LongTermMemoryRepository {
       throw new Error(`Unable to upsert long-term memory: ${input.id}`);
     }
 
-    return this.getByHash({ user_id: input.user_id, memory_hash: memoryHash });
+    return await this.getByHash({ user_id: input.user_id, memory_hash: memoryHash });
   }
 
-  get(input: { user_id: string; memory_id: string }): LongTermMemoryRecord {
+  async get(input: { user_id: string; memory_id: string }): Promise<LongTermMemoryRecord> {
     const memory = mapLongTermMemoryRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM long_term_memories WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.memory_id)
     );
@@ -2544,12 +2526,12 @@ export class LongTermMemoryRepository {
     return memory;
   }
 
-  listRelevant(input: ListRelevantLongTermMemoriesInput): LongTermMemoryRecord[] {
+  async listRelevant(input: ListRelevantLongTermMemoriesInput): Promise<LongTermMemoryRecord[]> {
     const limit = Math.max(0, Math.floor(input.limit));
     if (limit === 0) {
       return [];
     }
-    const rows = this.db
+    const rows = await this.db
       .prepare(
         `
         SELECT * FROM long_term_memories
@@ -2575,7 +2557,7 @@ export class LongTermMemoryRepository {
       .map((entry) => entry.memory);
   }
 
-  markAccessed(input: { user_id: string; memory_ids: string[] }): void {
+  async markAccessed(input: { user_id: string; memory_ids: string[] }): Promise<void> {
     if (input.memory_ids.length === 0) {
       return;
     }
@@ -2583,19 +2565,14 @@ export class LongTermMemoryRepository {
     const statement = this.db.prepare(
       "UPDATE long_term_memories SET last_accessed_at = ? WHERE user_id = ? AND id = ?"
     );
-    this.db.exec("BEGIN");
-    try {
-      input.memory_ids.forEach((id) => statement.run(now, input.user_id, id));
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    await this.db.transaction(async () => {
+      for (const id of input.memory_ids) await statement.run(now, input.user_id, id);
+    });
   }
 
-  private getByHash(input: { user_id: string; memory_hash: string }): LongTermMemoryRecord {
+  private async getByHash(input: { user_id: string; memory_hash: string }): Promise<LongTermMemoryRecord> {
     const memory = mapLongTermMemoryRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM long_term_memories WHERE user_id = ? AND memory_hash = ?")
         .get(input.user_id, input.memory_hash)
     );
@@ -2611,11 +2588,11 @@ export class LongTermMemoryRepository {
 export class ContextPackageSnapshotRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateContextPackageSnapshotInput): ContextPackageSnapshotRecord {
+  async create(input: CreateContextPackageSnapshotInput): Promise<ContextPackageSnapshotRecord> {
     const createdAt = new Date().toISOString();
     const id = contextPackageSnapshotId(input.package_id, input.revision);
 
-    this.db
+    await this.db
       .prepare(
         `
         INSERT INTO context_package_snapshots (
@@ -2639,39 +2616,39 @@ export class ContextPackageSnapshotRepository {
         createdAt
       );
 
-    return this.get({ user_id: input.user_id, id });
+    return await this.get({ user_id: input.user_id, id });
   }
 
-  find(input: { user_id: string; id: string }): Optional<ContextPackageSnapshotRecord> {
+  async find(input: { user_id: string; id: string }): Promise<Optional<ContextPackageSnapshotRecord>> {
     return mapContextPackageSnapshotRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM context_package_snapshots WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.id)
     );
   }
 
-  findByPackageRevision(input: {
+  async findByPackageRevision(input: {
     user_id: string;
     package_id: string;
     revision: number;
-  }): Optional<ContextPackageSnapshotRecord> {
-    return this.find({
+  }): Promise<Optional<ContextPackageSnapshotRecord>> {
+    return await this.find({
       user_id: input.user_id,
       id: contextPackageSnapshotId(input.package_id, input.revision)
     });
   }
 
-  get(input: { user_id: string; id: string }): ContextPackageSnapshotRecord {
-    const snapshot = this.find(input);
+  async get(input: { user_id: string; id: string }): Promise<ContextPackageSnapshotRecord> {
+    const snapshot = await this.find(input);
     if (!snapshot) {
       throw new Error(`Context package snapshot not found: ${input.id}`);
     }
     return snapshot;
   }
 
-  latestByRun(input: { user_id: string; run_id: string }): Optional<ContextPackageSnapshotRecord> {
+  async latestByRun(input: { user_id: string; run_id: string }): Promise<Optional<ContextPackageSnapshotRecord>> {
     return mapContextPackageSnapshotRow(
-      this.db
+      await this.db
         .prepare(
           `
           SELECT *
@@ -2689,12 +2666,12 @@ export class ContextPackageSnapshotRepository {
 export class ProtocolStateSnapshotRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  compareAndSet(input: CompareAndSetProtocolStateInput): ProtocolStateSnapshotRecord {
+  async compareAndSet(input: CompareAndSetProtocolStateInput): Promise<ProtocolStateSnapshotRecord> {
     const state = requireProtocolStateFields(input.state);
     if (state.runId !== input.run_id || state.segmentId !== input.segment_id) {
       throw new Error(`PROTOCOL_STATE_SCOPE_MISMATCH:${input.run_id}:${input.segment_id}`);
     }
-    const current = this.find({
+    const current = await this.find({
       user_id: input.user_id,
       run_id: input.run_id,
       segment_id: input.segment_id
@@ -2711,7 +2688,7 @@ export class ProtocolStateSnapshotRepository {
         `PROTOCOL_REVISION_INVALID:${input.run_id}:${input.segment_id}:${state.revision}`
       );
     }
-    const contextExists = this.db.prepare(`
+    const contextExists = await this.db.prepare(`
       SELECT 1 AS found
       FROM context_package_snapshots
       WHERE user_id = ? AND package_id = ? AND revision = ?
@@ -2723,7 +2700,7 @@ export class ProtocolStateSnapshotRepository {
     }
     const now = new Date().toISOString();
     if (!current) {
-      this.db.prepare(`
+      await this.db.prepare(`
         INSERT INTO protocol_state_snapshots (
           user_id, run_id, segment_id, protocol_id, protocol_version, revision, phase, status,
           context_package_id, context_package_revision, state_json, created_at, updated_at
@@ -2744,7 +2721,7 @@ export class ProtocolStateSnapshotRepository {
         now
       );
     } else {
-      const result = this.db.prepare(`
+      const result = await this.db.prepare(`
         UPDATE protocol_state_snapshots
         SET protocol_id = ?, protocol_version = ?, revision = ?, phase = ?, status = ?,
             context_package_id = ?, context_package_revision = ?, state_json = ?, updated_at = ?
@@ -2771,66 +2748,56 @@ export class ProtocolStateSnapshotRepository {
         );
       }
     }
-    return this.get({ user_id: input.user_id, run_id: input.run_id, segment_id: input.segment_id });
+    return await this.get({ user_id: input.user_id, run_id: input.run_id, segment_id: input.segment_id });
   }
 
-  compareAndSetWithEvents(
+  async compareAndSetWithEvents(
     input: CompareAndSetProtocolStateInput,
     events: unknown[],
-    assertOwner?: () => void
-  ): ProtocolStateSnapshotRecord {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      assertOwner?.();
-      const state = this.compareAndSetWithEventsWithinTransaction(input, events);
-      this.db.exec("COMMIT");
+    assertOwner?: () => void | Promise<void>
+  ): Promise<ProtocolStateSnapshotRecord> {
+    return this.db.transaction(async () => {
+      await assertOwner?.();
+      const state = await this.compareAndSetWithEventsWithinTransaction(input, events);
       return state;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
-  compareAndSetWithEventsWithinTransaction(
+  async compareAndSetWithEventsWithinTransaction(
     input: CompareAndSetProtocolStateInput,
     events: unknown[]
-  ): ProtocolStateSnapshotRecord {
-    const state = this.compareAndSet(input);
-    this.appendEvents(input.user_id, events);
+  ): Promise<ProtocolStateSnapshotRecord> {
+    const state = await this.compareAndSet(input);
+    await this.appendEvents(input.user_id, events);
     return state;
   }
 
-  transitionSegment(input: TransitionProtocolSegmentInput, assertOwner?: () => void): {
+  async transitionSegment(input: TransitionProtocolSegmentInput, assertOwner?: () => void | Promise<void>): Promise<{
     current: ProtocolStateSnapshotRecord;
     next: ProtocolStateSnapshotRecord;
-  } {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      assertOwner?.();
-      const current = this.compareAndSet({ user_id: input.user_id, ...input.current });
-      const next = this.compareAndSet({ user_id: input.user_id, ...input.next });
-      this.appendEvents(input.user_id, input.events ?? []);
+  }> {
+    return this.db.transaction(async () => {
+      await assertOwner?.();
+      const current = await this.compareAndSet({ user_id: input.user_id, ...input.current });
+      const next = await this.compareAndSet({ user_id: input.user_id, ...input.next });
+      await this.appendEvents(input.user_id, input.events ?? []);
       if (input.intent_transition) {
-        this.applyIntentTransition(input.user_id, input.intent_transition);
+        await this.applyIntentTransition(input.user_id, input.intent_transition);
       }
-      this.db.exec("COMMIT");
       return { current, next };
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
-  private applyIntentTransition(
+  private async applyIntentTransition(
     userId: string,
     transition: NonNullable<TransitionProtocolSegmentInput["intent_transition"]>
-  ): void {
+  ): Promise<void> {
     const repository = new SessionIntentRepository(this.db);
-    const binding = repository.getRunBinding({ user_id: userId, run_id: transition.source_run_id });
+    const binding = await repository.getRunBinding({ user_id: userId, run_id: transition.source_run_id });
     const active = binding.active_revision_id
-      ? repository.getRevision({ user_id: userId, revision_id: binding.active_revision_id })
+      ? await repository.getRevision({ user_id: userId, revision_id: binding.active_revision_id })
       : undefined;
-    const currentHeadRevisionId = repository.findHeadRevisionId({
+    const currentHeadRevisionId = await repository.findHeadRevisionId({
       user_id: userId,
       session_id: transition.session_id
     });
@@ -2840,7 +2807,7 @@ export class ProtocolStateSnapshotRepository {
     const replacesSideChat = binding.task_relation === "side-chat" || !active;
     const intentText = replacesSideChat ? transition.user_input.trim() : active.intent_text;
     if (!intentText) throw new Error(`SESSION_INTENT_TEXT_REQUIRED:${transition.session_id}`);
-    const revision = repository.commitWithinTransaction({
+    const revision = await repository.commitWithinTransaction({
       user_id: userId,
       session_id: transition.session_id,
       ...(currentHeadRevisionId ? { expected_head_revision_id: currentHeadRevisionId } : {}),
@@ -2852,7 +2819,7 @@ export class ProtocolStateSnapshotRepository {
       change_kind: "handoff",
       source_run_id: transition.source_run_id
     });
-    repository.bindRun({
+    await repository.bindRun({
       user_id: userId,
       run_id: transition.source_run_id,
       session_id: transition.session_id,
@@ -2862,27 +2829,27 @@ export class ProtocolStateSnapshotRepository {
     });
   }
 
-  find(input: {
+  async find(input: {
     user_id: string;
     run_id: string;
     segment_id: string;
-  }): Optional<ProtocolStateSnapshotRecord> {
-    return mapProtocolStateSnapshotRow(this.db.prepare(`
+  }): Promise<Optional<ProtocolStateSnapshotRecord>> {
+    return mapProtocolStateSnapshotRow(await this.db.prepare(`
       SELECT * FROM protocol_state_snapshots
       WHERE user_id = ? AND run_id = ? AND segment_id = ?
     `).get(input.user_id, input.run_id, input.segment_id));
   }
 
-  get(input: { user_id: string; run_id: string; segment_id: string }): ProtocolStateSnapshotRecord {
-    const snapshot = this.find(input);
+  async get(input: { user_id: string; run_id: string; segment_id: string }): Promise<ProtocolStateSnapshotRecord> {
+    const snapshot = await this.find(input);
     if (!snapshot) {
       throw new Error(`Protocol state snapshot not found: ${input.run_id}:${input.segment_id}`);
     }
     return snapshot;
   }
 
-  latestByRun(input: { user_id: string; run_id: string }): Optional<ProtocolStateSnapshotRecord> {
-    return mapProtocolStateSnapshotRow(this.db.prepare(`
+  async latestByRun(input: { user_id: string; run_id: string }): Promise<Optional<ProtocolStateSnapshotRecord>> {
+    return mapProtocolStateSnapshotRow(await this.db.prepare(`
       SELECT * FROM protocol_state_snapshots
       WHERE user_id = ? AND run_id = ?
       ORDER BY rowid DESC
@@ -2890,20 +2857,20 @@ export class ProtocolStateSnapshotRepository {
     `).get(input.user_id, input.run_id));
   }
 
-  acknowledgeEvent(input: { user_id: string; event_id: string }): void {
-    this.db.prepare(`
+  async acknowledgeEvent(input: { user_id: string; event_id: string }): Promise<void> {
+    await this.db.prepare(`
       UPDATE protocol_event_journal
       SET published_at = ?
       WHERE user_id = ? AND event_id = ?
     `).run(new Date().toISOString(), input.user_id, input.event_id);
   }
 
-  pendingEvents(input: { user_id: string; run_id: string }): unknown[] {
-    return this.db.prepare(`
+  async pendingEvents(input: { user_id: string; run_id: string }): Promise<unknown[]> {
+    return (await this.db.prepare(`
       SELECT event_json FROM protocol_event_journal
       WHERE user_id = ? AND run_id = ? AND published_at IS NULL
       ORDER BY created_at ASC, rowid ASC
-    `).all(input.user_id, input.run_id).map((row) => {
+    `).all(input.user_id, input.run_id)).map((row) => {
       if (!isRecord(row) || typeof row.event_json !== "string") {
         throw new Error(`PROTOCOL_EVENT_JOURNAL_INVALID:${input.run_id}`);
       }
@@ -2911,7 +2878,7 @@ export class ProtocolStateSnapshotRepository {
     });
   }
 
-  private appendEvents(userId: string, events: unknown[]): void {
+  private async appendEvents(userId: string, events: unknown[]): Promise<void> {
     const statement = this.db.prepare(`
       INSERT OR IGNORE INTO protocol_event_journal (
         user_id, run_id, segment_id, event_id, revision, event_type, event_json, created_at, published_at
@@ -2920,7 +2887,7 @@ export class ProtocolStateSnapshotRepository {
     const now = new Date().toISOString();
     for (const event of events) {
       const fields = requireProtocolEventFields(event);
-      statement.run(
+      await statement.run(
         userId,
         fields.runId,
         fields.segmentId,
@@ -2937,10 +2904,10 @@ export class ProtocolStateSnapshotRepository {
 export class CheckpointRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateCheckpointInput): CheckpointRecord {
+  async create(input: CreateCheckpointInput): Promise<CheckpointRecord> {
     const createdAt = new Date().toISOString();
 
-    this.db
+    await this.db
       .prepare(
         `
         INSERT INTO checkpoints (
@@ -2974,28 +2941,28 @@ export class CheckpointRepository {
         createdAt
       );
 
-    return this.get({ user_id: input.user_id, checkpoint_id: input.id });
+    return await this.get({ user_id: input.user_id, checkpoint_id: input.id });
   }
 
-  find(input: { user_id: string; checkpoint_id: string }): Optional<CheckpointRecord> {
+  async find(input: { user_id: string; checkpoint_id: string }): Promise<Optional<CheckpointRecord>> {
     return mapCheckpointRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM checkpoints WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.checkpoint_id)
     );
   }
 
-  get(input: { user_id: string; checkpoint_id: string }): CheckpointRecord {
-    const checkpoint = this.find(input);
+  async get(input: { user_id: string; checkpoint_id: string }): Promise<CheckpointRecord> {
+    const checkpoint = await this.find(input);
     if (!checkpoint) {
       throw new Error(`Checkpoint not found: ${input.checkpoint_id}`);
     }
     return checkpoint;
   }
 
-  latestByRun(input: { user_id: string; run_id: string }): Optional<CheckpointRecord> {
+  async latestByRun(input: { user_id: string; run_id: string }): Promise<Optional<CheckpointRecord>> {
     return mapCheckpointRow(
-      this.db
+      await this.db
         .prepare(
           `
           SELECT *
@@ -3009,9 +2976,9 @@ export class CheckpointRepository {
     );
   }
 
-  listBySession(input: { user_id: string; session_id: string; limit?: number }): CheckpointRecord[] {
+  async listBySession(input: { user_id: string; session_id: string; limit?: number }): Promise<CheckpointRecord[]> {
     const limit = input.limit ?? 200;
-    return this.db
+    return (await this.db
       .prepare(
         `
         SELECT *
@@ -3021,16 +2988,16 @@ export class CheckpointRepository {
         LIMIT ?
       `
       )
-      .all(input.user_id, input.session_id, limit)
+      .all(input.user_id, input.session_id, limit))
       .map(mapRequiredCheckpointRow);
   }
 
-  listByRun(input: { user_id: string; run_id: string }): CheckpointRecord[] {
-    return this.db
+  async listByRun(input: { user_id: string; run_id: string }): Promise<CheckpointRecord[]> {
+    return (await this.db
       .prepare(
         "SELECT * FROM checkpoints WHERE user_id = ? AND run_id = ? ORDER BY event_seq ASC, created_at ASC"
       )
-      .all(input.user_id, input.run_id)
+      .all(input.user_id, input.run_id))
       .map(mapRequiredCheckpointRow);
   }
 }
@@ -3038,9 +3005,9 @@ export class CheckpointRepository {
 export class TraceSectionRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  upsert(input: UpsertTraceSectionInput): TraceSectionRecord {
+  async upsert(input: UpsertTraceSectionInput): Promise<TraceSectionRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO trace_sections (
         id, user_id, session_id, run_id, branch_id, phase_key, start_event_seq,
         end_event_seq, status, title, summary, created_at, updated_at
@@ -3067,11 +3034,11 @@ export class TraceSectionRepository {
       now,
       now
     );
-    return this.get({ user_id: input.user_id, trace_section_id: input.id });
+    return await this.get({ user_id: input.user_id, trace_section_id: input.id });
   }
 
-  findOpenByRun(input: { user_id: string; run_id: string }): Optional<TraceSectionRecord> {
-    return mapTraceSectionRow(this.db.prepare(`
+  async findOpenByRun(input: { user_id: string; run_id: string }): Promise<Optional<TraceSectionRecord>> {
+    return mapTraceSectionRow(await this.db.prepare(`
       SELECT * FROM trace_sections
       WHERE user_id = ? AND run_id = ? AND status = 'in-progress'
       ORDER BY updated_at DESC
@@ -3079,8 +3046,8 @@ export class TraceSectionRepository {
     `).get(input.user_id, input.run_id));
   }
 
-  get(input: { user_id: string; trace_section_id: string }): TraceSectionRecord {
-    const record = mapTraceSectionRow(this.db.prepare(
+  async get(input: { user_id: string; trace_section_id: string }): Promise<TraceSectionRecord> {
+    const record = mapTraceSectionRow(await this.db.prepare(
       "SELECT * FROM trace_sections WHERE user_id = ? AND id = ?"
     ).get(input.user_id, input.trace_section_id));
     if (!record) {
@@ -3089,34 +3056,34 @@ export class TraceSectionRepository {
     return record;
   }
 
-  listBySessions(input: { user_id: string; session_ids: string[] }): TraceSectionRecord[] {
+  async listBySessions(input: { user_id: string; session_ids: string[] }): Promise<TraceSectionRecord[]> {
     if (input.session_ids.length === 0) {
       return [];
     }
     const placeholders = input.session_ids.map(() => "?").join(", ");
-    return this.db.prepare(`
+    return (await this.db.prepare(`
       SELECT * FROM trace_sections
       WHERE user_id = ? AND session_id IN (${placeholders})
       ORDER BY created_at ASC, start_event_seq ASC
-    `).all(input.user_id, ...input.session_ids).map(mapRequiredTraceSectionRow);
+    `).all(input.user_id, ...input.session_ids)).map(mapRequiredTraceSectionRow);
   }
 
-  listByRun(input: { user_id: string; run_id: string }): TraceSectionRecord[] {
-    return this.db.prepare(`
+  async listByRun(input: { user_id: string; run_id: string }): Promise<TraceSectionRecord[]> {
+    return (await this.db.prepare(`
       SELECT * FROM trace_sections
       WHERE user_id = ? AND run_id = ?
       ORDER BY start_event_seq ASC, updated_at ASC
-    `).all(input.user_id, input.run_id).map(mapRequiredTraceSectionRow);
+    `).all(input.user_id, input.run_id)).map(mapRequiredTraceSectionRow);
   }
 }
 
 export class ArtifactRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateArtifactInput): ArtifactRecord {
+  async create(input: CreateArtifactInput): Promise<ArtifactRecord> {
     const createdAt = new Date().toISOString();
 
-    this.db
+    await this.db
       .prepare(
         `
         INSERT INTO artifacts (
@@ -3141,12 +3108,12 @@ export class ArtifactRepository {
         createdAt
       );
 
-    return this.get({ user_id: input.user_id, artifact_id: input.id });
+    return await this.get({ user_id: input.user_id, artifact_id: input.id });
   }
 
-  get(input: { user_id: string; artifact_id: string }): ArtifactRecord {
+  async get(input: { user_id: string; artifact_id: string }): Promise<ArtifactRecord> {
     const artifact = mapArtifactRow(
-      this.db.prepare("SELECT * FROM artifacts WHERE user_id = ? AND id = ?").get(input.user_id, input.artifact_id)
+      await this.db.prepare("SELECT * FROM artifacts WHERE user_id = ? AND id = ?").get(input.user_id, input.artifact_id)
     );
 
     if (!artifact) {
@@ -3156,10 +3123,10 @@ export class ArtifactRepository {
     return artifact;
   }
 
-  findBySessionLogicalKey(
+  async findBySessionLogicalKey(
     input: { user_id: string; session_id: string; logical_key: string }
-  ): Optional<ArtifactRecord> {
-    const records = this.listBySession({
+  ): Promise<Optional<ArtifactRecord>> {
+    const records = await this.listBySession({
       user_id: input.user_id,
       session_id: input.session_id
     });
@@ -3176,7 +3143,7 @@ export class ArtifactRepository {
     });
   }
 
-  updateFileAssetRef(input: {
+  async updateFileAssetRef(input: {
     user_id: string;
     artifact_id: string;
     run_id: string;
@@ -3186,8 +3153,8 @@ export class ArtifactRepository {
     file_asset_ref_id: string;
     preview_json?: unknown;
     metadata_json?: unknown;
-  }): ArtifactRecord {
-    this.db.prepare(`
+  }): Promise<ArtifactRecord> {
+    await this.db.prepare(`
       UPDATE artifacts
       SET run_id = ?,
         type = ?,
@@ -3208,21 +3175,21 @@ export class ArtifactRepository {
       input.user_id,
       input.artifact_id
     );
-    return this.get({ user_id: input.user_id, artifact_id: input.artifact_id });
+    return await this.get({ user_id: input.user_id, artifact_id: input.artifact_id });
   }
 
-  listByRun(input: { user_id: string; run_id: string }): ArtifactRecord[] {
-    return this.db
+  async listByRun(input: { user_id: string; run_id: string }): Promise<ArtifactRecord[]> {
+    return (await this.db
       .prepare("SELECT * FROM artifacts WHERE user_id = ? AND run_id = ? ORDER BY created_at ASC")
-      .all(input.user_id, input.run_id)
+      .all(input.user_id, input.run_id))
       .map(mapRequiredArtifactRow);
   }
 
   /** List artifacts for a session (R-023 session-restore). Stable ASC by created_at. */
-  listBySession(input: { user_id: string; session_id: string }): ArtifactRecord[] {
-    return this.db
+  async listBySession(input: { user_id: string; session_id: string }): Promise<ArtifactRecord[]> {
+    return (await this.db
       .prepare("SELECT * FROM artifacts WHERE user_id = ? AND session_id = ? ORDER BY created_at ASC")
-      .all(input.user_id, input.session_id)
+      .all(input.user_id, input.session_id))
       .map(mapRequiredArtifactRow);
   }
 }
@@ -3230,9 +3197,13 @@ export class ArtifactRepository {
 export class ArtifactVersionRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateArtifactVersionInput): ArtifactVersionRecord {
+  create(input: CreateArtifactVersionInput): Promise<ArtifactVersionRecord> {
+    return this.db.transaction(() => this.createWithinTransaction(input));
+  }
+
+  private async createWithinTransaction(input: CreateArtifactVersionInput): Promise<ArtifactVersionRecord> {
     const createdAt = new Date().toISOString();
-    const row = this.db.prepare(`
+    const row = await this.db.prepare(`
       SELECT COALESCE(MAX(version), 0) + 1 AS next_version
       FROM artifact_versions
       WHERE user_id = ? AND artifact_id = ?
@@ -3240,7 +3211,7 @@ export class ArtifactVersionRepository {
     if (!isRecord(row) || typeof row.next_version !== "number") {
       throw new Error(`Unable to allocate artifact version for artifact: ${input.artifact_id}`);
     }
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO artifact_versions (
         id, user_id, artifact_id, version, file_asset_ref_id, preview_json, content_hash, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -3254,12 +3225,12 @@ export class ArtifactVersionRepository {
       input.content_hash ?? null,
       createdAt
     );
-    return this.get({ user_id: input.user_id, version_id: input.id });
+    return await this.get({ user_id: input.user_id, version_id: input.id });
   }
 
-  get(input: { user_id: string; version_id: string }): ArtifactVersionRecord {
+  async get(input: { user_id: string; version_id: string }): Promise<ArtifactVersionRecord> {
     const version = mapArtifactVersionRow(
-      this.db.prepare("SELECT * FROM artifact_versions WHERE user_id = ? AND id = ?")
+      await this.db.prepare("SELECT * FROM artifact_versions WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.version_id)
     );
     if (!version) {
@@ -3268,22 +3239,22 @@ export class ArtifactVersionRepository {
     return version;
   }
 
-  listByArtifact(input: { user_id: string; artifact_id: string }): ArtifactVersionRecord[] {
-    return this.db.prepare(`
+  async listByArtifact(input: { user_id: string; artifact_id: string }): Promise<ArtifactVersionRecord[]> {
+    return (await this.db.prepare(`
       SELECT *
       FROM artifact_versions
       WHERE user_id = ? AND artifact_id = ?
       ORDER BY version ASC
-    `).all(input.user_id, input.artifact_id).map(mapRequiredArtifactVersionRow);
+    `).all(input.user_id, input.artifact_id)).map(mapRequiredArtifactVersionRow);
   }
 }
 
 export class FileAssetRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateFileAssetInput): FileAssetRecord {
+  async create(input: CreateFileAssetInput): Promise<FileAssetRecord> {
     const createdAt = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO file_assets (id, sha256, size_bytes, storage_path, detected_mime_type, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(sha256) DO NOTHING
@@ -3295,64 +3266,72 @@ export class FileAssetRepository {
       input.detected_mime_type ?? null,
       createdAt
     );
-    return this.getBySha256(input.sha256);
+    return await this.getBySha256(input.sha256);
   }
 
-  get(input: { id: string }): FileAssetRecord {
-    const asset = mapFileAssetRow(this.db.prepare("SELECT * FROM file_assets WHERE id = ?").get(input.id));
+  async get(input: { id: string }): Promise<FileAssetRecord> {
+    const asset = mapFileAssetRow(await this.db.prepare("SELECT * FROM file_assets WHERE id = ?").get(input.id));
     if (!asset) {
       throw new Error(`FILE_ASSET_NOT_FOUND:${input.id}`);
     }
     return asset;
   }
 
-  getBySha256(sha256: string): FileAssetRecord {
-    const asset = mapFileAssetRow(this.db.prepare("SELECT * FROM file_assets WHERE sha256 = ?").get(sha256));
+  async getBySha256(sha256: string): Promise<FileAssetRecord> {
+    const asset = mapFileAssetRow(await this.db.prepare("SELECT * FROM file_assets WHERE sha256 = ?").get(sha256));
     if (!asset) {
       throw new Error(`FILE_ASSET_NOT_FOUND_BY_SHA256:${sha256}`);
     }
     return asset;
   }
 
-  findBySha256(sha256: string): Optional<FileAssetRecord> {
-    return mapFileAssetRow(this.db.prepare("SELECT * FROM file_assets WHERE sha256 = ?").get(sha256));
+  /** Fetch a page of assets in one query. Callers preserve reference order and duplicates. */
+  async getMany(ids: string[]): Promise<FileAssetRecord[]> {
+    const distinct = [...new Set(ids)];
+    if (!distinct.length) return [];
+    const placeholders = distinct.map(() => "?").join(",");
+    const rows = await this.db.prepare(`SELECT * FROM file_assets WHERE id IN (${placeholders})`).all(...distinct);
+    return rows.map(mapFileAssetRow).filter((asset): asset is FileAssetRecord => Boolean(asset));
   }
 
-  refCount(input: { id: string }): number {
-    const row = this.db.prepare(`
+  async findBySha256(sha256: string): Promise<Optional<FileAssetRecord>> {
+    return mapFileAssetRow(await this.db.prepare("SELECT * FROM file_assets WHERE sha256 = ?").get(sha256));
+  }
+
+  async refCount(input: { id: string }): Promise<number> {
+    const row = await this.db.prepare(`
       SELECT COUNT(*) AS count FROM file_asset_refs WHERE file_asset_id = ? AND status != 'deleted'
     `).get(input.id);
     return isRecord(row) && typeof row.count === "number" ? row.count : 0;
   }
 
   /**
-   * List assets with zero non-deleted refs — orphaned content that can be GC'd.
-   * A reassignAsset leaves the previous asset orphaned; this surfaces them so the
-   * file asset service can delete their on-disk content and records.
+   * Only unreferenced assets may be collected. Even a soft-deleted ref retains
+   * a foreign key to the asset. Reassigning the final ref releases that key.
    */
-  listOrphans(): FileAssetRecord[] {
-    const rows = this.db.prepare(`
+  async listOrphans(): Promise<FileAssetRecord[]> {
+    const rows = await this.db.prepare(`
       SELECT a.* FROM file_assets a
       WHERE NOT EXISTS (
         SELECT 1 FROM file_asset_refs r
-        WHERE r.file_asset_id = a.id AND r.status != 'deleted'
+        WHERE r.file_asset_id = a.id
       )
     `).all();
     return rows.map(mapFileAssetRow).filter((asset): asset is FileAssetRecord => Boolean(asset));
   }
 
   /** Hard-delete an asset record (use only after confirming it is orphaned). */
-  hardDelete(input: { id: string }): void {
-    this.db.prepare("DELETE FROM file_assets WHERE id = ?").run(input.id);
+  async hardDelete(input: { id: string }): Promise<void> {
+    await this.db.prepare("DELETE FROM file_assets WHERE id = ?").run(input.id);
   }
 }
 
 export class FileAssetRefRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateFileAssetRefInput): FileAssetRefRecord {
+  async create(input: CreateFileAssetRefInput): Promise<FileAssetRefRecord> {
     const createdAt = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO file_asset_refs (
         id, file_asset_id, user_id, workspace_id, filename, declared_mime_type, source, status,
         session_id, run_id, metadata_json, created_at
@@ -3370,11 +3349,11 @@ export class FileAssetRefRepository {
       input.metadata_json === undefined ? null : JSON.stringify(input.metadata_json),
       createdAt
     );
-    return this.get({ user_id: input.user_id, workspace_id: input.workspace_id, id: input.id });
+    return await this.get({ user_id: input.user_id, workspace_id: input.workspace_id, id: input.id });
   }
 
-  get(input: { user_id: string; workspace_id: string; id: string }): FileAssetRefRecord {
-    const ref = mapFileAssetRefRow(this.db.prepare(`
+  async get(input: { user_id: string; workspace_id: string; id: string }): Promise<FileAssetRefRecord> {
+    const ref = mapFileAssetRefRow(await this.db.prepare(`
       SELECT * FROM file_asset_refs WHERE user_id = ? AND workspace_id = ? AND id = ?
     `).get(input.user_id, input.workspace_id, input.id));
     if (!ref || ref.status === "deleted") {
@@ -3383,7 +3362,7 @@ export class FileAssetRefRepository {
     return ref;
   }
 
-  list(input: {
+  async list(input: {
     user_id: string;
     workspace_id: string;
     limit?: number;
@@ -3396,7 +3375,7 @@ export class FileAssetRefRepository {
     session_id?: string | null;
     /** When true, match only refs that HAVE a session_id (scope=session w/o a id). */
     has_session?: boolean;
-  }): FileAssetRefRecord[] {
+  }): Promise<FileAssetRefRecord[]> {
     const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
     const where: string[] = ["user_id = ?", "workspace_id = ?", "status != 'deleted'"];
     const params: (string | number)[] = [input.user_id, input.workspace_id];
@@ -3413,7 +3392,7 @@ export class FileAssetRefRepository {
       where.push("session_id IS NOT NULL");
     }
     params.push(limit);
-    const rows = this.db.prepare(`
+    const rows = await this.db.prepare(`
       SELECT * FROM file_asset_refs
       WHERE ${where.join(" AND ")}
       ORDER BY created_at DESC
@@ -3422,14 +3401,14 @@ export class FileAssetRefRepository {
     return rows.map(mapRequiredFileAssetRefRow);
   }
 
-  findActiveByFilename(input: {
+  async findActiveByFilename(input: {
     user_id: string;
     workspace_id: string;
     filename: string;
     source?: FileAssetRefSource;
     session_id?: string | null;
     has_session?: boolean;
-  }): FileAssetRefRecord | undefined {
+  }): Promise<FileAssetRefRecord | undefined> {
     const where: string[] = ["user_id = ?", "workspace_id = ?", "filename = ?", "status != 'deleted'"];
     const params: string[] = [input.user_id, input.workspace_id, input.filename];
     if (input.source) {
@@ -3444,7 +3423,7 @@ export class FileAssetRefRepository {
     } else if (input.has_session) {
       where.push("session_id IS NOT NULL");
     }
-    const row = this.db.prepare(`
+    const row = await this.db.prepare(`
       SELECT * FROM file_asset_refs
       WHERE ${where.join(" AND ")}
       ORDER BY created_at DESC
@@ -3453,12 +3432,12 @@ export class FileAssetRefRepository {
     return mapFileAssetRefRow(row) ?? undefined;
   }
 
-  softDelete(input: { user_id: string; workspace_id: string; id: string }): FileAssetRefRecord {
-    this.db.prepare(`
+  async softDelete(input: { user_id: string; workspace_id: string; id: string }): Promise<FileAssetRefRecord> {
+    await this.db.prepare(`
       UPDATE file_asset_refs SET status = 'deleted'
       WHERE user_id = ? AND workspace_id = ? AND id = ?
     `).run(input.user_id, input.workspace_id, input.id);
-    const ref = mapFileAssetRefRow(this.db.prepare(`
+    const ref = mapFileAssetRefRow(await this.db.prepare(`
       SELECT * FROM file_asset_refs WHERE user_id = ? AND workspace_id = ? AND id = ?
     `).get(input.user_id, input.workspace_id, input.id));
     if (!ref) {
@@ -3473,14 +3452,14 @@ export class FileAssetRefRepository {
    * file_id references remain valid) but its file_asset_id moves to the new content's
    * asset. The previously-pointed asset becomes an orphan candidate for GC.
    */
-  reassignAsset(
+  async reassignAsset(
     input: { user_id: string; workspace_id: string; id: string; file_asset_id: string }
-  ): FileAssetRefRecord {
-    this.db.prepare(`
+  ): Promise<FileAssetRefRecord> {
+    await this.db.prepare(`
       UPDATE file_asset_refs SET file_asset_id = ?
       WHERE user_id = ? AND workspace_id = ? AND id = ? AND status != 'deleted'
     `).run(input.file_asset_id, input.user_id, input.workspace_id, input.id);
-    const ref = mapFileAssetRefRow(this.db.prepare(`
+    const ref = mapFileAssetRefRow(await this.db.prepare(`
       SELECT * FROM file_asset_refs WHERE user_id = ? AND workspace_id = ? AND id = ?
     `).get(input.user_id, input.workspace_id, input.id));
     if (!ref || ref.status === "deleted") {
@@ -3493,10 +3472,10 @@ export class FileAssetRefRepository {
 export class SqlAuditLogRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateSqlAuditLogInput): SqlAuditLogRecord {
+  async create(input: CreateSqlAuditLogInput): Promise<SqlAuditLogRecord> {
     const createdAt = new Date().toISOString();
 
-    this.db
+    await this.db
       .prepare(
         `
         INSERT INTO sql_audit_logs (
@@ -3519,12 +3498,12 @@ export class SqlAuditLogRepository {
         createdAt
       );
 
-    return this.get({ user_id: input.user_id, audit_log_id: input.id });
+    return await this.get({ user_id: input.user_id, audit_log_id: input.id });
   }
 
-  get(input: { user_id: string; audit_log_id: string }): SqlAuditLogRecord {
+  async get(input: { user_id: string; audit_log_id: string }): Promise<SqlAuditLogRecord> {
     const log = mapSqlAuditLogRow(
-      this.db
+      await this.db
         .prepare("SELECT * FROM sql_audit_logs WHERE user_id = ? AND id = ?")
         .get(input.user_id, input.audit_log_id)
     );
@@ -3536,17 +3515,17 @@ export class SqlAuditLogRepository {
     return log;
   }
 
-  listByRun(input: { user_id: string; run_id: string }): SqlAuditLogRecord[] {
-    return this.db
+  async listByRun(input: { user_id: string; run_id: string }): Promise<SqlAuditLogRecord[]> {
+    return (await this.db
       .prepare("SELECT * FROM sql_audit_logs WHERE user_id = ? AND run_id = ? ORDER BY created_at ASC")
-      .all(input.user_id, input.run_id)
+      .all(input.user_id, input.run_id))
       .map(mapRequiredSqlAuditLogRow);
   }
 
-  listByDataSource(input: { user_id: string; datasource_id: string }): SqlAuditLogRecord[] {
-    return this.db
+  async listByDataSource(input: { user_id: string; datasource_id: string }): Promise<SqlAuditLogRecord[]> {
+    return (await this.db
       .prepare("SELECT * FROM sql_audit_logs WHERE user_id = ? AND datasource_id = ? ORDER BY created_at ASC")
-      .all(input.user_id, input.datasource_id)
+      .all(input.user_id, input.datasource_id))
       .map(mapRequiredSqlAuditLogRow);
   }
 }
@@ -3554,7 +3533,7 @@ export class SqlAuditLogRepository {
 export class QueryHistoryRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
-  create(input: CreateQueryHistoryInput): QueryHistoryRecord {
+  async create(input: CreateQueryHistoryInput): Promise<QueryHistoryRecord> {
     const now = new Date().toISOString();
     const id = createHash("sha256")
       .update(JSON.stringify({
@@ -3565,7 +3544,7 @@ export class QueryHistoryRepository {
         sql_text: input.sql_text
       }))
       .digest("hex");
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO query_history (
         id, user_id, workspace_id, session_id, run_id, datasource_id, sql_text,
         row_count, elapsed_ms, favorite, created_at, updated_at
@@ -3589,11 +3568,11 @@ export class QueryHistoryRepository {
       now,
       now
     );
-    return this.get({ user_id: input.user_id, workspace_id: input.workspace_id, id });
+    return await this.get({ user_id: input.user_id, workspace_id: input.workspace_id, id });
   }
 
-  get(input: { id: string; user_id: string; workspace_id: string }): QueryHistoryRecord {
-    const record = mapQueryHistoryRow(this.db.prepare(`
+  async get(input: { id: string; user_id: string; workspace_id: string }): Promise<QueryHistoryRecord> {
+    const record = mapQueryHistoryRow(await this.db.prepare(`
       SELECT * FROM query_history WHERE user_id = ? AND workspace_id = ? AND id = ?
     `).get(input.user_id, input.workspace_id, input.id));
     if (!record) {
@@ -3602,14 +3581,14 @@ export class QueryHistoryRepository {
     return record;
   }
 
-  list(input: {
+  async list(input: {
     datasource_id?: string;
     favorite?: boolean;
     limit?: number;
     session_id?: string;
     user_id: string;
     workspace_id: string;
-  }): QueryHistoryRecord[] {
+  }): Promise<QueryHistoryRecord[]> {
     const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
     const where = ["user_id = ?", "workspace_id = ?"];
     const params: Array<string | number> = [input.user_id, input.workspace_id];
@@ -3626,76 +3605,92 @@ export class QueryHistoryRepository {
       params.push(input.favorite ? 1 : 0);
     }
     params.push(limit);
-    return this.db.prepare(`
+    return (await this.db.prepare(`
       SELECT * FROM query_history
       WHERE ${where.join(" AND ")}
       ORDER BY updated_at DESC, created_at DESC
       LIMIT ?
-    `).all(...params).map(mapRequiredQueryHistoryRow);
+    `).all(...params)).map(mapRequiredQueryHistoryRow);
   }
 
-  setFavorite(input: { favorite: boolean; id: string; user_id: string; workspace_id: string }): QueryHistoryRecord {
+  async setFavorite(input: { favorite: boolean; id: string; user_id: string; workspace_id: string }): Promise<QueryHistoryRecord> {
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       UPDATE query_history SET favorite = ?, updated_at = ?
       WHERE user_id = ? AND workspace_id = ? AND id = ?
     `).run(input.favorite ? 1 : 0, now, input.user_id, input.workspace_id, input.id);
-    return this.get(input);
+    return await this.get(input);
   }
 }
 
 export class RunEventWriter {
   constructor(private readonly repository: RunEventRepository) {}
 
-  write(input: WriteRunEventInput): RunEventEnvelope {
-    const record = this.repository.append(input);
+  async write(input: WriteRunEventInput): Promise<RunEventEnvelope> {
+    const record = await this.repository.append(input);
 
     return runEventRecordToEnvelope(record);
   }
 
-  replay(input: { user_id: string; run_id: string }): RunEventEnvelope[] {
-    return this.repository.listByRun(input).map(runEventRecordToEnvelope);
+  async replay(input: { user_id: string; run_id: string }): Promise<RunEventEnvelope[]> {
+    return (await this.repository.listByRun(input)).map(runEventRecordToEnvelope);
   }
 }
 
-export const createMetadataStore = (options: MetadataStoreOptions = {}): MetadataStore => {
-  const databasePath = options.database_path === ":memory:" ? ":memory:" :
-    resolve(options.database_path ?? "storage/metadata/workbench.sqlite");
+export const createMetadataStore = async (options: MetadataStoreOptions = {}): Promise<MetadataStore> => {
+  const driver = new SqliteDriver(options.database_path ?? "storage/metadata/workbench.sqlite");
+  await driver.ready;
+  return new MetadataStore(new MetadataDatabase(driver), options.secret_master_key);
+};
+
+export async function openPosterDatabase(filename: string) {
+  const driver = new SqliteDriver(filename, "posters");
+  await driver.ready;
+  return new MetadataDatabase(driver);
+}
+
+// Used only for offline migration and by the SQLite worker.
+export function openSqliteSnapshot(filename: string, schema: "metadata" | "posters" = "metadata"): DatabaseSync {
+  const databasePath = filename === ":memory:" ? filename : resolve(filename);
   mkdirSync(dirname(databasePath), { recursive: true });
 
   const db = new DatabaseSync(databasePath);
   db.exec("PRAGMA busy_timeout = 5000");
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
+  if (schema === "posters") {
+    db.exec(posterSchema);
+    return db;
+  }
   runMigrations(db);
   assertPasswordOnlyUsersSchema(db);
 
-  return new MetadataStore(db, options.secret_master_key);
-};
+  return db;
+}
 
 /**
  * Low-level fixture for package/smoke tests that talk to MetadataStore directly.
  * Does not create password credentials or HTTP sessions.
  */
-export function createVerifiedTestIdentity(
+export async function createVerifiedTestIdentity(
   metadata: MetadataStore,
   options: { email?: string; displayName?: string; workspaceName?: string } = {}
-): { userId: string; workspaceId: string; email: string } {
+): Promise<{ userId: string; workspaceId: string; email: string }> {
   const userId = randomUUID();
   const workspaceId = `personal-${userId}`;
   const email = options.email ?? `${userId}@example.test`;
-  const user = metadata.users.createPasswordUser({
+  const user = await metadata.users.createPasswordUser({
     id: userId,
     email,
     display_name: options.displayName ?? "Test User"
   });
-  metadata.users.markEmailVerified({ user_id: user.id });
-  const workspace = metadata.workspaces.createPersonal({
+  await metadata.users.markEmailVerified({ user_id: user.id });
+  const workspace = await metadata.workspaces.createPersonal({
     id: workspaceId,
     owner_user_id: user.id,
     name: options.workspaceName ?? "Test Workspace"
   });
-  metadata.workspaceMemberships.upsertOwner({
+  await metadata.workspaceMemberships.upsertOwner({
     workspace_id: workspace.id,
     user_id: user.id
   });

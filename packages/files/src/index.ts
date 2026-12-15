@@ -5,7 +5,7 @@ import type {
   MetadataStore
 } from "@datafoundry/metadata";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFile, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
 export type CreateFileAssetRefInput = {
@@ -30,10 +30,10 @@ export type ResolvedFileAssetRef = {
 };
 
 export type FileAssetService = {
-  createRef(input: CreateFileAssetRefInput): ResolvedFileAssetRef;
-  createRefFromPath(input: CreateFileAssetRefFromPathInput): ResolvedFileAssetRef;
-  deleteRef(input: { user_id: string; workspace_id: string; id: string }): FileAssetRefRecord;
-  getRef(input: { user_id: string; workspace_id: string; id: string }): ResolvedFileAssetRef;
+  createRef(input: CreateFileAssetRefInput): Promise<ResolvedFileAssetRef>;
+  createRefFromPath(input: CreateFileAssetRefFromPathInput): Promise<ResolvedFileAssetRef>;
+  deleteRef(input: { user_id: string; workspace_id: string; id: string }): Promise<FileAssetRefRecord>;
+  getRef(input: { user_id: string; workspace_id: string; id: string }): Promise<ResolvedFileAssetRef>;
   listRefs(input: {
     user_id: string;
     workspace_id: string;
@@ -46,13 +46,13 @@ export type FileAssetService = {
     session_id?: string | null;
     /** When true, match only refs that HAVE a session_id (scope=session w/o an id). */
     has_session?: boolean;
-  }): ResolvedFileAssetRef[];
+  }): Promise<ResolvedFileAssetRef[]>;
   materializeRefToPath(input: {
     ref: FileAssetRefRecord;
     targetPath: string;
     linkStrategy?: "copy" | "hardlink";
-  }): void;
-  readRef(input: { user_id: string; workspace_id: string; id: string }): { body: Buffer; mimeType: string };
+  }): Promise<void>;
+  readRef(input: { user_id: string; workspace_id: string; id: string }): Promise<{ body: Buffer; mimeType: string }>;
   /**
    * Sync a workspace file into the asset store, keyed by filename.
    * - No existing ref for this filename → create one (source: "workspace").
@@ -69,7 +69,7 @@ export type FileAssetService = {
     declared_mime_type?: string;
     session_id?: string;
     run_id?: string;
-  }): ResolvedFileAssetRef;
+  }): Promise<ResolvedFileAssetRef>;
   /**
    * Promote a file-type artifact into a cross-session workspace asset (R-022).
    * Creates or reuses a `source="workspace"` ref with `session_id IS NULL` pointing at
@@ -93,9 +93,9 @@ export type FileAssetService = {
     file_asset_ref_id: string;
     filename?: string;
     declared_mime_type?: string;
-  }): ResolvedFileAssetRef;
-  /** Delete on-disk content and records for assets with zero non-deleted refs. */
-  gcOrphanAssets(): { removed: number };
+  }): Promise<ResolvedFileAssetRef>;
+  /** Delete on-disk content and records for assets with no remaining refs. */
+  gcOrphanAssets(): Promise<{ removed: number }>;
 };
 
 export type LocalFileAssetServiceOptions = {
@@ -112,98 +112,88 @@ export class LocalFileAssetService implements FileAssetService {
     this.root = resolve(options.storageRoot ?? process.env.FILE_ASSET_STORAGE_ROOT ?? "storage/files");
   }
 
-  createRef(input: CreateFileAssetRefInput): ResolvedFileAssetRef {
-    const sha256 = hashBuffer(input.content);
-    const storagePath = this.assetStoragePath(sha256);
-    const existing = this.metadataStore.fileAssets.findBySha256(sha256);
-    if (!existing) {
-      mkdirSync(dirname(storagePath), { recursive: true });
-      const temporaryPath = `${storagePath}.${randomUUID()}.tmp`;
-      writeFileSync(temporaryPath, input.content);
-      renameSync(temporaryPath, storagePath);
-    }
-    const asset = this.metadataStore.fileAssets.create({
-      id: existing?.id ?? randomUUID(),
-      sha256,
-      size_bytes: input.content.length,
-      storage_path: storagePath,
-      ...(input.declared_mime_type ? { detected_mime_type: input.declared_mime_type } : {})
+  async createRef(input: CreateFileAssetRefInput): Promise<ResolvedFileAssetRef> {
+    return this.withAsset(input.content, input.declared_mime_type, async (asset) => {
+      const ref = await this.metadataStore.fileAssetRefs.create({
+        id: randomUUID(),
+        file_asset_id: asset.id,
+        user_id: input.user_id,
+        workspace_id: input.workspace_id,
+        filename: safeFilename(input.filename),
+        ...(input.declared_mime_type ? { declared_mime_type: input.declared_mime_type } : {}),
+        source: input.source,
+        ...(input.session_id ? { session_id: input.session_id } : {}),
+        ...(input.run_id ? { run_id: input.run_id } : {}),
+        ...(input.metadata !== undefined ? { metadata_json: input.metadata } : {})
+      });
+      return { asset, ref };
     });
-    const ref = this.metadataStore.fileAssetRefs.create({
-      id: randomUUID(),
-      file_asset_id: asset.id,
-      user_id: input.user_id,
-      workspace_id: input.workspace_id,
-      filename: safeFilename(input.filename),
-      ...(input.declared_mime_type ? { declared_mime_type: input.declared_mime_type } : {}),
-      source: input.source,
-      ...(input.session_id ? { session_id: input.session_id } : {}),
-      ...(input.run_id ? { run_id: input.run_id } : {}),
-      ...(input.metadata !== undefined ? { metadata_json: input.metadata } : {})
-    });
-    return { asset, ref };
   }
 
-  createRefFromPath(input: CreateFileAssetRefFromPathInput): ResolvedFileAssetRef {
+  async createRefFromPath(input: CreateFileAssetRefFromPathInput): Promise<ResolvedFileAssetRef> {
     return this.createRef({
       ...input,
-      content: readFileSync(input.path)
+      content: await readFile(input.path)
     });
   }
 
-  deleteRef(input: { user_id: string; workspace_id: string; id: string }): FileAssetRefRecord {
+  async deleteRef(input: { user_id: string; workspace_id: string; id: string }): Promise<FileAssetRefRecord> {
     return this.metadataStore.fileAssetRefs.softDelete(input);
   }
 
-  getRef(input: { user_id: string; workspace_id: string; id: string }): ResolvedFileAssetRef {
-    const ref = this.metadataStore.fileAssetRefs.get(input);
-    const asset = this.metadataStore.fileAssets.get({ id: ref.file_asset_id });
+  async getRef(input: { user_id: string; workspace_id: string; id: string }): Promise<ResolvedFileAssetRef> {
+    const ref = await this.metadataStore.fileAssetRefs.get(input);
+    const asset = await this.metadataStore.fileAssets.get({ id: ref.file_asset_id });
     this.assertStoragePath(asset.storage_path);
     return { asset, ref };
   }
 
-  listRefs(input: {
+  async listRefs(input: {
     user_id: string;
     workspace_id: string;
     limit?: number;
     source?: FileAssetRefSource;
     session_id?: string | null;
     has_session?: boolean;
-  }): ResolvedFileAssetRef[] {
-    return this.metadataStore.fileAssetRefs.list(input).map((ref) => ({
-      asset: this.metadataStore.fileAssets.get({ id: ref.file_asset_id }),
-      ref
-    }));
+  }): Promise<ResolvedFileAssetRef[]> {
+    const refs = await this.metadataStore.fileAssetRefs.list(input);
+    const assets = await this.metadataStore.fileAssets.getMany(refs.map((ref) => ref.file_asset_id));
+    const byId = new Map(assets.map((asset) => [asset.id, asset]));
+    return refs.map((ref) => {
+      const asset = byId.get(ref.file_asset_id);
+      if (!asset) throw new Error(`FILE_ASSET_NOT_FOUND:${ref.file_asset_id}`);
+      return { asset, ref };
+    });
   }
 
-  materializeRefToPath(input: {
+  async materializeRefToPath(input: {
     ref: FileAssetRefRecord;
     targetPath: string;
     linkStrategy?: "copy" | "hardlink";
-  }): void {
-    const asset = this.metadataStore.fileAssets.get({ id: input.ref.file_asset_id });
+  }): Promise<void> {
+    const asset = await this.metadataStore.fileAssets.get({ id: input.ref.file_asset_id });
     this.assertStoragePath(asset.storage_path);
-    mkdirSync(dirname(input.targetPath), { recursive: true });
+    await mkdir(dirname(input.targetPath), { recursive: true });
     if ((input.linkStrategy ?? "hardlink") === "hardlink") {
       try {
-        linkSync(asset.storage_path, input.targetPath);
+        await link(asset.storage_path, input.targetPath);
         return;
       } catch {
         // Cross-device filesystems and some sandboxed volumes do not support hard links.
       }
     }
-    copyFileSync(asset.storage_path, input.targetPath);
+    await copyFile(asset.storage_path, input.targetPath);
   }
 
-  readRef(input: { user_id: string; workspace_id: string; id: string }): { body: Buffer; mimeType: string } {
-    const { asset, ref } = this.getRef(input);
+  async readRef(input: { user_id: string; workspace_id: string; id: string }): Promise<{ body: Buffer; mimeType: string }> {
+    const { asset, ref } = await this.getRef(input);
     return {
-      body: readFileSync(asset.storage_path),
+      body: await readFile(asset.storage_path),
       mimeType: ref.declared_mime_type ?? asset.detected_mime_type ?? mimeTypeForFilename(ref.filename)
     };
   }
 
-  syncWorkspaceFile(input: {
+  async syncWorkspaceFile(input: {
     user_id: string;
     workspace_id: string;
     filename: string;
@@ -211,140 +201,166 @@ export class LocalFileAssetService implements FileAssetService {
     declared_mime_type?: string;
     session_id?: string;
     run_id?: string;
-  }): ResolvedFileAssetRef {
-    const content = readFileSync(input.path);
-    const sha256 = hashBuffer(content);
-    const storagePath = this.assetStoragePath(sha256);
-    // Ensure the asset exists (dedup by sha256, same as createRef).
-    let asset = this.metadataStore.fileAssets.findBySha256(sha256);
-    if (!asset) {
-      mkdirSync(dirname(storagePath), { recursive: true });
-      const temporaryPath = `${storagePath}.${randomUUID()}.tmp`;
-      writeFileSync(temporaryPath, content);
-      renameSync(temporaryPath, storagePath);
-      asset = this.metadataStore.fileAssets.create({
-        id: randomUUID(),
-        sha256,
-        size_bytes: content.length,
-        storage_path: storagePath,
-        ...(input.declared_mime_type ? { detected_mime_type: input.declared_mime_type } : {})
-      });
-    }
-    // Match by the sanitized workspace-relative path so a file in a subdirectory
-    // (e.g. "test-output/summary.md") stays distinct from a root file of the same name.
-    // Lookup is SCOPED by session: a session-scoped sync (session_id set) only matches
-    // refs in the same session; a cross-session sync (session_id null/omitted) only
-    // matches workspace-level refs (session_id IS NULL). Without this scoping, a session
-    // file named "report.md" would hijack the workspace-root "report.md" ref via
-    // reassignAsset — silently turning a cross-session asset into session content.
-    const filename = safeWorkspacePath(input.filename);
-    const existing = this.metadataStore.fileAssetRefs.findActiveByFilename({
-      user_id: input.user_id,
-      workspace_id: input.workspace_id,
-      filename,
-      ...(input.session_id ? { session_id: input.session_id } : { session_id: null })
-    });
-
-    if (!existing) {
-      const ref = this.metadataStore.fileAssetRefs.create({
-        id: randomUUID(),
-        file_asset_id: asset.id,
+  }): Promise<ResolvedFileAssetRef> {
+    const content = await readFile(input.path);
+    return this.withAsset(content, input.declared_mime_type, async (asset) => {
+      // Match by the sanitized workspace-relative path so a file in a subdirectory
+      // (e.g. "test-output/summary.md") stays distinct from a root file of the same name.
+      // Lookup is SCOPED by session: a session-scoped sync (session_id set) only matches
+      // refs in the same session; a cross-session sync (session_id null/omitted) only
+      // matches workspace-level refs (session_id IS NULL). Without this scoping, a session
+      // file named "report.md" would hijack the workspace-root "report.md" ref via
+      // reassignAsset — silently turning a cross-session asset into session content.
+      const filename = safeWorkspacePath(input.filename);
+      const existing = await this.metadataStore.fileAssetRefs.findActiveByFilename({
         user_id: input.user_id,
         workspace_id: input.workspace_id,
         filename,
-        ...(input.declared_mime_type ? { declared_mime_type: input.declared_mime_type } : {}),
-        source: "workspace",
-        ...(input.session_id ? { session_id: input.session_id } : {}),
-        ...(input.run_id ? { run_id: input.run_id } : {})
+        ...(input.session_id ? { session_id: input.session_id } : { session_id: null })
       });
-      return { asset, ref };
-    }
-    if (existing.file_asset_id === asset.id) {
-      // Content unchanged — no-op.
-      return { asset, ref: existing };
-    }
-    // Content changed — reassign the existing ref to the new asset. file_id (ref.id) is
-    // stable; the previous asset becomes an orphan candidate for gcOrphanAssets.
-    const reassigned = this.metadataStore.fileAssetRefs.reassignAsset({
-      user_id: input.user_id,
-      workspace_id: input.workspace_id,
-      id: existing.id,
-      file_asset_id: asset.id
-    });
-    return { asset, ref: reassigned };
-  }
 
-  gcOrphanAssets(): { removed: number } {
-    const orphans = this.metadataStore.fileAssets.listOrphans();
-    let removed = 0;
-    for (const orphan of orphans) {
-      try {
-        this.assertStoragePath(orphan.storage_path);
-        rmSync(orphan.storage_path, { force: true });
-      } catch {
-        // storage path invalid or already gone — still drop the record
+      if (!existing) {
+        const ref = await this.metadataStore.fileAssetRefs.create({
+          id: randomUUID(),
+          file_asset_id: asset.id,
+          user_id: input.user_id,
+          workspace_id: input.workspace_id,
+          filename,
+          ...(input.declared_mime_type ? { declared_mime_type: input.declared_mime_type } : {}),
+          source: "workspace",
+          ...(input.session_id ? { session_id: input.session_id } : {}),
+          ...(input.run_id ? { run_id: input.run_id } : {})
+        });
+        return { asset, ref };
       }
-      this.metadataStore.fileAssets.hardDelete({ id: orphan.id });
-      removed += 1;
-    }
-    return { removed };
+      if (existing.file_asset_id === asset.id) {
+        // Content unchanged — no-op.
+        return { asset, ref: existing };
+      }
+      // Content changed — reassign the existing ref to the new asset. file_id (ref.id) is
+      // stable; the previous asset becomes an orphan candidate for gcOrphanAssets.
+      const reassigned = await this.metadataStore.fileAssetRefs.reassignAsset({
+        user_id: input.user_id,
+        workspace_id: input.workspace_id,
+        id: existing.id,
+        file_asset_id: asset.id
+      });
+      return { asset, ref: reassigned };
+    });
   }
 
-  promoteFileToWorkspace(input: {
+  async gcOrphanAssets(): Promise<{ removed: number }> {
+    return this.metadataStore.db.transaction(async () => {
+      const orphans = await this.metadataStore.fileAssets.listOrphans();
+      let removed = 0;
+      for (const orphan of orphans) {
+        await this.metadataStore.fileAssets.hardDelete({ id: orphan.id });
+        try {
+          this.assertStoragePath(orphan.storage_path);
+          await rm(orphan.storage_path, { force: true });
+        } catch {
+          // storage path invalid or already gone — still drop the record
+        }
+        removed += 1;
+      }
+      return { removed };
+    });
+  }
+
+  async promoteFileToWorkspace(input: {
     user_id: string;
     workspace_id: string;
     file_asset_ref_id: string;
     filename?: string;
     declared_mime_type?: string;
-  }): ResolvedFileAssetRef {
-    // Resolve the source ref + asset backing the artifact. The asset bytes already live
-    // in the content-addressed store; promotion only adds a cross-session workspace ref
-    // pointing at the same asset — no copy.
-    const source = this.getRef({
-      user_id: input.user_id,
-      workspace_id: input.workspace_id,
-      id: input.file_asset_ref_id
-    });
-    const filename = safeWorkspacePath(input.filename ?? source.ref.filename);
-    const declaredMimeType = input.declared_mime_type
-      ?? source.ref.declared_mime_type
-      ?? source.asset.detected_mime_type;
-    // Idempotent by filename across cross-session workspace refs (session_id IS NULL).
-    // We scan all refs to find a name match, but only treat a cross-session workspace
-    // ref as the reuse target — session-scoped refs are left alone.
-    const existing = this.metadataStore.fileAssetRefs.findActiveByFilename({
-      user_id: input.user_id,
-      workspace_id: input.workspace_id,
-      filename,
-      source: "workspace",
-      session_id: null
-    });
-    if (existing && existing.file_asset_id === source.asset.id) {
-      // Already promoted to the same asset — no-op, return stable ref.
-      return { asset: source.asset, ref: existing };
-    }
-    if (existing) {
-      // Name taken by a cross-session workspace ref pointing at different content —
-      // reassign it to the artifact's asset (file_id stays stable).
-      const reassigned = this.metadataStore.fileAssetRefs.reassignAsset({
+  }): Promise<ResolvedFileAssetRef> {
+    return this.metadataStore.db.transaction(async () => {
+      // Resolve the source ref + asset backing the artifact. The asset bytes already live
+      // in the content-addressed store; promotion only adds a cross-session workspace ref
+      // pointing at the same asset — no copy.
+      const source = await this.getRef({
         user_id: input.user_id,
         workspace_id: input.workspace_id,
-        id: existing.id,
-        file_asset_id: source.asset.id
+        id: input.file_asset_ref_id
       });
-      return { asset: source.asset, ref: reassigned };
-    }
-    const ref = this.metadataStore.fileAssetRefs.create({
-      id: randomUUID(),
-      file_asset_id: source.asset.id,
-      user_id: input.user_id,
-      workspace_id: input.workspace_id,
-      filename,
-      ...(declaredMimeType ? { declared_mime_type: declaredMimeType } : {}),
-      source: "workspace",
-      metadata_json: { promoted_from: input.file_asset_ref_id }
+      const filename = safeWorkspacePath(input.filename ?? source.ref.filename);
+      const declaredMimeType = input.declared_mime_type
+        ?? source.ref.declared_mime_type
+        ?? source.asset.detected_mime_type;
+      // Idempotent by filename across cross-session workspace refs (session_id IS NULL).
+      const existing = await this.metadataStore.fileAssetRefs.findActiveByFilename({
+        user_id: input.user_id,
+        workspace_id: input.workspace_id,
+        filename,
+        source: "workspace",
+        session_id: null
+      });
+      if (existing && existing.file_asset_id === source.asset.id) {
+        // Already promoted to the same asset — no-op, return stable ref.
+        return { asset: source.asset, ref: existing };
+      }
+      if (existing) {
+        // Name taken by a cross-session workspace ref pointing at different content —
+        // reassign it to the artifact's asset (file_id stays stable).
+        const reassigned = await this.metadataStore.fileAssetRefs.reassignAsset({
+          user_id: input.user_id,
+          workspace_id: input.workspace_id,
+          id: existing.id,
+          file_asset_id: source.asset.id
+        });
+        return { asset: source.asset, ref: reassigned };
+      }
+      const ref = await this.metadataStore.fileAssetRefs.create({
+        id: randomUUID(),
+        file_asset_id: source.asset.id,
+        user_id: input.user_id,
+        workspace_id: input.workspace_id,
+        filename,
+        ...(declaredMimeType ? { declared_mime_type: declaredMimeType } : {}),
+        source: "workspace",
+        metadata_json: { promoted_from: input.file_asset_ref_id }
+      });
+      return { asset: source.asset, ref };
     });
-    return { asset: source.asset, ref };
+  }
+
+  private async withAsset(
+    content: Buffer,
+    mimeType: string | undefined,
+    saveRef: (asset: FileAssetRecord) => Promise<ResolvedFileAssetRef>
+  ): Promise<ResolvedFileAssetRef> {
+    const sha256 = hashBuffer(content);
+    const storagePath = this.assetStoragePath(sha256);
+    const temporaryPath = `${storagePath}.${randomUUID()}.tmp`;
+    let staged = false;
+    const stage = async () => {
+      await mkdir(dirname(storagePath), { recursive: true });
+      staged = true;
+      await writeFile(temporaryPath, content);
+    };
+    try {
+      // Stage bytes before taking the transaction lock. Recheck under the lock
+      // in case another upload or garbage collection won the race.
+      if (!await this.metadataStore.fileAssets.findBySha256(sha256)) await stage();
+      return await this.metadataStore.db.transaction(async () => {
+        const existing = await this.metadataStore.fileAssets.findBySha256(sha256);
+        if (existing) return saveRef(existing);
+        if (!staged) await stage();
+        const asset = await this.metadataStore.fileAssets.create({
+          id: randomUUID(),
+          sha256,
+          size_bytes: content.length,
+          storage_path: storagePath,
+          ...(mimeType ? { detected_mime_type: mimeType } : {})
+        });
+        const result = await saveRef(asset);
+        await rename(temporaryPath, storagePath);
+        staged = false;
+        return result;
+      });
+    } finally {
+      if (staged) await rm(temporaryPath, { force: true });
+    }
   }
 
   private assetStoragePath(sha256: string): string {

@@ -15,20 +15,20 @@ import { MetadataProtocolStateStore } from "./protocol-state-store.js";
 import { commitSessionIntentFromProtocolStartWithinTransaction } from "./session-intent.js";
 
 describe("MetadataProtocolStateStore", () => {
-  it("restores a persisted protocol segment", () => {
+  it("restores a persisted protocol segment", async () => {
     const root = mkdtempSync(join(tmpdir(), "protocol-state-store-"));
     try {
-      const metadata = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-      const { userId } = createVerifiedTestIdentity(metadata);
-      metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
-      metadata.runs.create({
+      const metadata = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+      const { userId } = await createVerifiedTestIdentity(metadata);
+      await metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
+      await metadata.runs.create({
         user_id: userId,
         id: "run-1",
         session_id: "session-1",
         user_input: "test",
         status: "running"
       });
-      metadata.contextPackageSnapshots.create({
+      await metadata.contextPackageSnapshots.create({
         user_id: userId,
         session_id: "session-1",
         run_id: "run-1",
@@ -46,7 +46,7 @@ describe("MetadataProtocolStateStore", () => {
         protocolVersion: "1",
         revision: 0
       };
-      store.create({
+      await store.create({
         protocolId: "general-task",
         protocolVersion: "1",
         runId: "run-1",
@@ -60,32 +60,32 @@ describe("MetadataProtocolStateStore", () => {
         domain: {}
       }, [startedEvent]);
 
-      const restored = new MetadataProtocolStateStore(metadata, userId)
+      const restored = await new MetadataProtocolStateStore(metadata, userId)
         .get("run-1", "run-1:segment:1");
       expect(restored).toMatchObject({ protocolId: "general-task", revision: 0, phase: "work" });
-      expect(store.pendingEvents("run-1")).toEqual([startedEvent]);
-      store.acknowledgeEvent(startedEvent);
-      expect(store.pendingEvents("run-1")).toEqual([]);
-      metadata.close();
+      expect(await store.pendingEvents("run-1")).toEqual([startedEvent]);
+      await store.acknowledgeEvent(startedEvent);
+      expect(await store.pendingEvents("run-1")).toEqual([]);
+      await metadata.close();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("persists a handoff as one segment transition", () => {
+  it("persists a handoff as one segment transition", async () => {
     const root = mkdtempSync(join(tmpdir(), "protocol-state-handoff-"));
     try {
-      const metadata = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-      const { userId } = createVerifiedTestIdentity(metadata);
-      metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
-      metadata.runs.create({
+      const metadata = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+      const { userId } = await createVerifiedTestIdentity(metadata);
+      await metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
+      await metadata.runs.create({
         user_id: userId,
         id: "run-1",
         session_id: "session-1",
         user_input: "test",
         status: "running"
       });
-      metadata.contextPackageSnapshots.create({
+      await metadata.contextPackageSnapshots.create({
         user_id: userId,
         session_id: "session-1",
         run_id: "run-1",
@@ -94,8 +94,8 @@ describe("MetadataProtocolStateStore", () => {
         payload: {}
       });
       const store = new MetadataProtocolStateStore(metadata, userId);
-      const current = store.create(createState("general-task", "run-1:segment:1", 0, "active"));
-      const intent = metadata.sessionIntents.upsert({
+      const current = await store.create(createState("general-task", "run-1:segment:1", 0, "active"));
+      const intent = await metadata.sessionIntents.upsert({
         user_id: userId,
         session_id: "session-1",
         protocol_id: "general-task",
@@ -103,7 +103,7 @@ describe("MetadataProtocolStateStore", () => {
         intent_text: "分析订单",
         source_run_id: "run-1"
       });
-      metadata.sessionIntents.bindRun({
+      await metadata.sessionIntents.bindRun({
         user_id: userId,
         run_id: "run-1",
         session_id: "session-1",
@@ -111,7 +111,7 @@ describe("MetadataProtocolStateStore", () => {
         task_relation: "replace"
       });
 
-      store.transitionSegment({
+      await store.transitionSegment({
         current: { ...current, revision: 1, status: "handed_off" },
         expectedRevision: 0,
         next: createState("data-analysis", "run-1:segment:2", 0, "active"),
@@ -125,26 +125,26 @@ describe("MetadataProtocolStateStore", () => {
         }
       });
 
-      expect(store.get("run-1", "run-1:segment:1").status).toBe("handed_off");
-      expect(store.get("run-1")).toMatchObject({
+      expect((await store.get("run-1", "run-1:segment:1")).status).toBe("handed_off");
+      expect(await store.get("run-1")).toMatchObject({
         protocolId: "data-analysis",
         segmentId: "run-1:segment:2"
       });
-      expect(metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" })).toMatchObject({
+      expect(await metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" })).toMatchObject({
         protocol_id: "data-analysis",
         intent_id: intent.intent_id,
         previous_revision_id: intent.id,
         change_kind: "handoff"
       });
 
-      metadata.runs.create({
+      await metadata.runs.create({
         user_id: userId,
         id: "run-2",
         session_id: "session-1",
         user_input: "new concurrent task",
         status: "running"
       });
-      const concurrentHead = metadata.sessionIntents.upsert({
+      const concurrentHead = await metadata.sessionIntents.upsert({
         user_id: userId,
         session_id: "session-1",
         protocol_id: "general-task",
@@ -152,8 +152,8 @@ describe("MetadataProtocolStateStore", () => {
         intent_text: "new concurrent task",
         source_run_id: "run-2"
       });
-      const activeSegment = store.get("run-1", "run-1:segment:2");
-      expect(() => store.transitionSegment({
+      const activeSegment = await store.get("run-1", "run-1:segment:2");
+      await expect(async () => await store.transitionSegment({
         current: { ...activeSegment, revision: 1, status: "handed_off" },
         expectedRevision: 0,
         next: createState("general-task", "run-1:segment:3", 0, "active"),
@@ -165,31 +165,31 @@ describe("MetadataProtocolStateStore", () => {
           targetProtocolId: "general-task",
           targetProtocolVersion: "1"
         }
-      })).toThrow("SESSION_INTENT_REVISION_CONFLICT:session-1");
-      expect(store.get("run-1", "run-1:segment:2")).toMatchObject({ revision: 0, status: "active" });
-      expect(store.find("run-1", "run-1:segment:3")).toBeUndefined();
-      expect(metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" })?.id)
+      })).rejects.toThrow("SESSION_INTENT_REVISION_CONFLICT:session-1");
+      expect(await store.get("run-1", "run-1:segment:2")).toMatchObject({ revision: 0, status: "active" });
+      expect(await store.find("run-1", "run-1:segment:3")).toBeUndefined();
+      expect((await metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" }))?.id)
         .toBe(concurrentHead.id);
-      metadata.close();
+      await metadata.close();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("atomically creates initial protocol state, route journal, and intent binding", () => {
+  it("atomically creates initial protocol state, route journal, and intent binding", async () => {
     const root = mkdtempSync(join(tmpdir(), "protocol-state-intent-start-"));
     try {
-      const metadata = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-      const { userId } = createVerifiedTestIdentity(metadata);
-      metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
-      metadata.runs.create({
+      const metadata = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+      const { userId } = await createVerifiedTestIdentity(metadata);
+      await metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
+      await metadata.runs.create({
         user_id: userId,
         id: "run-1",
         session_id: "session-1",
         user_input: "分析订单",
         status: "running"
       });
-      metadata.contextPackageSnapshots.create({
+      await metadata.contextPackageSnapshots.create({
         user_id: userId,
         session_id: "session-1",
         run_id: "run-1",
@@ -198,8 +198,8 @@ describe("MetadataProtocolStateStore", () => {
         payload: {}
       });
       const store = new MetadataProtocolStateStore(metadata, userId, {
-        onCreateWithinTransaction: ({ state, events }) => {
-          commitSessionIntentFromProtocolStartWithinTransaction({
+        onCreateWithinTransaction: async ({ state, events }) => {
+          await commitSessionIntentFromProtocolStartWithinTransaction({
             metadataStore: metadata,
             userId,
             sessionId: "session-1",
@@ -212,34 +212,34 @@ describe("MetadataProtocolStateStore", () => {
       });
       const routeEvent = createRouteResolvedEvent("run-1", "data-analysis", "replace");
 
-      store.create(createState("data-analysis", "run-1:segment:1", 0, "active"), [routeEvent]);
+      await store.create(createState("data-analysis", "run-1:segment:1", 0, "active"), [routeEvent]);
 
-      expect(store.get("run-1")).toMatchObject({ protocolId: "data-analysis", status: "active" });
-      expect(store.pendingEvents("run-1").map((event) => event.type)).toEqual(["protocol.route.resolved"]);
-      expect(metadata.sessionIntents.findRunBinding({ user_id: userId, run_id: "run-1" }))
+      expect(await store.get("run-1")).toMatchObject({ protocolId: "data-analysis", status: "active" });
+      expect((await store.pendingEvents("run-1")).map((event) => event.type)).toEqual(["protocol.route.resolved"]);
+      expect(await metadata.sessionIntents.findRunBinding({ user_id: userId, run_id: "run-1" }))
         .toMatchObject({ task_relation: "replace", active_revision_id: expect.any(String) });
-      expect(metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" }))
+      expect(await metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" }))
         .toMatchObject({ protocol_id: "data-analysis", intent_text: "分析订单" });
-      metadata.close();
+      await metadata.close();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("rolls back initial protocol state and journal when the real intent commit loses CAS", () => {
+  it("rolls back initial protocol state and journal when the real intent commit loses CAS", async () => {
     const root = mkdtempSync(join(tmpdir(), "protocol-state-intent-cas-"));
     try {
-      const metadata = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-      const { userId } = createVerifiedTestIdentity(metadata);
-      metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
-      metadata.runs.create({
+      const metadata = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+      const { userId } = await createVerifiedTestIdentity(metadata);
+      await metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
+      await metadata.runs.create({
         user_id: userId,
         id: "run-1",
         session_id: "session-1",
         user_input: "test",
         status: "running"
       });
-      metadata.contextPackageSnapshots.create({
+      await metadata.contextPackageSnapshots.create({
         user_id: userId,
         session_id: "session-1",
         run_id: "run-1",
@@ -247,14 +247,14 @@ describe("MetadataProtocolStateStore", () => {
         revision: 0,
         payload: {}
       });
-      metadata.runs.create({
+      await metadata.runs.create({
         user_id: userId,
         id: "run-concurrent",
         session_id: "session-1",
         user_input: "写 README",
         status: "running"
       });
-      const concurrentHead = metadata.sessionIntents.upsert({
+      const concurrentHead = await metadata.sessionIntents.upsert({
         user_id: userId,
         session_id: "session-1",
         protocol_id: "general-task",
@@ -263,8 +263,8 @@ describe("MetadataProtocolStateStore", () => {
         source_run_id: "run-concurrent"
       });
       const store = new MetadataProtocolStateStore(metadata, userId, {
-        onCreateWithinTransaction: ({ state, events }) => {
-          commitSessionIntentFromProtocolStartWithinTransaction({
+        onCreateWithinTransaction: async ({ state, events }) => {
+          await commitSessionIntentFromProtocolStartWithinTransaction({
             metadataStore: metadata,
             userId,
             sessionId: "session-1",
@@ -277,35 +277,35 @@ describe("MetadataProtocolStateStore", () => {
       });
       const event = createRouteResolvedEvent("run-1", "data-analysis", "replace");
 
-      expect(() => store.create(
+      await expect(async () => await store.create(
         createState("data-analysis", "run-1:segment:1", 0, "active"),
         [event]
-      )).toThrow("SESSION_INTENT_REVISION_CONFLICT:session-1");
-      expect(store.find("run-1")).toBeUndefined();
-      expect(store.pendingEvents("run-1")).toEqual([]);
-      expect(metadata.sessionIntents.findRunBinding({ user_id: userId, run_id: "run-1" })).toBeUndefined();
-      expect(metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" })?.id)
+      )).rejects.toThrow("SESSION_INTENT_REVISION_CONFLICT:session-1");
+      expect(await store.find("run-1")).toBeUndefined();
+      expect(await store.pendingEvents("run-1")).toEqual([]);
+      expect(await metadata.sessionIntents.findRunBinding({ user_id: userId, run_id: "run-1" })).toBeUndefined();
+      expect((await metadata.sessionIntents.find({ user_id: userId, session_id: "session-1" }))?.id)
         .toBe(concurrentHead.id);
-      metadata.close();
+      await metadata.close();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("durably journals accepted and rejected handoff proposals", () => {
+  it("durably journals accepted and rejected handoff proposals", async () => {
     const root = mkdtempSync(join(tmpdir(), "protocol-state-rejected-handoff-"));
     try {
-      const metadata = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-      const { userId } = createVerifiedTestIdentity(metadata);
-      metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
-      metadata.runs.create({
+      const metadata = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+      const { userId } = await createVerifiedTestIdentity(metadata);
+      await metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
+      await metadata.runs.create({
         user_id: userId,
         id: "run-1",
         session_id: "session-1",
         user_input: "test",
         status: "running"
       });
-      metadata.contextPackageSnapshots.create({
+      await metadata.contextPackageSnapshots.create({
         user_id: userId,
         session_id: "session-1",
         run_id: "run-1",
@@ -317,38 +317,38 @@ describe("MetadataProtocolStateStore", () => {
       const registry = new ProtocolRegistry();
       registry.register(createProtocolDefinition("general-task"));
       registry.register(createProtocolDefinition("data-analysis"));
-      const current = new ProtocolRuntime(createProtocolDefinition("data-analysis"), store).start({
+      const current = await new ProtocolRuntime(createProtocolDefinition("data-analysis"), store).start({
         runId: "run-1",
         segmentId: "run-1:segment:1",
         contextPackageRef: { packageId: "context-1", revision: 0 }
       });
 
-      expect(() => new ProtocolHandoffCoordinator(registry, store).handoff({
+      await expect(async () => await new ProtocolHandoffCoordinator(registry, store).handoff({
         runId: current.runId,
         segmentId: current.segmentId,
         expectedRevision: current.revision,
         authorizedProtocolIds: ["general-task", "data-analysis"],
         target: { protocolId: "general-task", protocolVersion: "1" },
         reasonCodes: ["MODEL_REQUESTED"]
-      })).toThrow("PROTOCOL_HANDOFF_UNRESOLVED_STRICT_GOALS");
+      })).rejects.toThrow("PROTOCOL_HANDOFF_UNRESOLVED_STRICT_GOALS");
 
       const restored = new MetadataProtocolStateStore(metadata, userId);
-      expect(restored.get("run-1")).toMatchObject({ status: "active", revision: 1 });
-      expect(restored.pendingEvents("run-1").map((event) => event.type)).toContain(
+      expect(await restored.get("run-1")).toMatchObject({ status: "active", revision: 1 });
+      expect((await restored.pendingEvents("run-1")).map((event) => event.type)).toContain(
         "protocol.handoff.proposed"
       );
-      expect(restored.pendingEvents("run-1").map((event) => event.type)).toContain(
+      expect((await restored.pendingEvents("run-1")).map((event) => event.type)).toContain(
         "protocol.handoff.rejected"
       );
 
-      metadata.runs.create({
+      await metadata.runs.create({
         user_id: userId,
         id: "run-2",
         session_id: "session-1",
         user_input: "test accepted",
         status: "running"
       });
-      metadata.contextPackageSnapshots.create({
+      await metadata.contextPackageSnapshots.create({
         user_id: userId,
         session_id: "session-1",
         run_id: "run-2",
@@ -356,12 +356,12 @@ describe("MetadataProtocolStateStore", () => {
         revision: 0,
         payload: {}
       });
-      const acceptedCurrent = new ProtocolRuntime(createProtocolDefinition("general-task"), store).start({
+      const acceptedCurrent = await new ProtocolRuntime(createProtocolDefinition("general-task"), store).start({
         runId: "run-2",
         segmentId: "run-2:segment:1",
         contextPackageRef: { packageId: "context-2", revision: 0 }
       });
-      new ProtocolHandoffCoordinator(registry, store).handoff({
+      await new ProtocolHandoffCoordinator(registry, store).handoff({
         runId: acceptedCurrent.runId,
         segmentId: acceptedCurrent.segmentId,
         expectedRevision: acceptedCurrent.revision,
@@ -369,7 +369,7 @@ describe("MetadataProtocolStateStore", () => {
         target: { protocolId: "data-analysis", protocolVersion: "1" },
         reasonCodes: ["ANALYTIC_INTENT"]
       });
-      expect(restored.pendingEvents("run-2").map((event) => event.type)).toEqual([
+      expect((await restored.pendingEvents("run-2")).map((event) => event.type)).toEqual([
         "protocol.run.started",
         "protocol.phase.entered",
         "protocol.handoff.proposed",
@@ -377,7 +377,7 @@ describe("MetadataProtocolStateStore", () => {
         "protocol.handoff.accepted",
         "protocol.segment.started"
       ]);
-      metadata.close();
+      await metadata.close();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

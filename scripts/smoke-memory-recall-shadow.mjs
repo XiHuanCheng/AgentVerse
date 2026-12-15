@@ -10,21 +10,21 @@ const runId = "memory-recall-shadow-run";
 const datasourceId = "api-duckdb-demo";
 const collectionId = "memory-shadow-kb";
 const query = "GMV refund rate orders";
-const store = createMetadataStore({ database_path: databasePath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: databasePath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
 const knowledge = new LocalKnowledgeService(store);
 
 try {
-  store.sessions.create({
+  await store.sessions.create({
     user_id: userId,
     id: sessionId,
     title: "memory recall shadow",
     selected_datasource_id: datasourceId
   });
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: runId,
     session_id: sessionId,
@@ -33,7 +33,7 @@ try {
     status: "running",
     datasource_id: datasourceId
   });
-  store.longTermMemories.upsert({
+  await store.longTermMemories.upsert({
     id: "shadow-memory-user",
     user_id: userId,
     scope: "user",
@@ -42,7 +42,7 @@ try {
     confidence: 0.9,
     source_run_id: runId
   });
-  store.longTermMemories.upsert({
+  await store.longTermMemories.upsert({
     id: "shadow-memory-datasource",
     user_id: userId,
     scope: "datasource",
@@ -63,7 +63,7 @@ try {
     ].join("\n")
   });
 
-  const memoryHits = store.longTermMemories.listRelevant({
+  const memoryHits = await store.longTermMemories.listRelevant({
     user_id: userId,
     session_id: sessionId,
     datasource_id: datasourceId,
@@ -104,6 +104,6 @@ try {
       `mastra=${report.mastraSemanticRecall.status}`
   );
 } finally {
-  store.close();
+  await store.close();
   rmSync(databasePath, { force: true });
 }

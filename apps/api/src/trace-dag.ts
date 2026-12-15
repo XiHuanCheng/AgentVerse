@@ -137,18 +137,18 @@ type AddEventNodeResult = {
   lastNodeId?: string | undefined;
 };
 
-export function buildSessionTraceDag(input: {
+export async function buildSessionTraceDag(input: {
   limit?: number;
   metadataStore: MetadataStore;
   sessionId: string;
   userId: string;
-}): TraceDagDto {
-  const lineage = resolveSessionLineage({
+}): Promise<TraceDagDto> {
+  const lineage = await resolveSessionLineage({
     metadataStore: input.metadataStore,
     sessionId: input.sessionId,
     userId: input.userId
   });
-  const messages = listVisibleConversationMessages({
+  const messages = await listVisibleConversationMessages({
     lineage,
     limit: input.limit ?? 200,
     metadataStore: input.metadataStore,
@@ -156,28 +156,28 @@ export function buildSessionTraceDag(input: {
   });
   const runIds = visibleRunIds(messages, lineage.branch);
   const runById = new Map(
-    runIds.flatMap((runId) => {
-      const run = input.metadataStore.runs.find({ user_id: input.userId, run_id: runId });
+    (await Promise.all(runIds.map(async (runId) => {
+      const run = await input.metadataStore.runs.find({ user_id: input.userId, run_id: runId });
       return run ? [[runId, run] as const] : [];
-    })
+    }))).flat()
   );
   const eventsByRun = new Map(
-    runIds.map((runId) => [
+    (await Promise.all(runIds.map(async (runId) => [
       runId,
-      input.metadataStore.runEvents.listByRun({ user_id: input.userId, run_id: runId })
-    ])
+      await input.metadataStore.runEvents.listByRun({ user_id: input.userId, run_id: runId })
+    ] as const)))
   );
-  const checkpoints = visibleContextCheckpoints({
+  const checkpoints = await visibleContextCheckpoints({
     lineage,
     metadataStore: input.metadataStore,
     runIds,
     userId: input.userId
   });
   const artifactsByRun = new Map(
-    runIds.map((runId) => [
+    (await Promise.all(runIds.map(async (runId) => [
       runId,
-      input.metadataStore.artifacts.listByRun({ user_id: input.userId, run_id: runId })
-    ])
+      await input.metadataStore.artifacts.listByRun({ user_id: input.userId, run_id: runId })
+    ] as const)))
   );
 
   const builder = new TraceDagBuilder(runById, checkpoints);
@@ -226,8 +226,8 @@ export function buildSessionTraceDag(input: {
     addArtifactNodes(builder, artifacts, runLastNodeByRunId.get(runId));
   }
 
-  addCheckpointBranchNodes(builder, {
-    branches: input.metadataStore.sessionBranches.listChildrenForParents({
+  await addCheckpointBranchNodes(builder, {
+    branches: await input.metadataStore.sessionBranches.listChildrenForParents({
       user_id: input.userId,
       parent_session_ids: lineage.segments.map((segment) => segment.sessionId)
     }),
@@ -241,7 +241,7 @@ export function buildSessionTraceDag(input: {
     sessionId: input.sessionId,
     nodes,
     edges: builder.edges(),
-    sections: visibleTraceSections({
+    sections: await visibleTraceSections({
       lineage,
       metadataStore: input.metadataStore,
       nodes,
@@ -594,14 +594,14 @@ function addArtifactNodes(
   }
 }
 
-function addCheckpointBranchNodes(
+async function addCheckpointBranchNodes(
   builder: TraceDagBuilder,
   input: {
     branches: SessionBranchRecord[];
     metadataStore: MetadataStore;
     userId: string;
   }
-): void {
+): Promise<void> {
   for (const branch of input.branches) {
     if (!branch.fork_checkpoint_id) {
       continue;
@@ -614,7 +614,7 @@ function addCheckpointBranchNodes(
     builder.addNode({
       id: branchNodeId,
       kind: "branch",
-      label: safeSessionTitle(input.metadataStore, input.userId, branch.child_session_id) || "Checkpoint branch",
+      label: await safeSessionTitle(input.metadataStore, input.userId, branch.child_session_id) || "Checkpoint branch",
       createdAt: branch.created_at,
       runId: branch.fork_run_id,
       sessionId: branch.child_session_id,
@@ -624,9 +624,9 @@ function addCheckpointBranchNodes(
   }
 }
 
-function safeSessionTitle(metadataStore: MetadataStore, userId: string, sessionId: string): string | undefined {
+async function safeSessionTitle(metadataStore: MetadataStore, userId: string, sessionId: string): Promise<string | undefined> {
   try {
-    return metadataStore.sessions.get({ user_id: userId, session_id: sessionId }).title;
+    return (await metadataStore.sessions.get({ user_id: userId, session_id: sessionId })).title;
   } catch {
     return undefined;
   }
@@ -639,27 +639,27 @@ function visibleRunIds(messages: ConversationMessageRecord[], branch?: SessionBr
   ]);
 }
 
-function visibleContextCheckpoints(input: {
+async function visibleContextCheckpoints(input: {
   lineage: SessionLineage;
   metadataStore: MetadataStore;
   runIds: string[];
   userId: string;
-}): CheckpointRecord[] {
+}): Promise<CheckpointRecord[]> {
   const runIdSet = new Set(input.runIds);
-  return input.lineage.segments.flatMap((segment) =>
-    input.metadataStore.checkpoints
-      .listBySession({ user_id: input.userId, session_id: segment.sessionId, limit: 500 })
+  return (await Promise.all(input.lineage.segments.map(async (segment) =>
+    (await input.metadataStore.checkpoints
+      .listBySession({ user_id: input.userId, session_id: segment.sessionId, limit: 500 }))
       .filter((checkpoint) => runIdSet.has(checkpoint.run_id))
-  );
+  ))).flat();
 }
 
-function visibleTraceSections(input: {
+async function visibleTraceSections(input: {
   lineage: SessionLineage;
   metadataStore: MetadataStore;
   nodes: TraceDagNode[];
   runIds: string[];
   userId: string;
-}): TraceDagSection[] {
+}): Promise<TraceDagSection[]> {
   const visibleRunIds = new Set(input.runIds);
   const nodeIdsByRun = new Map<string, TraceDagNode[]>();
   for (const node of input.nodes) {
@@ -670,11 +670,11 @@ function visibleTraceSections(input: {
     nodes.push(node);
     nodeIdsByRun.set(node.runId, nodes);
   }
-  return input.metadataStore.traceSections
+  return (await input.metadataStore.traceSections
     .listBySessions({
       user_id: input.userId,
       session_ids: input.lineage.segments.map((segment) => segment.sessionId)
-    })
+    }))
     .filter((section) => visibleRunIds.has(section.run_id))
     .map((section) => ({
       id: section.id,

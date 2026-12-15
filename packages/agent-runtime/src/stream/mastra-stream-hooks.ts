@@ -22,7 +22,7 @@ export const createMastraStreamNormalizerHooks = (
   let completedSteps = 0;
 
   return {
-    onChunk(chunk: MastraStreamChunk) {
+    async onChunk(chunk: MastraStreamChunk) {
       const type = typeof chunk.type === "string" ? chunk.type : undefined;
       if (!type || !STEP_END_CHUNK_TYPES.has(type)) {
         return;
@@ -52,26 +52,28 @@ export const createMastraStreamNormalizerHooks = (
 
       completedSteps += 1;
       usageEvent.step_number = completedSteps;
-      emitter.emit(createCustomEvent("token_usage", usageEvent));
+      await emitter.emit(createCustomEvent("token_usage", usageEvent));
     },
-    onDataChunk(chunk: MastraStreamChunk) {
+    async onDataChunk(chunk: MastraStreamChunk) {
       const type = typeof chunk.type === "string" ? chunk.type : undefined;
       if (!type?.startsWith("data-")) {
         return;
       }
 
       if (type === "data-workspace-metadata") {
-        emitter.emit(createCustomEvent("workspace.metadata", chunk.data));
-        void Promise.resolve(options.onWorkspaceMetadata?.(chunk.data)).catch((error) => {
+        await emitter.emit(createCustomEvent("workspace.metadata", chunk.data));
+        try {
+          await options.onWorkspaceMetadata?.(chunk.data);
+        } catch (error) {
           console.warn("[data-foundry] workspace_metadata_hook_failed", error);
-        });
+        }
         return;
       }
 
       if (SANDBOX_DATA_TYPES.has(type)) {
         const kind = type.slice("data-sandbox-".length);
         const data = isRecord(chunk.data) ? chunk.data : { value: chunk.data };
-        emitter.emit(createCustomEvent("sandbox.output", { kind, ...data }));
+        await emitter.emit(createCustomEvent("sandbox.output", { kind, ...data }));
       }
     },
   };

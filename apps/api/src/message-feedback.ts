@@ -33,17 +33,17 @@ const isMessageFeedback = (value: unknown): value is MessageFeedback =>
   && "vote" in value && isMessageVote(value.vote)
   && "updatedAt" in value && typeof value.updatedAt === "string";
 
-export function listMessageFeedback(metadataStore: MetadataStore, scope: SessionScope): MessageFeedback[] {
-  const value = metadataStore.configResources.find(feedbackResource(scope))?.payload.feedback;
+export async function listMessageFeedback(metadataStore: MetadataStore, scope: SessionScope): Promise<MessageFeedback[]> {
+  const value = (await metadataStore.configResources.find(feedbackResource(scope)))?.payload.feedback;
   return Array.isArray(value) ? value.filter(isMessageFeedback) : [];
 }
 
-function resolveAssistantMessageId(metadataStore: MetadataStore, scope: SessionScope, reference: string): string | undefined {
-  if (isShopReviewDemoReply(metadataStore, scope, reference)) return reference;
-  if (getPlatformOps(metadataStore, scope)?.turns.some(turn => turn.id === reference)) return reference;
-  const lineage = resolveSessionLineage({ metadataStore, sessionId: scope.sessionId, userId: scope.userId });
+async function resolveAssistantMessageId(metadataStore: MetadataStore, scope: SessionScope, reference: string): Promise<string | undefined> {
+  if (await isShopReviewDemoReply(metadataStore, scope, reference)) return reference;
+  if ((await getPlatformOps(metadataStore, scope))?.turns.some(turn => turn.id === reference)) return reference;
+  const lineage = await resolveSessionLineage({ metadataStore, sessionId: scope.sessionId, userId: scope.userId });
   for (const segment of [...lineage.segments].reverse()) {
-    const candidate = metadataStore.conversationMessages.findByReference({
+    const candidate = await metadataStore.conversationMessages.findByReference({
       user_id: scope.userId,
       session_id: segment.sessionId,
       message_id: reference
@@ -55,29 +55,29 @@ function resolveAssistantMessageId(metadataStore: MetadataStore, scope: SessionS
 }
 
 /** Update one vote inside the workspace configuration transaction. */
-export function setMessageFeedback(
+export async function setMessageFeedback(
   metadataStore: MetadataStore,
   scope: SessionScope,
   messageReference: string,
   vote: MessageVote | null
-): MessageFeedback | { messageId: string; vote: null } | undefined {
-  if (!metadataStore.sessions.find({ user_id: scope.userId, session_id: scope.sessionId })) return;
-  const messageId = resolveAssistantMessageId(metadataStore, scope, messageReference);
+): Promise<MessageFeedback | { messageId: string; vote: null } | undefined> {
+  if (!await metadataStore.sessions.find({ user_id: scope.userId, session_id: scope.sessionId })) return;
+  const messageId = await resolveAssistantMessageId(metadataStore, scope, messageReference);
   if (!messageId) return;
   const resource = feedbackResource(scope);
-  const feedback = listMessageFeedback(metadataStore, scope);
+  const feedback = await listMessageFeedback(metadataStore, scope);
   const previous = feedback.find((entry) => entry.messageId === messageId);
   if (previous?.vote === vote) return previous;
   if (!previous && vote === null) return { messageId, vote };
 
   const remaining = feedback.filter((entry) => entry.messageId !== messageId);
   if (vote === null) {
-    if (remaining.length === 0) metadataStore.configResources.delete(resource);
-    else metadataStore.configResources.upsert({ ...resource, name: "Conversation feedback", payload: { feedback: remaining } });
+    if (remaining.length === 0) await metadataStore.configResources.delete(resource);
+    else await metadataStore.configResources.upsert({ ...resource, name: "Conversation feedback", payload: { feedback: remaining } });
     return { messageId, vote };
   }
 
   const updated = { messageId, vote, updatedAt: new Date().toISOString() };
-  metadataStore.configResources.upsert({ ...resource, name: "Conversation feedback", payload: { feedback: [...remaining, updated] } });
+  await metadataStore.configResources.upsert({ ...resource, name: "Conversation feedback", payload: { feedback: [...remaining, updated] } });
   return updated;
 }

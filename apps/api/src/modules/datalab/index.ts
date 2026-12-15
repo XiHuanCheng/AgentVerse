@@ -24,12 +24,12 @@ type Services = Pick<Parameters<typeof advancePlatformOps>[0], "transaction" | "
   readBody: ReadBody;
 };
 
-export function dataLabHistory(context: Workspace, kind: "general" | "datalab", ids: string[]) {
+export async function dataLabHistory(context: Workspace, kind: "general" | "datalab", ids: string[]) {
   const { metadataStore, userId, workspaceId } = context;
-  const reviews = new Set(kind === "general" ? [] : metadataStore.configResources.list({
+  const reviews = new Set(kind === "general" ? [] : (await metadataStore.configResources.list({
     kind: SHOP_REVIEW_DEMO_KIND, user_id: userId, workspace_id: workspaceId
-  }).map(({ id }) => id));
-  const ops = getPlatformOpsIndex(metadataStore, context, ids);
+  })).map(({ id }) => id));
+  const ops = await getPlatformOpsIndex(metadataStore, context, ids);
   return {
     visible: (id: string) => ops.get(id) !== "other",
     template(id: string) {
@@ -46,7 +46,7 @@ function isDataLabDemo(action?: string): action is "shop-review-demo" | "platfor
 
 // Session records are user-scoped. Run the workspace check even on shared
 // session routes (rename, feedback, export, deletion) before dispatching them.
-export function dataLabSessionRoute(
+export async function dataLabSessionRoute(
   request: IncomingMessage,
   context: Workspace,
   segments: string[],
@@ -55,13 +55,13 @@ export function dataLabSessionRoute(
   const [sessionId, action] = segments;
   if (!sessionId) return;
   const { metadataStore, userId } = context;
-  const owner = getPlatformOpsIndex(metadataStore, context, [sessionId]).get(sessionId);
+  const owner = (await getPlatformOpsIndex(metadataStore, context, [sessionId])).get(sessionId);
   if (owner === "other") return fail(404, "RESOURCE_NOT_FOUND", "Session not found.");
   if (!isDataLabDemo(action) && action !== "shop-review" && action !== "mock-operations") return;
   if (owner && action !== "platform-ops-demo") {
     return fail(409, "CONFLICT", "请在普通数据任务中使用此功能。");
   }
-  const existing = metadataStore.sessions.find({ user_id: userId, session_id: sessionId });
+  const existing = await metadataStore.sessions.find({ user_id: userId, session_id: sessionId });
   if ((existing?.session_kind ?? newSessionKind(sessionId, undefined)) === "general") {
     return fail(409, "CONFLICT", "Open a DataLab session to use this workflow.");
   }
@@ -85,7 +85,7 @@ function demoError(error: unknown): ConfigApiResponse {
 export async function platformOpsQuery(request: IncomingMessage, context: Workspace, read: ReadBody) {
   if (request.method !== "POST") return methodNotAllowed();
   try {
-    return ok(queryPlatformOps(context.metadataStore, context, await read(request)));
+    return ok(await queryPlatformOps(context.metadataStore, context, await read(request)));
   } catch (error) {
     return demoError(error);
   }
@@ -103,7 +103,7 @@ async function dataLabDemo(
   const ops = action === "platform-ops-demo";
   try {
     if (request.method === "GET") {
-      return ok({ state: ops ? getPlatformOps(metadata, scope) : getShopReviewDemo(metadata, scope) });
+      return ok({ state: ops ? await getPlatformOps(metadata, scope) : await getShopReviewDemo(metadata, scope) });
     }
     if (request.method !== "POST") return methodNotAllowed();
     const body = await readBody(request);

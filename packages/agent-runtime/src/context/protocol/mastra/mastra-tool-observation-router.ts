@@ -24,17 +24,17 @@ export class MastraToolObservationRouter {
   constructor(private readonly options: MastraToolObservationRouterOptions) {}
 
   /** Route completed Mastra tool observations through their registered adapters. */
-  governMessages(messages: MastraDBMessage[]): MastraDBMessage[] {
-    return filterModelVisibleMastraMessages(messages).map((message) => ({
-      ...message,
-      content: {
-        ...message.content,
-        parts: message.content.parts.map((part) => this.governPart(part))
-      }
-    })) as MastraDBMessage[];
+  async governMessages(messages: MastraDBMessage[]): Promise<MastraDBMessage[]> {
+    const governed: MastraDBMessage[] = [];
+    for (const message of filterModelVisibleMastraMessages(messages)) {
+      const parts = [];
+      for (const part of message.content.parts) parts.push(await this.governPart(part));
+      governed.push({ ...message, content: { ...message.content, parts } } as MastraDBMessage);
+    }
+    return governed;
   }
 
-  private governPart(part: unknown): unknown {
+  private async governPart(part: unknown): Promise<unknown> {
     const observation = extractToolObservation(part);
     if (!observation || this.options.dispatcher.isGoverned(observation.rawResult)) {
       return part;
@@ -56,17 +56,17 @@ export class MastraToolObservationRouter {
       }
       const fallback = createFallbackResult(observation.rawResult);
       this.governedResults.set(observation.key, fallback);
-      this.emitMissingAdapter(observation.toolName);
+      await this.emitMissingAdapter(observation.toolName);
       return observation.replaceResult(fallback);
     }
   }
 
-  private emitMissingAdapter(toolName: string): void {
+  private async emitMissingAdapter(toolName: string): Promise<void> {
     if (this.missingAdapters.has(toolName)) {
       return;
     }
     this.missingAdapters.add(toolName);
-    this.options.eventSink.emitContextEvent("context.adapter-missing", { tool_name: toolName });
+    await this.options.eventSink.emitContextEvent("context.adapter-missing", { tool_name: toolName });
   }
 }
 

@@ -26,7 +26,7 @@ process.env.EMBEDDING_API_KEY = "";
 process.env.MASTRA_STORAGE_PATH = join(root, "mastra.sqlite");
 process.env.STORAGE_ROOT_DIR = root;
 
-const metadataStore = createMetadataStore({
+const metadataStore = await createMetadataStore({
   database_path: join(root, "metadata.sqlite"),
   secret_master_key: "tui-share-secret-master-key",
 });

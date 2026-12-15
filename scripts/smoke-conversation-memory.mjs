@@ -1,5 +1,7 @@
 import { EventType } from "@ag-ui/core";
-import { rmSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   ConversationMemoryService,
@@ -15,11 +17,12 @@ import {
 import { createMetadataStore } from "../packages/metadata/dist/index.js";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
-const databasePath = `storage/metadata/conversation-memory-smoke-${Date.now()}.sqlite`;
-const memoryDatabasePath = `storage/metadata/conversation-memory-shadow-${Date.now()}.sqlite`;
-const consumingMemoryDatabasePath = `storage/metadata/conversation-memory-consuming-${Date.now()}.sqlite`;
-const store = createMetadataStore({ database_path: databasePath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const root = await mkdtemp(join(tmpdir(), "agentverse-memory-"));
+const databasePath = join(root, "metadata.sqlite");
+const memoryDatabasePath = join(root, "shadow.sqlite");
+const consumingMemoryDatabasePath = join(root, "consuming.sqlite");
+const store = await createMetadataStore({ database_path: databasePath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -45,8 +48,8 @@ try {
     context: []
   };
 
-  store.sessions.create({ user_id: userId, id: sessionId, title: "conversation memory smoke" });
-  store.runs.create({
+  await store.sessions.create({ user_id: userId, id: sessionId, title: "conversation memory smoke" });
+  await store.runs.create({
     user_id: userId,
     id: firstRunId,
     session_id: sessionId,
@@ -60,7 +63,7 @@ try {
     userId
   });
 
-  firstService.persistCurrentUserMessage({
+  await firstService.persistCurrentUserMessage({
     currentUserText: "分析 orders 表",
     runId: firstRunId,
     runInput: firstRunInput
@@ -87,12 +90,12 @@ try {
   // Isolated session so reasoning fold checks do not pollute the main history assertions.
   const reasoningSessionId = "conversation-memory-reasoning-session";
   const reasoningRunId = "conversation-memory-run-reasoning";
-  store.sessions.create({
+  await store.sessions.create({
     user_id: userId,
     id: reasoningSessionId,
     title: "conversation memory reasoning smoke"
   });
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: reasoningRunId,
     session_id: reasoningSessionId,
@@ -151,7 +154,7 @@ try {
   }
   const reasoningHistory = buildConversationMemoryMessages({
     currentUserText: "继续",
-    history: store.conversationMessages.listRecent({
+    history: await store.conversationMessages.listRecent({
       user_id: userId,
       session_id: reasoningSessionId,
       exclude_run_id: "conversation-memory-run-reasoning-next",
@@ -176,12 +179,12 @@ try {
   // Tool-only parents (write_file / edit_file style) must persist by message_id.
   const toolParentSessionId = "conversation-memory-tool-parent-session";
   const toolParentRunId = "conversation-memory-run-tool-parent";
-  store.sessions.create({
+  await store.sessions.create({
     user_id: userId,
     id: toolParentSessionId,
     title: "conversation memory tool-parent smoke"
   });
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: toolParentRunId,
     session_id: toolParentSessionId,
@@ -194,7 +197,7 @@ try {
     sessionId: toolParentSessionId,
     userId
   });
-  toolParentService.persistCurrentUserMessage({
+  await toolParentService.persistCurrentUserMessage({
     currentUserText: "写报告并发布",
     runId: toolParentRunId,
     runInput: {
@@ -256,7 +259,7 @@ try {
   }
   const toolParentHistory = buildConversationMemoryMessages({
     currentUserText: "继续",
-    history: store.conversationMessages.listRecent({
+    history: await store.conversationMessages.listRecent({
       user_id: userId,
       session_id: toolParentSessionId,
       exclude_run_id: "conversation-memory-run-tool-parent-next",
@@ -283,12 +286,12 @@ try {
     throw new Error("Text assistant rows after tool parents must remain in model history");
   }
   const persistedMessageIds = new Set(
-    store.conversationMessages
+    (await store.conversationMessages
       .listRecent({
         user_id: userId,
         session_id: toolParentSessionId,
         limit: 24
-      })
+      }))
       .map((record) => record.message_id)
       .filter(Boolean)
   );
@@ -298,7 +301,7 @@ try {
     }
   }
 
-  store.runEvents.append({
+  await store.runEvents.append({
     user_id: userId,
     session_id: sessionId,
     run_id: firstRunId,
@@ -310,7 +313,7 @@ try {
       args: { datasourceId: "orders-demo" }
     }
   });
-  store.runEvents.append({
+  await store.runEvents.append({
     user_id: userId,
     session_id: sessionId,
     run_id: firstRunId,
@@ -326,7 +329,7 @@ try {
       }
     }
   });
-  store.runEvents.append({
+  await store.runEvents.append({
     user_id: userId,
     session_id: sessionId,
     run_id: firstRunId,
@@ -342,7 +345,7 @@ try {
     sessionId,
     userId
   });
-  const resumeAfterCanceledRun = checkpointService.buildRunMessages({
+  const resumeAfterCanceledRun = (await checkpointService.buildRunMessages({
     currentUserText: "继续，不要重复查看结构",
     runId: "conversation-memory-run-after-cancel",
     runInput: {
@@ -352,7 +355,7 @@ try {
       tools: [],
       context: []
     }
-  }).messages;
+  })).messages;
   if (resumeAfterCanceledRun.some((message) => String(message.content).includes("<tool_checkpoint"))) {
     throw new Error("Expected next-run memory to keep prior tool checkpoints out of model-visible text");
   }
@@ -366,7 +369,7 @@ try {
     "用户在分析 orders 表。",
     "已确认 orders 表可按 category 汇总，并计划继续分析 GMV。"
   ].join("");
-  const summary = store.conversationSummaries.create({
+  const summary = await store.conversationSummaries.create({
     user_id: userId,
     session_id: sessionId,
     id: "summary-1",
@@ -377,8 +380,8 @@ try {
   });
   assertEqual(summary.to_position, 2, "Expected summary to cover the first two messages");
 
-  store.runs.updateStatus({ user_id: userId, run_id: firstRunId, status: "completed" });
-  store.runs.create({
+  await store.runs.updateStatus({ user_id: userId, run_id: firstRunId, status: "completed" });
+  await store.runs.create({
     user_id: userId,
     id: secondRunId,
     session_id: sessionId,
@@ -404,7 +407,7 @@ try {
     summaryRepository: store.conversationSummaries,
     userId
   });
-  const authoritative = secondService.buildRunMessages({
+  const authoritative = await secondService.buildRunMessages({
     currentUserText: "继续分析 GMV",
     runId: secondRunId,
     runInput: secondRunInput
@@ -422,7 +425,7 @@ try {
   }
   const compatibilityMessages = buildConversationMemoryMessages({
     currentUserText: "继续分析 GMV",
-    history: store.conversationMessages.listRecent({
+    history: await store.conversationMessages.listRecent({
       user_id: userId,
       session_id: sessionId,
       exclude_run_id: secondRunId,
@@ -433,7 +436,7 @@ try {
   });
   assertEqual(compatibilityMessages.length, 3, "Expected compatibility helper to preserve message assembly");
 
-  persistCurrentUserMessage({
+  await persistCurrentUserMessage({
     currentUserText: "继续分析 GMV",
     repository: store.conversationMessages,
     runId: secondRunId,
@@ -441,7 +444,7 @@ try {
     sessionId,
     userId
   });
-  persistCurrentUserMessage({
+  await persistCurrentUserMessage({
     currentUserText: "继续分析 GMV",
     repository: store.conversationMessages,
     runId: secondRunId,
@@ -449,7 +452,7 @@ try {
     sessionId,
     userId
   });
-  const allMessages = store.conversationMessages.listRecent({ user_id: userId, session_id: sessionId, limit: 20 });
+  const allMessages = await store.conversationMessages.listRecent({ user_id: userId, session_id: sessionId, limit: 20 });
   const secondUserMessages = allMessages.filter((message) => message.run_id === secondRunId && message.role === "user");
   assertEqual(secondUserMessages.length, 1, "Expected duplicate current user writes to be idempotent");
 
@@ -461,7 +464,7 @@ try {
     tools: [],
     context: []
   };
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: thirdRunId,
     session_id: sessionId,
@@ -479,7 +482,7 @@ try {
     summaryRepository: store.conversationSummaries,
     userId
   });
-  thirdService.persistCurrentUserMessage({
+  await thirdService.persistCurrentUserMessage({
     currentUserText: "补充分析 refund rate",
     runId: thirdRunId,
     runInput: thirdRunInput
@@ -492,12 +495,12 @@ try {
     delta: "已将 refund rate 作为后续分析指标。"
   });
   await thirdObserver.flushCompleted();
-  const automaticSummary = store.conversationSummaries.latest({ user_id: userId, session_id: sessionId });
+  const automaticSummary = await store.conversationSummaries.latest({ user_id: userId, session_id: sessionId });
   assertEqual(automaticSummary?.to_position, 4, "Expected automatic summary to advance summarized range");
   if (!automaticSummary?.summary_text.includes("Previous summary")) {
     throw new Error("Expected automatic summary to retain previous summary text");
   }
-  const afterAutoSummary = thirdService.buildRunMessages({
+  const afterAutoSummary = (await thirdService.buildRunMessages({
     currentUserText: "下一步给出结论",
     runId: "conversation-memory-run-4",
     runInput: {
@@ -507,7 +510,7 @@ try {
       tools: [],
       context: []
     }
-  }).messages;
+  })).messages;
   assertEqual(afterAutoSummary[0].id, `memory-summary:${automaticSummary?.id}`, "Expected latest summary first");
   const rawSummarizedIds = new Set([
     `memory:${secondRunId}:user`,
@@ -518,7 +521,7 @@ try {
   }
 
   const llmSummaryRunId = "conversation-memory-run-llm-summary";
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: llmSummaryRunId,
     session_id: sessionId,
@@ -541,7 +544,7 @@ try {
     summaryRepository: store.conversationSummaries,
     userId
   });
-  customSummaryService.persistCurrentUserMessage({
+  await customSummaryService.persistCurrentUserMessage({
     currentUserText: "继续压缩记忆",
     runId: llmSummaryRunId,
     runInput: {
@@ -560,7 +563,7 @@ try {
     delta: "已更新记忆压缩结果。"
   });
   await customSummaryObserver.flushCompleted();
-  const customSummary = store.conversationSummaries.latest({ user_id: userId, session_id: sessionId });
+  const customSummary = await store.conversationSummaries.latest({ user_id: userId, session_id: sessionId });
   if (!customSummary?.summary_text.startsWith("LLM summary:")) {
     throw new Error("Expected custom summarizer output to be persisted");
   }
@@ -575,7 +578,7 @@ try {
   if (!mirroredWorkingMemory.includes(`to_position: ${customSummary.to_position}`)) {
     throw new Error("Expected mirrored WorkingMemory to retain summary range metadata");
   }
-  const shadowModeMessages = customSummaryService.buildRunMessages({
+  const shadowModeMessages = (await customSummaryService.buildRunMessages({
     currentUserText: "验证 shadow memory 不注入 prompt",
     runId: "conversation-memory-shadow-read",
     runInput: {
@@ -585,7 +588,7 @@ try {
       tools: [],
       context: []
     }
-  }).messages;
+  })).messages;
   assertEqual(
     shadowModeMessages[0].id,
     `memory-summary:${customSummary.id}`,
@@ -601,7 +604,7 @@ try {
   });
   const synced = await workingMemoryModeService.syncLatestSummaryToMemory();
   assertEqual(synced, true, "Expected latest metadata summary to sync into Mastra WorkingMemory before prompt build");
-  const workingMemoryModeMessages = workingMemoryModeService.buildRunMessages({
+  const workingMemoryModeMessages = (await workingMemoryModeService.buildRunMessages({
     currentUserText: "验证 working memory 只读消费",
     runId: "conversation-memory-working-read",
     runInput: {
@@ -611,7 +614,7 @@ try {
       tools: [],
       context: []
     }
-  }).messages;
+  })).messages;
   if (workingMemoryModeMessages.some((message) => message.id.startsWith("memory-summary:"))) {
     throw new Error("Expected WorkingMemory mode to omit duplicate metadata summary messages");
   }
@@ -668,9 +671,8 @@ try {
 } finally {
   await memoryRuntime?.close();
   await consumingMemoryRuntime?.close();
-  store.close();
-  rmSync(memoryDatabasePath, { force: true });
-  rmSync(consumingMemoryDatabasePath, { force: true });
+  await store.close();
+  await rm(root, { force: true, recursive: true, maxRetries: 6 });
 }
 
 function assertEqual(actual, expected, message) {

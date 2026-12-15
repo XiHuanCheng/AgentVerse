@@ -39,9 +39,9 @@ export async function runXhsAssistance(
     return failure(400, "BAD_REQUEST", "Choose one rewrite variable.");
   }
 
-  const saved = context.metadataStore.configResources.find({
+  const saved = (await context.metadataStore.configResources.find({
     id: "state", kind: "xhs-workbench", user_id: context.userId, workspace_id: context.workspaceId
-  })?.payload;
+  }))?.payload;
   const sample = objects(saved?.samples).find((item) => item.id === input.sampleId);
   const product = objects(saved?.products).find((item) => item.id === sample?.productId);
   if (!sample || !product) return failure(404, "RESOURCE_NOT_FOUND", "Workbench sample or product was not found.");

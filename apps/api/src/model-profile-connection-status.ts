@@ -94,19 +94,19 @@ export const serverDefaultConnectionStatus = (input: {
   return "connected";
 };
 
-export const ensureServerDefaultModelProfile = (
+export const ensureServerDefaultModelProfile = async (
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string,
   env: Record<string, string | undefined> = process.env,
-): void => {
+): Promise<void> => {
   const scope = { id: "server-default", kind: "model-profile" as const, user_id: userId, workspace_id: workspaceId };
-  const current = metadataStore.configResources.find(scope);
+  const current = await metadataStore.configResources.find(scope);
   if (current && !current.builtin) return;
 
   const model = env.LLM_MODEL?.trim();
   if (!model || !isServerLlmEnvConfigured(env)) {
-    if (current) metadataStore.configResources.delete(scope);
+    if (current) await metadataStore.configResources.delete(scope);
     return;
   }
 
@@ -118,7 +118,7 @@ export const ensureServerDefaultModelProfile = (
   });
   if (current?.name === name && current.payload.modelName === model && current.status === status) return;
 
-  metadataStore.configResources.upsert({
+  await metadataStore.configResources.upsert({
     ...scope,
     name,
     description: current?.description ?? "Uses the server LLM environment variables.",

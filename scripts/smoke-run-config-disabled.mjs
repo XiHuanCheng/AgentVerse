@@ -14,15 +14,15 @@ import { resolveRunConfig } from "../apps/api/dist/run-config-resolver.js";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "r020-"));
-const store = createMetadataStore({ database_path: join(root, "m.sqlite") });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: join(root, "m.sqlite") });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
 
 try {
   // Seed one enabled KB and one default_enabled=false KB.
-  store.configResources.upsert({
+  await store.configResources.upsert({
     id: "kb-enabled",
     workspace_id: workspaceId,
     user_id: userId,
@@ -32,7 +32,7 @@ try {
     default_enabled: true,
     status: "ready"
   });
-  store.configResources.upsert({
+  await store.configResources.upsert({
     id: "kb-disabled",
     workspace_id: workspaceId,
     user_id: userId,
@@ -43,7 +43,7 @@ try {
     status: "ready"
   });
   // Seed a ready datasource so validation passes.
-  store.dataSources.create({
+  await store.dataSources.create({
     id: "ds-1",
     user_id: userId,
     name: "ds",
@@ -54,7 +54,7 @@ try {
   });
 
   // Run config sends BOTH kbs in enabledKnowledgeIds (session default-all-enabled style).
-  const resolved = resolveRunConfig({
+  const resolved = await resolveRunConfig({
     defaultDatasourceId: "ds-1",
     metadataStore: store,
     userId,
@@ -86,6 +86,6 @@ try {
 
   console.log("R-020 smoke OK: default_enabled=false KB dropped + reported as disabled_by_policy, run continues");
 } finally {
-  store.close();
+  await store.close();
   rmSync(root, { force: true, recursive: true });
 }

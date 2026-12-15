@@ -1,6 +1,6 @@
 import type { Client } from "pg";
 import { posterSchema } from "./poster-schema.js";
-import { createMetadataStore } from "./index.js";
+import { openSqliteSnapshot } from "./index.js";
 
 export function schemaName(value = "av_core") {
   if (!/^av_[a-z0-9_]{1,55}$/.test(value)) throw new Error("Invalid AgentVerse schema name");
@@ -10,9 +10,9 @@ export function schemaName(value = "av_core") {
 // The empty, fully migrated SQLite catalog is the baseline for both backends.
 // No DDL or SQL from a user's source database is ever executed on PostgreSQL.
 export function baseline() {
-  const reference = createMetadataStore({ database_path: ":memory:" });
+  const reference = openSqliteSnapshot(":memory:");
   try {
-    const objects = reference.db
+    const objects = reference
       .prepare(
         `
       SELECT name, type, sql FROM sqlite_master
@@ -61,8 +61,9 @@ export function baseline() {
     `);
     tables.add("knowledge_documents");
     tables.add("knowledge_chunks");
+    tables.add("knowledge_embeddings");
     statements.push(posterSchema);
-    const migrations = reference.db
+    const migrations = reference
       .prepare("SELECT id,description,applied_at FROM schema_migrations ORDER BY id")
       .all();
     return { tables, ddl: statements.join(";\n"), migrations };
@@ -73,7 +74,7 @@ export function baseline() {
 
 // Caller owns the transaction. Concurrent bootstraps serialize before discovering
 // the schema. Never mark an older installation current just because it exists.
-export async function installPostgres(client: Client, schema: string, fresh = false) {
+export async function installPostgres(client: Pick<Client, "query">, schema: string, fresh = false) {
   const name = schemaName(schema);
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [name]);
   const exists = (await client.query("SELECT 1 FROM pg_namespace WHERE nspname=$1", [name])).rowCount;
@@ -96,6 +97,19 @@ export async function installPostgres(client: Client, schema: string, fresh = fa
     if (JSON.stringify(current.map((r) => r.id)) !== JSON.stringify(spec.migrations.map((r) => r.id))) {
       throw new Error("Metadata schema version mismatch. Restore or migrate before starting.");
     }
+  }
+  // Early installations did not have the embeddings table. The schema lock above
+  // also protects upgrades during concurrent API starts.
+  const embeddings = exists && (await client.query("SELECT to_regclass('knowledge_embeddings') AS name")).rows[0].name;
+  if (!embeddings) {
+    await client.query(`
+      CREATE TABLE knowledge_embeddings (
+        chunk_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+        collection_id TEXT NOT NULL, document_id TEXT NOT NULL, filename TEXT NOT NULL,
+        content TEXT NOT NULL, vector_json TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_knowledge_embeddings_scope ON knowledge_embeddings(user_id, collection_id)
+    `);
   }
   return spec.tables;
 }

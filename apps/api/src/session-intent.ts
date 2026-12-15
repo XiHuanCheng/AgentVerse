@@ -15,21 +15,21 @@ export type SessionIntentRouteResult = {
 };
 
 /** Resolve the session's governing intent (following branch lineage) for routing. */
-export const resolveSessionIntentForRun = (input: {
+export const resolveSessionIntentForRun = async (input: {
   metadataStore: MetadataStore;
   userId: string;
   sessionId: string;
   runId?: string;
-}): SessionIntent | undefined => {
+}): Promise<SessionIntent | undefined> => {
   const repository = input.metadataStore.sessionIntents;
   const binding = input.runId
-    ? repository.findRunBinding({ user_id: input.userId, run_id: input.runId })
+    ? await repository.findRunBinding({ user_id: input.userId, run_id: input.runId })
     : undefined;
   const record = binding
     ? binding.active_revision_id
-      ? repository.findRevision({ user_id: input.userId, revision_id: binding.active_revision_id })
+      ? await repository.findRevision({ user_id: input.userId, revision_id: binding.active_revision_id })
       : undefined
-    : repository.resolveForSession({
+    : await repository.resolveForSession({
         user_id: input.userId,
         session_id: input.sessionId
       });
@@ -51,7 +51,7 @@ const INTENT_TEXT_MAX_CHARS = 2000;
  * task relationship. Continue/side-chat preserve the task; refine/replace create an
  * immutable revision before model execution begins.
  */
-export const commitSessionIntentFromRoute = (input: {
+export const commitSessionIntentFromRoute = async (input: {
   metadataStore: MetadataStore;
   userId: string;
   sessionId: string;
@@ -59,21 +59,16 @@ export const commitSessionIntentFromRoute = (input: {
   userInput: string;
   expectedBaseRevisionId?: string;
   route: SessionIntentRouteResult;
-}): SessionIntent | undefined => {
-  input.metadataStore.db.exec("BEGIN IMMEDIATE");
-  try {
-    const active = commitSessionIntentFromRouteWithinTransaction(input);
-    input.metadataStore.db.exec("COMMIT");
+}): Promise<SessionIntent | undefined> => {
+  return input.metadataStore.db.transaction(async () => {
+    const active = await commitSessionIntentFromRouteWithinTransaction(input);
     return active;
-  } catch (error) {
-    input.metadataStore.db.exec("ROLLBACK");
-    throw error;
-  }
+  });
 };
 
 /** Same operation as commitSessionIntentFromRoute, for callers that already own
  * the metadata transaction (notably initial protocol-state creation). */
-export const commitSessionIntentFromRouteWithinTransaction = (input: {
+export const commitSessionIntentFromRouteWithinTransaction = async (input: {
   metadataStore: MetadataStore;
   userId: string;
   sessionId: string;
@@ -81,21 +76,21 @@ export const commitSessionIntentFromRouteWithinTransaction = (input: {
   userInput: string;
   expectedBaseRevisionId?: string;
   route: SessionIntentRouteResult;
-}): SessionIntent | undefined => {
+}): Promise<SessionIntent | undefined> => {
   const repository = input.metadataStore.sessionIntents;
-  const existingBinding = repository.findRunBinding({ user_id: input.userId, run_id: input.runId });
+  const existingBinding = await repository.findRunBinding({ user_id: input.userId, run_id: input.runId });
   const base = existingBinding
     ? existingBinding.active_revision_id
-      ? repository.findRevision({ user_id: input.userId, revision_id: existingBinding.active_revision_id })
+      ? await repository.findRevision({ user_id: input.userId, revision_id: existingBinding.active_revision_id })
       : undefined
-    : repository.resolveForSession({ user_id: input.userId, session_id: input.sessionId });
+    : await repository.resolveForSession({ user_id: input.userId, session_id: input.sessionId });
   if (base?.id !== input.expectedBaseRevisionId) {
     throw new Error(`SESSION_INTENT_REVISION_CONFLICT:${input.sessionId}`);
   }
   if (existingBinding && input.route.reasonCodes.includes("PROTOCOL_SEGMENT_RESTORED")) {
     return toSessionIntent(base);
   }
-  const ownHeadRevisionId = repository.findHeadRevisionId({ user_id: input.userId, session_id: input.sessionId });
+  const ownHeadRevisionId = await repository.findHeadRevisionId({ user_id: input.userId, session_id: input.sessionId });
   const normalizedRelation = input.route.taskRelation === "refine" && !base
     ? "replace"
     : input.route.taskRelation;
@@ -112,7 +107,7 @@ export const commitSessionIntentFromRouteWithinTransaction = (input: {
         : normalizedRelation === "continue" && base
           ? base.intent_text
           : currentText.slice(0, INTENT_TEXT_MAX_CHARS);
-      active = repository.commitWithinTransaction({
+      active = await repository.commitWithinTransaction({
         user_id: input.userId,
         session_id: input.sessionId,
         ...(ownHeadRevisionId ? { expected_head_revision_id: ownHeadRevisionId } : {}),
@@ -128,7 +123,7 @@ export const commitSessionIntentFromRouteWithinTransaction = (input: {
       });
     }
   }
-  repository.bindRun({
+  await repository.bindRun({
     user_id: input.userId,
     run_id: input.runId,
     session_id: input.sessionId,
@@ -141,7 +136,7 @@ export const commitSessionIntentFromRouteWithinTransaction = (input: {
 
 /** Parse the authoritative resolved-route event and commit its intent while the
  * caller's initial protocol-state transaction is still open. */
-export const commitSessionIntentFromProtocolStartWithinTransaction = (input: {
+export const commitSessionIntentFromProtocolStartWithinTransaction = async (input: {
   metadataStore: MetadataStore;
   userId: string;
   sessionId: string;
@@ -150,7 +145,7 @@ export const commitSessionIntentFromProtocolStartWithinTransaction = (input: {
   expectedBaseRevisionId?: string;
   state: ProtocolRunState;
   events: ProtocolEvent[];
-}): SessionIntent | undefined => {
+}): Promise<SessionIntent | undefined> => {
   const routeEvent = input.events.find((event) => event.type === "protocol.route.resolved");
   const payload = routeEvent?.payload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -162,7 +157,7 @@ export const commitSessionIntentFromProtocolStartWithinTransaction = (input: {
     && taskRelation !== "replace" && taskRelation !== "side-chat") {
     throw new Error("PROTOCOL_ROUTE_TASK_RELATION_INVALID");
   }
-  return commitSessionIntentFromRouteWithinTransaction({
+  return await commitSessionIntentFromRouteWithinTransaction({
     metadataStore: input.metadataStore,
     userId: input.userId,
     sessionId: input.sessionId,
@@ -183,7 +178,7 @@ export const commitSessionIntentFromProtocolStartWithinTransaction = (input: {
 };
 
 const toSessionIntent = (
-  record: ReturnType<MetadataStore["sessionIntents"]["findRevision"]>
+  record: Awaited<ReturnType<MetadataStore["sessionIntents"]["findRevision"]>>
 ): SessionIntent | undefined => record
   ? {
       intentId: record.intent_id,

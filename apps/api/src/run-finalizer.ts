@@ -13,14 +13,14 @@ export { createRunStatusDelta, type RunStatus } from "./run-lifecycle.js";
 
 type RunFinalizerInput = {
   destroyWorkspace(): Promise<void>;
-  emit(event: BaseEvent): void;
+  emit(event: BaseEvent): void | Promise<void>;
   fileAssetService: FileAssetService;
-  flushCompletedMemory(input: { emit(event: BaseEvent): void; signal: AbortSignal }): Promise<void>;
-  flushDraftsMemory?(): void;
+  flushCompletedMemory(input: { emit(event: BaseEvent): void | Promise<void>; signal: AbortSignal }): Promise<void>;
+  flushDraftsMemory?(): void | Promise<void>;
   memoryExtractionTimeoutMs: number;
   execution: RunLifecycle;
-  deliverCommitted(envelope: RunEventEnvelope): void;
-  flushPendingResults(): void;
+  deliverCommitted(envelope: RunEventEnvelope): void | Promise<void>;
+  flushPendingResults(): void | Promise<void>;
   runId: string;
   /** Per-session directory; agent outputs here are synced to session-scoped file_asset_refs. */
   sessionDir: string;
@@ -37,26 +37,26 @@ export class RunFinalizer {
     this.input = input;
   }
 
-  suspend(prepare: () => BaseEvent[]): boolean {
-    this.input.flushDraftsMemory?.();
-    const events = this.input.execution.transition({ status: "suspended", prepare });
-    events.forEach(this.input.deliverCommitted);
+  async suspend(prepare: () => BaseEvent[] | Promise<BaseEvent[]>): Promise<boolean> {
+    await this.input.flushDraftsMemory?.();
+    const events = await this.input.execution.transition({ status: "suspended", prepare });
+    for (const entry of events) await this.input.deliverCommitted(entry);
     return events.length > 0;
   }
 
   async cancelRun(input: { reason?: string | undefined; terminalEvent?: BaseEvent }): Promise<void> {
     // A remote controller may have already committed the cancellation with its events.
-    const current = this.input.execution.isCurrent();
-    if (current) this.input.flushPendingResults();
-    const events = current ? this.input.execution.transition({
+    const current = await this.input.execution.isCurrent();
+    if (current) await this.input.flushPendingResults();
+    const events = current ? await this.input.execution.transition({
       status: "canceled", errorMessage: input.reason,
       ...(input.terminalEvent ? { terminalEvent: input.terminalEvent } : {})
     }) : [];
-    const cancellation = events.length ? events : this.input.execution.cancellationEvents();
+    const cancellation = events.length ? events : await this.input.execution.cancellationEvents();
     try {
       if (cancellation.length) {
-        this.input.flushDraftsMemory?.();
-        cancellation.forEach(this.input.deliverCommitted);
+        await this.input.flushDraftsMemory?.();
+        for (const entry of cancellation) await this.input.deliverCommitted(entry);
         await this.syncSessionOutputs().catch(() => undefined);
       }
     } finally {
@@ -75,15 +75,15 @@ export class RunFinalizer {
     if (input.terminalDecision.status === "failed") {
       throw new Error("PROTOCOL_FAILED_DECISION_REQUIRES_FAIL_FINALIZATION");
     }
-    if (!this.input.execution.isCurrent()) return this.cancelRun({});
+    if (!await this.input.execution.isCurrent()) return this.cancelRun({});
     if (input.goalRuntime) {
-      this.input.emit(createCustomEvent("goal.updated", {
+      await this.input.emit(createCustomEvent("goal.updated", {
         goal: await input.goalRuntime.getSnapshot(),
         source: "mastra-native-goal"
       }));
     }
     await this.flushCompletedMemoryWithTimeout();
-    if (!this.input.execution.isCurrent()) return this.cancelRun({});
+    if (!await this.input.execution.isCurrent()) return this.cancelRun({});
     // Sync durable agent outputs (write_file / execute_command / edit_file / mkdir, etc.)
     // into the asset store so they get a file_id and become @-referenceable / restorable.
     // Scans the per-session directory and registers session-scoped refs (session_id set)
@@ -91,25 +91,25 @@ export class RunFinalizer {
     // workspace root is NOT scanned here — promoted files already have workspace refs.
     // Best-effort: never blocks run completion on failure.
     await this.syncSessionOutputs().catch(() => undefined);
-    this.input.flushPendingResults();
-    const events = this.input.execution.transition({ status: "completed", terminalEvent: input.terminalEvent });
+    await this.input.flushPendingResults();
+    const events = await this.input.execution.transition({ status: "completed", terminalEvent: input.terminalEvent });
     try {
-      (events.length ? events : this.input.execution.cancellationEvents()).forEach(this.input.deliverCommitted);
+      for (const entry of (events.length ? events : await this.input.execution.cancellationEvents())) await this.input.deliverCommitted(entry);
     } finally {
       await this.input.destroyWorkspace().catch(() => undefined);
     }
   }
 
-  fail(input: { errorMessage: string; terminalEvent: BaseEvent }): void {
-    this.input.flushPendingResults();
-    const events = this.input.execution.transition({
+  async fail(input: { errorMessage: string; terminalEvent: BaseEvent }): Promise<void> {
+    await this.input.flushPendingResults();
+    const events = await this.input.execution.transition({
       status: "failed", errorMessage: input.errorMessage, terminalEvent: input.terminalEvent
     });
     try {
-      if (events.length) this.input.flushDraftsMemory?.();
-      (events.length ? events : this.input.execution.cancellationEvents()).forEach(this.input.deliverCommitted);
+      if (events.length) await this.input.flushDraftsMemory?.();
+      for (const entry of (events.length ? events : await this.input.execution.cancellationEvents())) await this.input.deliverCommitted(entry);
     } finally {
-      void this.input.destroyWorkspace().catch(() => undefined);
+      await this.input.destroyWorkspace().catch(() => undefined);
     }
   }
 
@@ -150,7 +150,7 @@ export class RunFinalizer {
     for (const file of walk(sessionDir)) {
       const rel = relative(sessionDir, file).split(sep).join("/");
       try {
-        this.input.fileAssetService.syncWorkspaceFile({
+        await this.input.fileAssetService.syncWorkspaceFile({
           user_id: this.input.userId,
           workspace_id: this.input.workspaceId,
           filename: rel,
@@ -163,7 +163,7 @@ export class RunFinalizer {
       }
     }
     try {
-      this.input.fileAssetService.gcOrphanAssets();
+      await this.input.fileAssetService.gcOrphanAssets();
     } catch {
       // best-effort
     }
@@ -183,14 +183,14 @@ export class RunFinalizer {
     });
 
     if (result.status === "timeout") {
-      this.input.emit(createCustomEvent("memory.completed-flush.timeout", {
+      await this.input.emit(createCustomEvent("memory.completed-flush.timeout", {
         source: "completed-run",
         timeout_ms: timeoutMs
       }));
       return;
     }
     if (result.status === "failed") {
-      this.input.emit(createCustomEvent("memory.completed-flush.failed", {
+      await this.input.emit(createCustomEvent("memory.completed-flush.failed", {
         error_message: result.errorMessage,
         source: "completed-run"
       }));
@@ -229,9 +229,9 @@ const settleWithTimeout = async (
   return result;
 };
 
-const createScopedEmitter = (emit: (event: BaseEvent) => void): {
+const createScopedEmitter = (emit: (event: BaseEvent) => void | Promise<void>): {
   close(): void;
-  emit(event: BaseEvent): void;
+  emit(event: BaseEvent): void | Promise<void>;
 } => {
   let closed = false;
   return {
@@ -240,7 +240,7 @@ const createScopedEmitter = (emit: (event: BaseEvent) => void): {
     },
     emit: (event) => {
       if (!closed) {
-        emit(event);
+        return emit(event);
       }
     }
   };

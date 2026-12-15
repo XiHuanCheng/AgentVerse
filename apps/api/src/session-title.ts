@@ -9,7 +9,7 @@ const TITLE_MAX_OUTPUT_TOKENS = 256;
 const TITLE_MAX_CHARS = 32;
 
 export type SessionTitleTaskInput = {
-  emit(event: BaseEvent): void;
+  emit(event: BaseEvent): void | Promise<void>;
   metadataStore: MetadataStore;
   model: unknown;
   modelTemperature?: number | undefined;
@@ -24,7 +24,7 @@ export const startSessionTitleTask = (input: SessionTitleTaskInput): void => {
 };
 
 const generateAndPersistSessionTitle = async (input: SessionTitleTaskInput): Promise<void> => {
-  const current = input.metadataStore.sessions.get({
+  const current = await input.metadataStore.sessions.get({
     user_id: input.userId,
     session_id: input.sessionId
   });
@@ -35,7 +35,7 @@ const generateAndPersistSessionTitle = async (input: SessionTitleTaskInput): Pro
   }
 
   const title = await generateLlmTitle(input, current.session_kind).catch(() => fallbackTitle(input.userInput));
-  const updated = input.metadataStore.sessions.updateAutoTitleIfAllowed({
+  const updated = await input.metadataStore.sessions.updateAutoTitleIfAllowed({
     user_id: input.userId,
     session_id: input.sessionId,
     title: title.title,
@@ -44,7 +44,7 @@ const generateAndPersistSessionTitle = async (input: SessionTitleTaskInput): Pro
   if (!updated) {
     return;
   }
-  input.emit(createCustomEvent("session.title", sessionTitleDto(updated)));
+  await input.emit(createCustomEvent("session.title", sessionTitleDto(updated)));
 };
 
 const generateLlmTitle = async (

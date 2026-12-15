@@ -1,3 +1,3 @@
 export interface ContextProtocolEventSink {
-  emitContextEvent(name: string, value: unknown): void;
+  emitContextEvent(name: string, value: unknown): void | Promise<void>;
 }

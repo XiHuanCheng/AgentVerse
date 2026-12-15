@@ -10,19 +10,19 @@ import { handleConfigApiRequest, type ConfigApiContext } from "./config-api.js";
 it("persists scoped feedback on visible assistant replies, supports changes and clears deleted sessions", async () => {
   const root = mkdtempSync(join(tmpdir(), "datalab-feedback-"));
   const database_path = join(root, "metadata.sqlite");
-  let metadataStore = createMetadataStore({ database_path });
+  let metadataStore = await createMetadataStore({ database_path });
   try {
-    const identity = createVerifiedTestIdentity(metadataStore);
-    const secondUser = createVerifiedTestIdentity(metadataStore);
+    const identity = await createVerifiedTestIdentity(metadataStore);
+    const secondUser = await createVerifiedTestIdentity(metadataStore);
     const differentWorkspace = { ...identity, workspaceId: secondUser.workspaceId };
     const sessionId = "sales";
     const branchId = "sales-follow-up";
     const user_id = identity.userId;
     const run_id = "sales-report";
-    metadataStore.sessions.create({ user_id, id: sessionId, title: "Weekly sales" });
-    metadataStore.sessions.create({ user_id, id: branchId, title: "Follow up" });
-    metadataStore.runs.create({ user_id, id: run_id, session_id: sessionId, user_input: "Show sales.", status: "completed" });
-    const append = (id: string, role: "user" | "assistant", text: string) => metadataStore.conversationMessages.append({
+    await metadataStore.sessions.create({ user_id, id: sessionId, title: "Weekly sales" });
+    await metadataStore.sessions.create({ user_id, id: branchId, title: "Follow up" });
+    await metadataStore.runs.create({ user_id, id: run_id, session_id: sessionId, user_input: "Show sales.", status: "completed" });
+    const append = async (id: string, role: "user" | "assistant", text: string) => await metadataStore.conversationMessages.append({
       user_id,
       session_id: sessionId,
       run_id,
@@ -33,11 +33,11 @@ it("persists scoped feedback on visible assistant replies, supports changes and 
       content_text: text,
       content: { text }
     });
-    append("question", "user", "Show sales.");
-    const reply = append("reply", "assistant", "Weekly sales increased.");
-    append("subsequent-reply", "assistant", "The leading product was a bag.");
-    append("tool-parent", "assistant", "");
-    metadataStore.sessionBranches.create({
+    await append("question", "user", "Show sales.");
+    const reply = await append("reply", "assistant", "Weekly sales increased.");
+    await append("subsequent-reply", "assistant", "The leading product was a bag.");
+    await append("tool-parent", "assistant", "");
+    await metadataStore.sessionBranches.create({
       id: branchId,
       user_id,
       child_session_id: branchId,
@@ -77,17 +77,17 @@ it("persists scoped feedback on visible assistant replies, supports changes and 
     expect(await request(sessionId)).toMatchObject({ status: 200, body: { data: { feedback: [like] } } });
 
     expect(await request(sessionId, dislike)).toMatchObject({ status: 200, body: { data: dislike } });
-    metadataStore.close();
-    metadataStore = createMetadataStore({ database_path });
+    await metadataStore.close();
+    metadataStore = await createMetadataStore({ database_path });
     expect(await request(sessionId)).toMatchObject({ status: 200, body: { data: { feedback: [dislike] } } });
     expect(await request(sessionId, clear)).toMatchObject({ status: 200, body: { data: clear } });
     expect(await request(sessionId, clear)).toMatchObject({ status: 200, body: { data: clear } });
     expect(await request(sessionId)).toMatchObject(empty);
     expect(await request(branchId)).toMatchObject({ status: 200, body: { data: { feedback: [dislike] } } });
-    expect(metadataStore.sessions.delete({ user_id, session_id: sessionId }).deletedSessionIds).toContain(branchId);
+    expect((await metadataStore.sessions.delete({ user_id, session_id: sessionId })).deletedSessionIds).toContain(branchId);
     expect(await request(branchId)).toMatchObject(empty);
   } finally {
-    metadataStore.close();
+    await metadataStore.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

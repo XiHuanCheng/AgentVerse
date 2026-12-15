@@ -10,9 +10,9 @@ export type MastraStreamChunk = {
 };
 
 export type MastraStreamNormalizerHooks = {
-  onChunk?: (chunk: MastraStreamChunk) => void;
-  onDataChunk?: (chunk: MastraStreamChunk) => void;
-  onQuarantine?: (chunk: MastraStreamChunk) => void;
+  onChunk?: (chunk: MastraStreamChunk) => void | Promise<void>;
+  onDataChunk?: (chunk: MastraStreamChunk) => void | Promise<void>;
+  onQuarantine?: (chunk: MastraStreamChunk) => void | Promise<void>;
 };
 
 export type MastraAgentForAgUiOptions = {
@@ -49,7 +49,7 @@ export async function* normalizeMastraFullStream(
     if (!chunk || typeof chunk !== "object") {
       continue;
     }
-    hooks.onChunk?.(chunk);
+    await hooks.onChunk?.(chunk);
 
     const type = typeof chunk.type === "string" ? chunk.type : undefined;
 
@@ -76,7 +76,7 @@ export async function* normalizeMastraFullStream(
     // writer.custom() with a `data` field and no `payload`. @ag-ui/mastra rejects
     // chunks without payload, so route all data-* chunks out-of-band before AG-UI.
     if (type?.startsWith("data-")) {
-      hooks.onDataChunk?.(chunk);
+      await hooks.onDataChunk?.(chunk);
       continue;
     }
 
@@ -109,7 +109,7 @@ export async function* normalizeMastraFullStream(
       const key = type ?? "unknown";
       if (!quarantined.has(key)) {
         quarantined.add(key);
-        hooks.onQuarantine?.(chunk);
+        await hooks.onQuarantine?.(chunk);
       }
       continue;
     }

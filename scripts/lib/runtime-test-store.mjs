@@ -9,7 +9,7 @@ export function runtimeTestStore({ databasePath, secretMasterKey, postgresUrl })
   return {
     async open() {
       if (!postgresUrl) {
-        return createMetadataStore({ database_path: databasePath, secret_master_key: secretMasterKey });
+        return await createMetadataStore({ database_path: databasePath, secret_master_key: secretMasterKey });
       }
       const connection = await createPostgresMetadataStore(postgresUrl, secretMasterKey, schema);
       created = true;

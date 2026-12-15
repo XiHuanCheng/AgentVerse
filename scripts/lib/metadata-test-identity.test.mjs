@@ -7,44 +7,44 @@ import { join } from "node:path";
 import { createMetadataStore } from "../../packages/metadata/dist/index.js";
 import { createVerifiedTestIdentity } from "./metadata-test-identity.mjs";
 
-test("createVerifiedTestIdentity returns unique verified users without credentials", () => {
+test("createVerifiedTestIdentity returns unique verified users without credentials", async () => {
   const root = mkdtempSync(join(tmpdir(), "metadata-test-identity-"));
   try {
-    const metadata = createMetadataStore({ database_path: join(root, "a.sqlite") });
-    const first = createVerifiedTestIdentity(metadata);
-    const second = createVerifiedTestIdentity(metadata);
+    const metadata = await createMetadataStore({ database_path: join(root, "a.sqlite") });
+    const first = await createVerifiedTestIdentity(metadata);
+    const second = await createVerifiedTestIdentity(metadata);
 
     assert.notEqual(first.userId, second.userId);
     assert.notEqual(first.workspaceId, second.workspaceId);
     assert.notEqual(first.email, second.email);
 
-    const user = metadata.users.getById({ user_id: first.userId });
+    const user = await metadata.users.getById({ user_id: first.userId });
     assert.ok(user.email_verified_at);
 
-    const credential = metadata.userPasswordCredentials.find({ user_id: first.userId });
+    const credential = await metadata.userPasswordCredentials.find({ user_id: first.userId });
     assert.equal(credential, undefined);
 
-    const membership = metadata.workspaceMemberships.get({
+    const membership = await metadata.workspaceMemberships.get({
       workspace_id: first.workspaceId,
       user_id: first.userId,
     });
     assert.ok(membership);
     assert.equal(membership.role, "owner");
 
-    metadata.close();
+    await metadata.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("fresh metadata schema has no default user and no dev_token column", () => {
+test("fresh metadata schema has no default user and no dev_token column", async () => {
   const root = mkdtempSync(join(tmpdir(), "metadata-schema-"));
   try {
-    const metadata = createMetadataStore({ database_path: join(root, "fresh.sqlite") });
-    const columns = metadata.db.prepare("PRAGMA table_info(users)").all().map((row) => row.name);
+    const metadata = await createMetadataStore({ database_path: join(root, "fresh.sqlite") });
+    const columns = (await metadata.db.prepare("PRAGMA table_info(users)").all()).map((row) => row.name);
     assert.ok(!columns.includes("dev_token"));
-    assert.equal(metadata.users.list().length, 0);
-    metadata.close();
+    assert.equal((await metadata.users.list()).length, 0);
+    await metadata.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -10,8 +10,8 @@ import { RunEventWriter, createMetadataStore } from "../packages/metadata/dist/i
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
 const databasePath = `storage/metadata/run-identity-smoke-${Date.now()}.sqlite`;
-const store = createMetadataStore({ database_path: databasePath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: databasePath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -75,8 +75,8 @@ try {
     throw new Error("Expected current user changes to affect run fingerprint");
   }
 
-  store.sessions.create({ user_id: userId, id: sessionId, title: "identity smoke" });
-  store.dataSources.create({
+  await store.sessions.create({ user_id: userId, id: sessionId, title: "identity smoke" });
+  await store.dataSources.create({
     user_id: userId,
     id: "api-duckdb-demo",
     name: "Identity Smoke DuckDB",
@@ -84,7 +84,7 @@ try {
     config: { database: ":memory:" },
     status: "ready"
   });
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: runId,
     session_id: sessionId,
@@ -94,17 +94,17 @@ try {
   });
 
   const writer = new RunEventWriter(store.runEvents);
-  writer.write({
+  await writer.write({
     user_id: userId,
     run_id: runId,
     session_id: sessionId,
     event: { type: EventType.RUN_STARTED, threadId: sessionId, runId }
   });
 
-  assertThrows(
-    () =>
-      resolveExistingRun({
-        existingRun: store.runs.get({ user_id: userId, run_id: runId }),
+  await assertThrows(
+    async () =>
+      await resolveExistingRun({
+        existingRun: await store.runs.get({ user_id: userId, run_id: runId }),
         requestFingerprint: fingerprint,
         runEventWriter: writer,
         sessionId
@@ -112,14 +112,14 @@ try {
     "RUN_ALREADY_ACTIVE"
   );
 
-  writer.write({
+  await writer.write({
     user_id: userId,
     run_id: runId,
     session_id: sessionId,
     event: { type: EventType.RUN_FINISHED, threadId: sessionId, runId }
   });
-  const completedRun = store.runs.updateStatus({ user_id: userId, run_id: runId, status: "completed" });
-  const replayedEvents = resolveExistingRun({
+  const completedRun = await store.runs.updateStatus({ user_id: userId, run_id: runId, status: "completed" });
+  const replayedEvents = await resolveExistingRun({
     existingRun: completedRun,
     requestFingerprint: fingerprint,
     runEventWriter: writer,
@@ -130,9 +130,9 @@ try {
     throw new Error("Expected a completed duplicate run to replay its persisted AG-UI events");
   }
 
-  assertThrows(
-    () =>
-      resolveExistingRun({
+  await assertThrows(
+    async () =>
+      await resolveExistingRun({
         existingRun: completedRun,
         requestFingerprint: "different-request",
         runEventWriter: writer,
@@ -140,9 +140,9 @@ try {
       }),
     "RUN_REQUEST_MISMATCH"
   );
-  assertThrows(
-    () =>
-      resolveExistingRun({
+  await assertThrows(
+    async () =>
+      await resolveExistingRun({
         existingRun: completedRun,
         requestFingerprint: fingerprint,
         runEventWriter: writer,
@@ -151,13 +151,13 @@ try {
     "RUN_SESSION_MISMATCH"
   );
 
-  validateParentRun({ metadataStore: store, parentRunId: runId, sessionId, userId });
-  assertThrows(
-    () => validateParentRun({ metadataStore: store, parentRunId: runId, sessionId: "different-session", userId }),
+  await validateParentRun({ metadataStore: store, parentRunId: runId, sessionId, userId });
+  await assertThrows(
+    async () => await validateParentRun({ metadataStore: store, parentRunId: runId, sessionId: "different-session", userId }),
     "PARENT_RUN_SESSION_MISMATCH"
   );
 
-  store.runs.create({
+  await store.runs.create({
     user_id: userId,
     id: "identity-background-active-run",
     session_id: sessionId,
@@ -165,7 +165,7 @@ try {
     user_input: "background active query",
     status: "running"
   });
-  const replayWhileSessionActive = resolveRunIdentity({
+  const replayWhileSessionActive = await resolveRunIdentity({
     effectiveRunConfig,
     metadataStore: store,
     modelName: "identity-smoke-model",
@@ -180,8 +180,8 @@ try {
 
   const activeSessionId = "identity-active-session";
   const activeRunId = "identity-active-run";
-  store.sessions.create({ user_id: userId, id: activeSessionId, title: "active identity smoke" });
-  store.runs.create({
+  await store.sessions.create({ user_id: userId, id: activeSessionId, title: "active identity smoke" });
+  await store.runs.create({
     user_id: userId,
     id: activeRunId,
     session_id: activeSessionId,
@@ -190,9 +190,9 @@ try {
     status: "running"
   });
 
-  assertThrows(
-    () =>
-      resolveRunIdentity({
+  await assertThrows(
+    async () =>
+      await resolveRunIdentity({
         effectiveRunConfig,
         metadataStore: store,
         modelName: "identity-smoke-model",
@@ -212,12 +212,12 @@ try {
 
   console.log(`Run identity smoke OK: fingerprint=${fingerprint.slice(0, 12)}, replayed=${replayedEvents.length}`);
 } finally {
-  store.close();
+  await store.close();
 }
 
-function assertThrows(callback, expectedMessage) {
+async function assertThrows(callback, expectedMessage) {
   try {
-    callback();
+    await callback();
   } catch (error) {
     if (error instanceof Error && error.message.includes(expectedMessage)) {
       return;

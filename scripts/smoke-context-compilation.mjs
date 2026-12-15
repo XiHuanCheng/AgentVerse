@@ -215,7 +215,7 @@ if (dataOnlyGroups.length !== 1 || dataOnlyGroups[0]?.members[0]?.message.role !
   throw new Error("Expected data-only Mastra telemetry messages to stay out of conversation turn grouping");
 }
 
-assertThrows(
+await assertThrows(
   () => groupMessagesByTurn([
     createMessage("duplicate-id", "user", "one"),
     createMessage("duplicate-id", "user", "two")
@@ -259,7 +259,7 @@ const alignmentProcessor = new MastraContextBudgetProcessor({
   modelName: "context-smoke-model",
   runState: alignmentState
 });
-alignmentProcessor.processInputStep({
+await alignmentProcessor.processInputStep({
   messages: anonymousMessages,
   systemMessages: [],
   tools: {},
@@ -280,7 +280,7 @@ const replacementProcessor = new MastraContextBudgetProcessor({
   modelName: "context-smoke-model",
   runState: replacementState
 });
-replacementProcessor.processInputStep({
+await replacementProcessor.processInputStep({
   messages: [
     createMessage("replace-user-1", "user", "first question"),
     createMessage("replace-assistant-1", "assistant", "first answer"),
@@ -291,7 +291,7 @@ replacementProcessor.processInputStep({
   tools: {},
   stepNumber: 0
 });
-const replacementResult = replacementProcessor.processInputStep({
+const replacementResult = await replacementProcessor.processInputStep({
   messages: [
     createMessage("replace-user-1", "user", "first question"),
     createMessage("replace-assistant-1", "assistant", "first answer"),
@@ -322,7 +322,7 @@ agUiStepMessageList.add(convertAGUIMessagesToMastra([
   { id: "hello-assistant", role: "assistant", content: "你好 blabla" },
   { id: "analysis-user", role: "user", content: "分析很多数据" }
 ]), "user");
-agUiStepProcessor.processInputStep({
+await agUiStepProcessor.processInputStep({
   messages: agUiStepMessageList.get.all.db(),
   messageList: agUiStepMessageList,
   systemMessages: [],
@@ -337,7 +337,7 @@ agUiStepMessageList.add(convertAGUIMessagesToMastra([
   },
   { role: "tool", content: "{\"tables\":[]}", toolCallId: "tc-ag-ui" }
 ]), "response");
-agUiStepProcessor.processInputStep({
+await agUiStepProcessor.processInputStep({
   messages: agUiStepMessageList.get.all.db(),
   messageList: agUiStepMessageList,
   systemMessages: [],
@@ -523,7 +523,7 @@ await boundaryRuntimeSourceProcessor?.processInputStep({
   tools: {},
   stepNumber: 0
 });
-const boundaryResult = boundaryBudgetProcessor?.processInputStep({
+const boundaryResult = await boundaryBudgetProcessor?.processInputStep({
   messages: [createMessage("boundary-current-user", "user", "continue")],
   systemMessages: [],
   tools: {},
@@ -634,7 +634,7 @@ const overlapProcessor = new MastraContextBudgetProcessor({
   planner: new ContextStepPlanner(),
   runState: overlapProcessorState
 });
-overlapProcessor.processInputStep({
+await overlapProcessor.processInputStep({
   messages: [createMessage("overlap-current-user", "user", "compare memory and knowledge")],
   systemMessages: [],
   tools: {},
@@ -710,7 +710,7 @@ const messages = [
   createMessage("current-assistant", "assistant", "current response"),
   createToolResultMessage("current-tool-result")
 ];
-const processorResult = processor.processInputStep({
+const processorResult = await processor.processInputStep({
   messages,
   systemMessages: [{ role: "system", content: "read-only data agent" }],
   tools: {},
@@ -782,7 +782,7 @@ const compactProcessor = new MastraContextBudgetProcessor({
   planner: new ContextStepPlanner({ profileRegistry }),
   runState: compactProcessorState
 });
-const compactProcessorResult = compactProcessor.processInputStep({
+const compactProcessorResult = await compactProcessor.processInputStep({
   messages: [
     createMessage("memory-summary:summary-1", "user", "<conversation_summary>prior summary</conversation_summary>"),
     createMessage("compact-current-user", "user", "continue analysis")
@@ -851,7 +851,7 @@ const legacyLtmProcessor = new MastraContextBudgetProcessor({
   planner: new ContextStepPlanner(),
   runState: legacyLtmProcessorState
 });
-const legacyLtmProcessorResult = legacyLtmProcessor.processInputStep({
+const legacyLtmProcessorResult = await legacyLtmProcessor.processInputStep({
   messages: [
     createMessage("context:long-term-memory", "user", "<long_term_memory>\n- legacy source path\n</long_term_memory>"),
     createMessage("legacy-ltm-current-user", "user", "use memory if relevant")
@@ -904,7 +904,7 @@ const workingMemoryBudgetProcessor = new MastraContextBudgetProcessor({
   planner: new ContextStepPlanner({ profileRegistry }),
   runState: workingMemoryState
 });
-const workingMemoryResult = workingMemoryBudgetProcessor.processInputStep({
+const workingMemoryResult = await workingMemoryBudgetProcessor.processInputStep({
   messages: [createMessage("working-current-user", "user", "continue")],
   systemMessages: [],
   tools: {},
@@ -989,7 +989,7 @@ const staleSourceBudgetProcessor = new MastraContextBudgetProcessor({
   modelName: "context-smoke-model",
   runState: additionalSourceState
 });
-const staleSourceResult = staleSourceBudgetProcessor.processInputStep({
+const staleSourceResult = await staleSourceBudgetProcessor.processInputStep({
   messages: [createMessage("additional-source-user-2", "user", "continue again")],
   systemMessages: [],
   tools: {},
@@ -1123,7 +1123,7 @@ const guard = new MastraProviderPromptGuardProcessor({
   modelName: "context-smoke-model",
   profileRegistry
 });
-assertThrows(
+await assertThrows(
   () => guard.processLLMRequest({
     prompt: [{ role: "user", content: [{ type: "text", text: "large prompt ".repeat(300) }] }],
     stepNumber: 3,
@@ -1154,6 +1154,7 @@ if (typeof verifiedValue.total_tokens !== "number") {
 }
 
 const configuredAgent = await createDataFoundry({
+  explicitProtocol: { protocolId: "general-task", protocolVersion: "1" },
   dataGateway: {},
   emitter: { emit: () => undefined },
   modelProvider: {
@@ -1175,20 +1176,24 @@ const configuredAgent = await createDataFoundry({
     { id: "user-message", role: "user", content: "context smoke" }
   ]
 });
-const configuredProcessors = await configuredAgent.agent.listConfiguredInputProcessors();
-const configuredProcessorIds = configuredProcessors.map((entry) => entry.id);
+try {
+  const configuredProcessors = await configuredAgent.agent.listConfiguredInputProcessors();
+  const configuredProcessorIds = configuredProcessors.map((entry) => entry.id);
 
-if (!configuredProcessorIds.includes("context-budget") || !configuredProcessorIds.includes("provider-prompt-guard")) {
-  throw new Error(`Expected Mastra context processors, got ${configuredProcessorIds.join(",")}`);
-}
-if (configuredAgent.governedMessages.some((message) => message.role === "activity")) {
-  throw new Error("Expected ingress governance to remove AG-UI activity messages before Mastra conversion");
-}
+  if (!configuredProcessorIds.includes("context-budget") || !configuredProcessorIds.includes("provider-prompt-guard")) {
+    throw new Error(`Expected Mastra context processors, got ${configuredProcessorIds.join(",")}`);
+  }
+  if (configuredAgent.governedMessages.some((message) => message.role === "activity")) {
+    throw new Error("Expected ingress governance to remove AG-UI activity messages before Mastra conversion");
+  }
 
-console.log(
-  `Context compilation smoke OK: revision=${runState.package.revision}, ` +
-    `plans=${runState.plans.length}, processors=${configuredProcessorIds.length}`
-);
+  console.log(
+    `Context compilation smoke OK: revision=${runState.package.revision}, ` +
+      `plans=${runState.plans.length}, processors=${configuredProcessorIds.length}`
+  );
+} finally {
+  await configuredAgent.destroyWorkspace();
+}
 
 function createMessage(id, role, text) {
   return { id, role, content: { format: 2, parts: [{ type: "text", text }] }, createdAt: new Date() };
@@ -1317,9 +1322,9 @@ function createMemoryEventSink(events = []) {
   };
 }
 
-function assertThrows(callback, expectedMessage) {
+async function assertThrows(callback, expectedMessage) {
   try {
-    callback();
+    await callback();
   } catch (error) {
     if (error instanceof Error && error.message.includes(expectedMessage)) {
       return;

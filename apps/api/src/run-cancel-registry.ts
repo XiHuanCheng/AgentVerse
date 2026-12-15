@@ -1,5 +1,5 @@
 export type RunCancelHandle = {
-  cancel(reason?: string): void;
+  cancel(reason?: string): void | Promise<void>;
   runId: string;
   sessionId: string;
   userId: string;
@@ -32,12 +32,12 @@ export class RunCancelRegistry {
     };
   }
 
-  cancel(input: { reason?: string; runId: string; userId: string }): RunCancelResult {
+  async cancel(input: { reason?: string; runId: string; userId: string }): Promise<RunCancelResult> {
     const handle = this.handles.get(this.key(input.userId, input.runId));
     if (!handle) {
       return { canceled: false, reason: "not_active", runId: input.runId };
     }
-    handle.cancel(input.reason);
+    await handle.cancel(input.reason);
     return { canceled: true, runId: handle.runId, sessionId: handle.sessionId };
   }
 

@@ -33,13 +33,13 @@ export class InteractionRuntimeAdapter {
    * Returns both the parsed interrupt (for TOOL_CALL_START persistence) and the
    * `interaction.requested` CUSTOM event.
    */
-  capture(event: BaseEvent): { interrupt: InteractionInterrupt; event: BaseEvent } | undefined {
+  async capture(event: BaseEvent): Promise<{ interrupt: InteractionInterrupt; event: BaseEvent } | undefined> {
     const interrupt = parseInterruptEvent(event);
     if (!interrupt) {
       return undefined;
     }
     validateInterruptIdentity(interrupt, this.runId);
-    const interaction = this.metadataStore.interactions.request({
+    const interaction = await this.metadataStore.interactions.request({
       id: randomUUID(),
       user_id: this.userId,
       session_id: this.sessionId,
@@ -67,22 +67,22 @@ export class InteractionRuntimeAdapter {
   }
 
   /** Consume the exact persisted approval under the lifecycle transaction, before starting tools. */
-  consume(resume: InteractionResume): BaseEvent {
+  async consume(resume: InteractionResume): Promise<BaseEvent> {
     validateInterruptIdentity(resume.interrupt, this.runId);
-    const item = this.metadataStore.interactions.getByToolCall({
+    const item = await this.metadataStore.interactions.getByToolCall({
       user_id: this.userId, run_id: this.runId, tool_call_id: resume.interrupt.toolCallId
     });
     if (item.status !== "pending" || item.session_id !== this.sessionId || item.tool_name !== resume.interrupt.toolName
       || (item.interrupt_event_json && !isDeepStrictEqual(parseInterruptValue(item.interrupt_event_json), resume.interrupt))) {
       throw new Error(`INTERACTION_IDENTITY_MISMATCH:${resume.interrupt.toolCallId}`);
     }
-    return resume.response === false ? this.cancel(resume) : this.resolve(resume);
+    return resume.response === false ? await this.cancel(resume) : await this.resolve(resume);
   }
 
   /** Validate and persist one idempotent resume response. */
-  resolve(resume: InteractionResume): BaseEvent {
+  async resolve(resume: InteractionResume): Promise<BaseEvent> {
     validateInterruptIdentity(resume.interrupt, this.runId);
-    const interaction = this.metadataStore.interactions.getByToolCall({
+    const interaction = await this.metadataStore.interactions.getByToolCall({
       user_id: this.userId,
       run_id: this.runId,
       tool_call_id: resume.interrupt.toolCallId
@@ -90,7 +90,7 @@ export class InteractionRuntimeAdapter {
     if (interaction.status === "canceled" || interaction.session_id !== this.sessionId || interaction.tool_name !== resume.interrupt.toolName) {
       throw new Error(`INTERACTION_IDENTITY_MISMATCH:${resume.interrupt.toolCallId}`);
     }
-    const resolved = this.metadataStore.interactions.resolve({
+    const resolved = await this.metadataStore.interactions.resolve({
       user_id: this.userId,
       run_id: this.runId,
       tool_call_id: resume.interrupt.toolCallId,
@@ -107,9 +107,9 @@ export class InteractionRuntimeAdapter {
   }
 
   /** Cancel one pending interaction using CopilotKit's resume=false command. */
-  cancel(resume: InteractionResume): BaseEvent {
+  async cancel(resume: InteractionResume): Promise<BaseEvent> {
     validateInterruptIdentity(resume.interrupt, this.runId);
-    const canceled = this.metadataStore.interactions.cancel({
+    const canceled = await this.metadataStore.interactions.cancel({
       user_id: this.userId,
       run_id: this.runId,
       tool_call_id: resume.interrupt.toolCallId,

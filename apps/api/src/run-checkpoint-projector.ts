@@ -13,17 +13,17 @@ export class RunCheckpointProjector {
     private readonly userId: string
   ) {}
 
-  observe(envelope: RunEventEnvelope): void {
+  async observe(envelope: RunEventEnvelope): Promise<void> {
     const event = envelope.event as Record<string, unknown>;
     if (event.type === EventType.CUSTOM && event.name === "context.compiled") {
-      this.createContextCompiledCheckpoint(envelope, event.value);
+      await this.createContextCompiledCheckpoint(envelope, event.value);
       return;
     }
 
     if (event.type === EventType.CUSTOM && event.name === "protocol.phase.entered") {
       const value = recordValue(event.value);
       const payload = recordValue(value?.payload);
-      this.createLatestCheckpoint(envelope, {
+      await this.createLatestCheckpoint(envelope, {
         kind: "protocol-phase",
         label: `Protocol phase: ${stringValue(payload?.phase) ?? "unknown"}`,
         status: "stable"
@@ -32,7 +32,7 @@ export class RunCheckpointProjector {
     }
 
     if (event.type === EventType.TOOL_CALL_RESULT) {
-      this.createLatestCheckpoint(envelope, {
+      await this.createLatestCheckpoint(envelope, {
         kind: "tool-result",
         label: toolResultLabel(event),
         status: "stable",
@@ -42,7 +42,7 @@ export class RunCheckpointProjector {
     }
 
     if (event.type === EventType.RUN_FINISHED || event.type === EventType.RUN_ERROR) {
-      this.createLatestCheckpoint(envelope, {
+      await this.createLatestCheckpoint(envelope, {
         kind: "run-terminal",
         label: event.type === EventType.RUN_ERROR ? "Run failed"
           : event.status === "cancelled" ? "Run canceled" : "Run completed",
@@ -51,14 +51,14 @@ export class RunCheckpointProjector {
     }
   }
 
-  private createContextCompiledCheckpoint(envelope: RunEventEnvelope, value: unknown): void {
+  private async createContextCompiledCheckpoint(envelope: RunEventEnvelope, value: unknown): Promise<void> {
     const payload = recordValue(value);
     const packageId = stringValue(payload?.package_id);
     const revision = numberValue(payload?.package_revision);
     if (!packageId || revision === undefined) {
       return;
     }
-    const snapshot = this.metadataStore.contextPackageSnapshots.findByPackageRevision({
+    const snapshot = await this.metadataStore.contextPackageSnapshots.findByPackageRevision({
       user_id: this.userId,
       package_id: packageId,
       revision
@@ -66,7 +66,7 @@ export class RunCheckpointProjector {
     if (!snapshot) {
       return;
     }
-    this.createCheckpoint(envelope, snapshot, {
+    await this.createCheckpoint(envelope, snapshot, {
       kind: "context-compiled",
       label: `Context step ${numberValue(payload?.step_number) ?? revision}`,
       status: "stable",
@@ -75,7 +75,7 @@ export class RunCheckpointProjector {
     });
   }
 
-  private createLatestCheckpoint(
+  private async createLatestCheckpoint(
     envelope: RunEventEnvelope,
     input: {
       kind: CheckpointKind;
@@ -83,18 +83,18 @@ export class RunCheckpointProjector {
       status: CheckpointStatus;
       toolCallId?: string | undefined;
     }
-  ): void {
-    const snapshot = this.metadataStore.contextPackageSnapshots.latestByRun({
+  ): Promise<void> {
+    const snapshot = await this.metadataStore.contextPackageSnapshots.latestByRun({
       user_id: this.userId,
       run_id: envelope.run_id
     });
     if (!snapshot) {
       return;
     }
-    this.createCheckpoint(envelope, snapshot, input);
+    await this.createCheckpoint(envelope, snapshot, input);
   }
 
-  private createCheckpoint(
+  private async createCheckpoint(
     envelope: RunEventEnvelope,
     snapshot: ContextPackageSnapshotRecord,
     input: {
@@ -105,16 +105,16 @@ export class RunCheckpointProjector {
       stepNumber?: number | undefined;
       toolCallId?: string | undefined;
     }
-  ): void {
-    const parent = this.metadataStore.checkpoints.latestByRun({
+  ): Promise<void> {
+    const parent = await this.metadataStore.checkpoints.latestByRun({
       user_id: this.userId,
       run_id: envelope.run_id
     });
-    const intentBinding = this.metadataStore.sessionIntents.findRunBinding({
+    const intentBinding = await this.metadataStore.sessionIntents.findRunBinding({
       user_id: this.userId,
       run_id: envelope.run_id
     });
-    this.metadataStore.checkpoints.create({
+    await this.metadataStore.checkpoints.create({
       id: `ckpt_${envelope.run_id}_${envelope.seq}_${input.kind}`,
       user_id: this.userId,
       session_id: envelope.session_id,

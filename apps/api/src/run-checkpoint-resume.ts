@@ -9,30 +9,30 @@ export type CheckpointResumeSeed = {
   contextPackage: ContextPackage;
 };
 
-export function resolveCheckpointResumeSeed(input: {
+export async function resolveCheckpointResumeSeed(input: {
   metadataStore: MetadataStore;
   runInput: RunAgentInput;
   sessionId: string;
   userId: string;
-}): CheckpointResumeSeed | undefined {
+}): Promise<CheckpointResumeSeed | undefined> {
   const checkpointId =
     checkpointIdFromRunInput(input.runInput) ??
-    checkpointIdFromEmptyBranchSession(input.metadataStore, input.userId, input.sessionId);
+    await checkpointIdFromEmptyBranchSession(input.metadataStore, input.userId, input.sessionId);
   if (!checkpointId) {
     return undefined;
   }
 
-  const checkpoint = input.metadataStore.checkpoints.get({
+  const checkpoint = await input.metadataStore.checkpoints.get({
     user_id: input.userId,
     checkpoint_id: checkpointId
   });
-  assertCheckpointVisible({
+  await assertCheckpointVisible({
     checkpoint,
     metadataStore: input.metadataStore,
     sessionId: input.sessionId,
     userId: input.userId
   });
-  const snapshot = input.metadataStore.contextPackageSnapshots.get({
+  const snapshot = await input.metadataStore.contextPackageSnapshots.get({
     user_id: input.userId,
     id: checkpoint.context_package_id
   });
@@ -43,10 +43,10 @@ export function resolveCheckpointResumeSeed(input: {
 }
 
 /** A resumed attempt continues the same package lineage. It cannot select a branch checkpoint. */
-export function resolveSuspendedContext(store: MetadataStore, userId: string, runId: string, sessionId: string): ContextPackage {
+export async function resolveSuspendedContext(store: MetadataStore, userId: string, runId: string, sessionId: string): Promise<ContextPackage> {
   const scope = { user_id: userId, run_id: runId };
-  const protocol = store.protocolStates.latestByRun(scope);
-  const snapshot = store.contextPackageSnapshots.latestByRun(scope);
+  const protocol = await store.protocolStates.latestByRun(scope);
+  const snapshot = await store.contextPackageSnapshots.latestByRun(scope);
   if (!protocol || !snapshot || snapshot.session_id !== sessionId ||
       snapshot.package_id !== protocol.context_package_id || snapshot.revision < protocol.context_package_revision) {
     throw new Error(`MISSING_SUSPENDED_CONTEXT:${runId}`);
@@ -68,32 +68,32 @@ function checkpointIdFromRunInput(runInput: RunAgentInput): string | undefined {
     stringValue(state?.checkpoint_id);
 }
 
-function checkpointIdFromEmptyBranchSession(
+async function checkpointIdFromEmptyBranchSession(
   metadataStore: MetadataStore,
   userId: string,
   sessionId: string
-): string | undefined {
-  const branch = metadataStore.sessionBranches.findByChild({
+): Promise<string | undefined> {
+  const branch = await metadataStore.sessionBranches.findByChild({
     user_id: userId,
     child_session_id: sessionId
   });
   if (!branch?.fork_checkpoint_id) {
     return undefined;
   }
-  const childMessages = metadataStore.conversationMessages.listBySessionRange({
+  const childMessages = await metadataStore.conversationMessages.listBySessionRange({
     user_id: userId,
     session_id: sessionId
   });
   return childMessages.length === 0 ? branch.fork_checkpoint_id : undefined;
 }
 
-function assertCheckpointVisible(input: {
+async function assertCheckpointVisible(input: {
   checkpoint: CheckpointRecord;
   metadataStore: MetadataStore;
   sessionId: string;
   userId: string;
-}): void {
-  const lineage = resolveSessionLineage({
+}): Promise<void> {
+  const lineage = await resolveSessionLineage({
     metadataStore: input.metadataStore,
     sessionId: input.sessionId,
     userId: input.userId

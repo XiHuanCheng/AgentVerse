@@ -134,8 +134,12 @@ export class ConfigResourceRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
   /** Create or update one workspace-scoped configuration resource. */
-  upsert(input: UpsertConfigResourceInput): ConfigResourceRecord {
-    const current = this.find(input);
+  upsert(input: UpsertConfigResourceInput): Promise<ConfigResourceRecord> {
+    return this.db.transaction(() => this.upsertWithinTransaction(input));
+  }
+
+  private async upsertWithinTransaction(input: UpsertConfigResourceInput): Promise<ConfigResourceRecord> {
+    const current = await this.find(input);
     if (current?.builtin && input.builtin !== true) {
       throw new Error(`BUILTIN_RESOURCE_READONLY:${input.id}`);
     }
@@ -144,7 +148,7 @@ export class ConfigResourceRepository {
     }
     const now = new Date().toISOString();
     const revision = current ? current.revision + 1 : 1;
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO config_resources (
         id, workspace_id, user_id, kind, name, description, payload_json, secret_ref,
         default_enabled, builtin, status, revision, created_at, updated_at
@@ -174,12 +178,12 @@ export class ConfigResourceRepository {
       current?.created_at ?? now,
       now
     );
-    return this.get(input);
+    return await this.get(input);
   }
 
   /** Return one configuration resource or throw when it does not exist. */
-  get(input: { id: string; workspace_id: string; user_id: string; kind: ConfigResourceKind }): ConfigResourceRecord {
-    const record = this.find(input);
+  async get(input: { id: string; workspace_id: string; user_id: string; kind: ConfigResourceKind }): Promise<ConfigResourceRecord> {
+    const record = await this.find(input);
     if (!record) {
       throw new Error(`CONFIG_RESOURCE_NOT_FOUND:${input.kind}:${input.id}`);
     }
@@ -187,31 +191,31 @@ export class ConfigResourceRepository {
   }
 
   /** Find one configuration resource without throwing. */
-  find(input: {
+  async find(input: {
     id: string;
     workspace_id: string;
     user_id: string;
     kind: ConfigResourceKind;
-  }): ConfigResourceRecord | undefined {
-    return mapConfigResource(this.db.prepare(`
+  }): Promise<ConfigResourceRecord | undefined> {
+    return mapConfigResource(await this.db.prepare(`
       SELECT * FROM config_resources WHERE workspace_id = ? AND user_id = ? AND kind = ? AND id = ?
     `).get(input.workspace_id, input.user_id, input.kind, input.id));
   }
 
   /** List configuration resources in one workspace scope. */
-  list(input: { workspace_id: string; user_id: string; kind: ConfigResourceKind }): ConfigResourceRecord[] {
-    return this.db.prepare(`
+  async list(input: { workspace_id: string; user_id: string; kind: ConfigResourceKind }): Promise<ConfigResourceRecord[]> {
+    return (await this.db.prepare(`
       SELECT * FROM config_resources WHERE workspace_id = ? AND user_id = ? AND kind = ? ORDER BY updated_at DESC
-    `).all(input.workspace_id, input.user_id, input.kind).map(mapRequiredConfigResource);
+    `).all(input.workspace_id, input.user_id, input.kind)).map(mapRequiredConfigResource);
   }
 
   /** Delete one configuration resource. Builtin skill packages remain protected. */
-  delete(input: { id: string; workspace_id: string; user_id: string; kind: ConfigResourceKind }): void {
-    const current = this.get(input);
+  async delete(input: { id: string; workspace_id: string; user_id: string; kind: ConfigResourceKind }): Promise<void> {
+    const current = await this.get(input);
     if (current.builtin && input.kind === "skill") {
       throw new Error(`BUILTIN_RESOURCE_READONLY:${input.id}`);
     }
-    this.db.prepare(`
+    await this.db.prepare(`
       DELETE FROM config_resources WHERE workspace_id = ? AND user_id = ? AND kind = ? AND id = ?
     `).run(input.workspace_id, input.user_id, input.kind, input.id);
   }
@@ -225,18 +229,18 @@ export class EncryptedSecretStore {
   }
 
   /** Encrypt and persist a write-only credential object. */
-  put(input: {
+  async put(input: {
     workspace_id: string;
     user_id: string;
     owner_kind: string;
     owner_id: string;
     value: Record<string, unknown>;
     secret_ref?: string;
-  }): string {
+  }): Promise<string> {
     const key = this.requireKey();
     const ref = input.secret_ref ?? `secret://${input.owner_kind}/${input.owner_id}/${randomUUID()}`;
     if (input.secret_ref) {
-      const owner = this.db.prepare(`
+      const owner = await this.db.prepare(`
         SELECT workspace_id, user_id, owner_kind, owner_id FROM encrypted_secrets WHERE ref = ?
       `).get(ref);
       if (
@@ -253,7 +257,7 @@ export class EncryptedSecretStore {
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(input.value), "utf8"), cipher.final()]);
     const now = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO encrypted_secrets (
         ref, workspace_id, user_id, owner_kind, owner_id, iv, auth_tag, ciphertext, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -278,8 +282,8 @@ export class EncryptedSecretStore {
   }
 
   /** Decrypt one credential object for a trusted server-side consumer. */
-  get(input: { ref: string; workspace_id: string; user_id: string }): Record<string, unknown> {
-    const row = this.db.prepare(`
+  async get(input: { ref: string; workspace_id: string; user_id: string }): Promise<Record<string, unknown>> {
+    const row = await this.db.prepare(`
       SELECT * FROM encrypted_secrets WHERE ref = ? AND workspace_id = ? AND user_id = ?
     `).get(input.ref, input.workspace_id, input.user_id);
     if (!isRecord(row)) {
@@ -303,8 +307,8 @@ export class EncryptedSecretStore {
   }
 
   /** Delete a secret owned by the current workspace and user. */
-  delete(input: { ref: string; workspace_id: string; user_id: string }): void {
-    this.db.prepare("DELETE FROM encrypted_secrets WHERE ref = ? AND workspace_id = ? AND user_id = ?")
+  async delete(input: { ref: string; workspace_id: string; user_id: string }): Promise<void> {
+    await this.db.prepare("DELETE FROM encrypted_secrets WHERE ref = ? AND workspace_id = ? AND user_id = ?")
       .run(input.ref, input.workspace_id, input.user_id);
   }
 
@@ -320,15 +324,15 @@ export class ConfigJobRepository {
   constructor(private readonly db: MetadataDatabase) {}
 
   /** Create a queued persistent configuration job. */
-  create(input: {
+  async create(input: {
     workspace_id: string;
     user_id: string;
     type: string;
     resource_id?: string;
     idempotency_key?: string;
-  }): JobRecord {
+  }): Promise<JobRecord> {
     if (input.idempotency_key) {
-      const existing = this.findByIdempotency({
+      const existing = await this.findByIdempotency({
         workspace_id: input.workspace_id,
         user_id: input.user_id,
         type: input.type,
@@ -340,7 +344,7 @@ export class ConfigJobRepository {
     }
     const id = randomUUID();
     const createdAt = new Date().toISOString();
-    this.db.prepare(`
+    await this.db.prepare(`
       INSERT INTO config_jobs (
         id, workspace_id, user_id, type, resource_id, status, progress, idempotency_key, created_at
       ) VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?)
@@ -353,12 +357,12 @@ export class ConfigJobRepository {
       input.idempotency_key ?? null,
       createdAt
     );
-    return this.get({ id, workspace_id: input.workspace_id, user_id: input.user_id });
+    return await this.get({ id, workspace_id: input.workspace_id, user_id: input.user_id });
   }
 
   /** Return one job in the current workspace scope. */
-  get(input: { id: string; workspace_id: string; user_id: string }): JobRecord {
-    const record = mapJob(this.db.prepare(`
+  async get(input: { id: string; workspace_id: string; user_id: string }): Promise<JobRecord> {
+    const record = mapJob(await this.db.prepare(`
       SELECT * FROM config_jobs WHERE id = ? AND workspace_id = ? AND user_id = ?
     `).get(input.id, input.workspace_id, input.user_id));
     if (!record) {
@@ -368,7 +372,7 @@ export class ConfigJobRepository {
   }
 
   /** Transition a job and persist progress, result, or error. */
-  update(input: {
+  async update(input: {
     id: string;
     workspace_id: string;
     user_id: string;
@@ -376,12 +380,12 @@ export class ConfigJobRepository {
     progress?: number;
     result?: unknown;
     error?: unknown;
-  }): JobRecord {
-    const current = this.get(input);
+  }): Promise<JobRecord> {
+    const current = await this.get(input);
     const now = new Date().toISOString();
     const startedAt = input.status === "running" ? current.started_at ?? now : current.started_at;
     const finishedAt = ["completed", "failed", "canceled", "interrupted"].includes(input.status) ? now : undefined;
-    this.db.prepare(`
+    await this.db.prepare(`
       UPDATE config_jobs SET status = ?, progress = ?, result_json = ?, error_json = ?, started_at = ?, finished_at = ?
       WHERE id = ? AND workspace_id = ? AND user_id = ?
     `).run(
@@ -395,16 +399,16 @@ export class ConfigJobRepository {
       input.workspace_id,
       input.user_id
     );
-    return this.get(input);
+    return await this.get(input);
   }
 
-  private findByIdempotency(input: {
+  private async findByIdempotency(input: {
     workspace_id: string;
     user_id: string;
     type: string;
     idempotency_key: string;
-  }): JobRecord | undefined {
-    return mapJob(this.db.prepare(`
+  }): Promise<JobRecord | undefined> {
+    return mapJob(await this.db.prepare(`
       SELECT * FROM config_jobs
       WHERE workspace_id = ? AND user_id = ? AND type = ? AND idempotency_key = ?
     `).get(input.workspace_id, input.user_id, input.type, input.idempotency_key));

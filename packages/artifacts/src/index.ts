@@ -142,7 +142,7 @@ export class LocalArtifactService implements ArtifactService {
 
   async createArtifact(input: CreateArtifactInput): Promise<ArtifactSummary> {
     const mergedMetadata = mergeArtifactMetadata(input.metadata_json, input.citations);
-    const record = this.metadataStore.artifacts.create({
+    const record = await this.metadataStore.artifacts.create({
       user_id: input.user_id,
       session_id: input.session_id,
       run_id: input.run_id,
@@ -194,7 +194,7 @@ export class LocalArtifactService implements ArtifactService {
     if (!this.fileAssetService) {
       throw new Error("FILE_ASSET_SERVICE_REQUIRED");
     }
-    const file = this.fileAssetService.createRefFromPath({
+    const file = await this.fileAssetService.createRefFromPath({
       user_id: input.user_id,
       workspace_id: input.workspace_id,
       session_id: input.session_id,
@@ -206,7 +206,7 @@ export class LocalArtifactService implements ArtifactService {
       metadata: input.metadata
     });
     const mimeType = resolveArtifactMimeType(input.name, input.source_path);
-    const record = this.metadataStore.artifacts.create({
+    const record = await this.metadataStore.artifacts.create({
       user_id: input.user_id,
       session_id: input.session_id,
       run_id: input.run_id,

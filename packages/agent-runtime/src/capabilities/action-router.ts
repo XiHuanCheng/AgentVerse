@@ -32,7 +32,7 @@ export type ActionRouterOptions = {
     actionName: string;
     observation: unknown;
     rawResult: unknown;
-  }): ContextPackageRef | ActionContextProjection;
+  }): ContextPackageRef | ActionContextProjection | Promise<ContextPackageRef | ActionContextProjection>;
   projectProtocolEventResult?(input: {
     actionName: string;
     rawResult: unknown;
@@ -82,14 +82,14 @@ export class ActionRouter<TDomainState> {
   async execute(input: ExecuteActionInput): Promise<ActionExecutionResult> {
     const policy = this.options.serverPolicy({ actionName: input.actionName, input: input.input });
     if (!policy.allowed) {
-      this.rejectAction(input, policy.reasonCode, `ACTION_REJECTED:${policy.reasonCode}:${input.actionName}`);
+      return this.rejectAction(input, policy.reasonCode, `ACTION_REJECTED:${policy.reasonCode}:${input.actionName}`);
     }
     const authorization = this.options.resourceAuthorization?.({
       actionName: input.actionName,
       input: input.input
     });
     if (authorization && !authorization.allowed) {
-      this.rejectAction(
+      return this.rejectAction(
         input,
         authorization.reasonCode,
         `ACTION_REJECTED:${authorization.reasonCode}:${input.actionName}`
@@ -115,7 +115,7 @@ export class ActionRouter<TDomainState> {
         ...(input.abortSignal ? { abortSignal: input.abortSignal } : {})
       });
     }
-    const preparedState = this.protocolRuntime.getState(input.runId, input.segmentId);
+    const preparedState = await this.protocolRuntime.getState(input.runId, input.segmentId);
     await this.options.afterPreparatoryActions?.({
       actionName: input.actionName,
       domain: preparedState.domain,
@@ -142,7 +142,7 @@ export class ActionRouter<TDomainState> {
       return existing;
     }
     try {
-      this.protocolRuntime.beginAction({
+      await this.protocolRuntime.beginAction({
         runId: input.runId,
         segmentId: input.segmentId,
         actionId: input.actionId,
@@ -152,7 +152,7 @@ export class ActionRouter<TDomainState> {
     } catch (error) {
       const message = error instanceof Error ? error.message : "ACTION_NOT_ALLOWED";
       if (isAdmissionRejection(message)) {
-        this.rejectAction(input, message.split(":", 1)[0] ?? "ACTION_NOT_ALLOWED", message);
+        return this.rejectAction(input, message.split(":", 1)[0] ?? "ACTION_NOT_ALLOWED", message);
       }
       throw error;
     }
@@ -172,7 +172,7 @@ export class ActionRouter<TDomainState> {
       }, parsedInput);
     } catch (error) {
       try {
-        this.protocolRuntime.recordActionFailure({
+        await this.protocolRuntime.recordActionFailure({
           runId: input.runId,
           segmentId: input.segmentId,
           actionId: input.actionId,
@@ -191,7 +191,7 @@ export class ActionRouter<TDomainState> {
     try {
       rawResult = registered.action.outputSchema.parse(executionResult);
       const initialObservation = registered.action.projectObservation?.(rawResult) ?? rawResult;
-      const projection = this.options.projectContext({
+      const projection = await this.options.projectContext({
         actionName: input.actionName,
         observation: initialObservation,
         rawResult
@@ -202,7 +202,7 @@ export class ActionRouter<TDomainState> {
       observation = normalizedProjection.observation ?? initialObservation;
       contextPackageRef = normalizedProjection.contextPackageRef;
       contextPackage = normalizedProjection.contextPackage;
-      this.protocolRuntime.recordActionSuccess({
+      await this.protocolRuntime.recordActionSuccess({
         runId: input.runId,
         segmentId: input.segmentId,
         actionId: input.actionId,
@@ -218,7 +218,7 @@ export class ActionRouter<TDomainState> {
     } catch (error) {
       if (!isProtocolCommitContention(error)) {
         try {
-          this.protocolRuntime.recordActionFailure({
+          await this.protocolRuntime.recordActionFailure({
             runId: input.runId,
             segmentId: input.segmentId,
             actionId: input.actionId,
@@ -246,7 +246,7 @@ export class ActionRouter<TDomainState> {
     await this.options.afterAction?.({ actionName: input.actionName, rawResult });
     const automaticActions = this.options.automaticActions?.({
       actionName: input.actionName,
-      domain: this.protocolRuntime.getState(input.runId, input.segmentId).domain,
+      domain: (await this.protocolRuntime.getState(input.runId, input.segmentId)).domain,
       input: input.input,
       observation,
       rawResult
@@ -269,9 +269,9 @@ export class ActionRouter<TDomainState> {
     if (this.options.projectFinalObservation) {
       result = {
         ...result,
-        observation: this.options.projectFinalObservation({
+        observation: await this.options.projectFinalObservation({
           actionName: input.actionName,
-          domain: this.protocolRuntime.getState(input.runId, input.segmentId).domain,
+          domain: (await this.protocolRuntime.getState(input.runId, input.segmentId)).domain,
           observation: result.observation,
           rawResult: result.rawResult
         })
@@ -287,8 +287,8 @@ export class ActionRouter<TDomainState> {
     this.protocolRuntime = runtime;
   }
 
-  private rejectAction(input: ExecuteActionInput, reasonCode: string, message: string): never {
-    this.protocolRuntime.recordActionRejection({
+  private async rejectAction(input: ExecuteActionInput, reasonCode: string, message: string): Promise<never> {
+    await this.protocolRuntime.recordActionRejection({
       runId: input.runId,
       segmentId: input.segmentId,
       actionId: input.actionId,

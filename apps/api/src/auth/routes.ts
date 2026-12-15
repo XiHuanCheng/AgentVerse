@@ -96,7 +96,7 @@ export async function handleAuthApiRequest(
 
     const identity = requireIdentity(context);
     if (root === "csrf" && segments[1] === "refresh" && request.method === "POST") {
-      const rotated = context.authService.rotateCsrf(identity);
+      const rotated = await context.authService.rotateCsrf(identity);
       appendCsrfCookie(response, rotated.csrfToken, {
         path: context.cookiePath,
         secure: context.cookieSecure,
@@ -116,7 +116,7 @@ export async function handleAuthApiRequest(
       return true;
     }
     if (root === "logout" && request.method === "POST") {
-      const result = context.authService.logout(identity);
+      const result = await context.authService.logout(identity);
       appendClearAuthCookies(response, {
         path: context.cookiePath,
         secure: context.cookieSecure
@@ -125,7 +125,7 @@ export async function handleAuthApiRequest(
       return true;
     }
     if (root === "logout-all" && request.method === "POST") {
-      const result = context.authService.logoutAll(identity);
+      const result = await context.authService.logoutAll(identity);
       appendClearAuthCookies(response, {
         path: context.cookiePath,
         secure: context.cookieSecure
@@ -134,11 +134,11 @@ export async function handleAuthApiRequest(
       return true;
     }
     if (root === "sessions" && request.method === "GET") {
-      sendJson(response, 200, createSuccessResult(context.authService.listSessions(identity)));
+      sendJson(response, 200, createSuccessResult(await context.authService.listSessions(identity)));
       return true;
     }
     if (root === "sessions" && segments[1] && request.method === "DELETE") {
-      sendJson(response, 200, createSuccessResult(context.authService.revokeSession(identity, segments[1])));
+      sendJson(response, 200, createSuccessResult(await context.authService.revokeSession(identity, segments[1])));
       return true;
     }
     if (root === "password" && segments[1] === "change" && request.method === "POST") {
@@ -158,11 +158,11 @@ export async function handleAuthApiRequest(
   }
 }
 
-export function resolvePasswordSessionIdentity(
+export async function resolvePasswordSessionIdentity(
   authService: AuthService,
   request: IncomingMessage
-): AuthIdentity {
-  return authService.authenticateSession(parseCookies(request)[SESSION_COOKIE]);
+): Promise<AuthIdentity> {
+  return await authService.authenticateSession(parseCookies(request)[SESSION_COOKIE]);
 }
 
 export function authMeDto(identity: AuthIdentity): Record<string, unknown> {

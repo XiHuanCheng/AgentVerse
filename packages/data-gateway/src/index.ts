@@ -70,7 +70,7 @@ import type {
   TestConnectInput
 } from "./types.js";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export { createDemoDuckDbConfig, demoDuckDbPath } from "./demo-duckdb.js";
@@ -119,7 +119,7 @@ export class LocalDataGateway implements DataGateway {
   }
 
   async listDataSources(input: ListDataSourcesInput): Promise<DataSourceSummary[]> {
-    return this.metadataStore.dataSources.list(input).map(dataSourceRecordToSummary);
+    return (await this.metadataStore.dataSources.list(input)).map(dataSourceRecordToSummary);
   }
 
   async supportTypes(): Promise<SupportedDataSourceType[]> {
@@ -127,7 +127,7 @@ export class LocalDataGateway implements DataGateway {
   }
 
   async registerDataSource(input: RegisterDataSourceInput): Promise<DataSourceSummary> {
-    const record = this.metadataStore.dataSources.create({
+    const record = await this.metadataStore.dataSources.create({
       user_id: input.user_id,
       id: input.id,
       name: input.name,
@@ -141,10 +141,10 @@ export class LocalDataGateway implements DataGateway {
 
   async testConnect(input: TestConnectInput): Promise<{ ok: boolean; message: string }> {
     throwIfAborted(input.signal);
-    const dataSource = this.metadataStore.dataSources.get(input);
-    const adapter = this.createAdapter(dataSource, input.workspace_id);
+    const dataSource = await this.metadataStore.dataSources.get(input);
+    const adapter = await this.createAdapter(dataSource, input.workspace_id);
     await adapter.inspectSchema({ signal: input.signal });
-    this.metadataStore.dataSources.touchTest({
+    await this.metadataStore.dataSources.touchTest({
       user_id: input.user_id,
       datasource_id: input.datasource_id,
       status: "ready"
@@ -155,8 +155,8 @@ export class LocalDataGateway implements DataGateway {
 
   async inspectSchema(input: InspectSchemaInput): Promise<SchemaSummary> {
     throwIfAborted(input.signal);
-    const dataSource = this.metadataStore.dataSources.get(input);
-    const adapter = this.createAdapter(dataSource, input.workspace_id);
+    const dataSource = await this.metadataStore.dataSources.get(input);
+    const adapter = await this.createAdapter(dataSource, input.workspace_id);
     const resourcePolicy = dataSourcePolicy(dataSource);
     const schema = await adapter.inspectSchema({ signal: input.signal });
     const tableNames = allowedTableSet(input.table_names, resourcePolicy.tableAllowlist);
@@ -170,8 +170,8 @@ export class LocalDataGateway implements DataGateway {
 
   async previewTable(input: PreviewTableInput): Promise<TableResult> {
     throwIfAborted(input.signal);
-    const dataSource = this.metadataStore.dataSources.get(input);
-    const adapter = this.createAdapter(dataSource);
+    const dataSource = await this.metadataStore.dataSources.get(input);
+    const adapter = await this.createAdapter(dataSource);
     const resourcePolicy = dataSourcePolicy(dataSource);
     assertTableAllowed(input.table, resourcePolicy);
     if (resourcePolicy.allowSample === false) {
@@ -195,11 +195,11 @@ export class LocalDataGateway implements DataGateway {
     const startedAt = Date.now();
     const auditLogId = randomUUID();
     let auditLogCreated = false;
-    const dataSource = this.metadataStore.dataSources.get(input);
+    const dataSource = await this.metadataStore.dataSources.get(input);
     const guard = guardReadonlySql(input.sql);
 
     if (!guard.allowed) {
-      this.metadataStore.sqlAuditLogs.create({
+      await this.metadataStore.sqlAuditLogs.create({
         user_id: input.user_id,
         id: auditLogId,
         datasource_id: input.datasource_id,
@@ -228,7 +228,7 @@ export class LocalDataGateway implements DataGateway {
 
     try {
       const workspaceId = input.workspace_id ?? this.policy.workspaceId ?? "default";
-      const adapter = this.createAdapter(dataSource, workspaceId);
+      const adapter = await this.createAdapter(dataSource, workspaceId);
       const result = await withTimeout(
         adapter.runSqlReadonly({
           sql: guard.normalized_sql,
@@ -240,7 +240,7 @@ export class LocalDataGateway implements DataGateway {
       );
       const maskedResult = normalizeTableResult(maskTableResult(result, resourcePolicy.maskFields));
       const elapsedMs = Date.now() - startedAt;
-      const audit = this.metadataStore.sqlAuditLogs.create({
+      const audit = await this.metadataStore.sqlAuditLogs.create({
         user_id: input.user_id,
         id: auditLogId,
         datasource_id: input.datasource_id,
@@ -252,7 +252,7 @@ export class LocalDataGateway implements DataGateway {
       });
       auditLogCreated = true;
       const run = input.run_id
-        ? this.metadataStore.runs.get({ user_id: input.user_id, run_id: input.run_id })
+        ? await this.metadataStore.runs.get({ user_id: input.user_id, run_id: input.run_id })
         : undefined;
       const artifact = run ? await this.createSqlResultArtifact({
         auditId: audit.id,
@@ -264,7 +264,7 @@ export class LocalDataGateway implements DataGateway {
         workspaceId
       }) : undefined;
       if (run) {
-        this.metadataStore.queryHistory.create({
+        await this.metadataStore.queryHistory.create({
           user_id: input.user_id,
           workspace_id: workspaceId,
           session_id: run.session_id,
@@ -287,7 +287,7 @@ export class LocalDataGateway implements DataGateway {
       const isTimeout = error instanceof Error && error.message === "SQL_TIMEOUT";
       const isCancelled = error instanceof Error && isAbortError(error);
       if (!auditLogCreated) {
-        this.metadataStore.sqlAuditLogs.create({
+        await this.metadataStore.sqlAuditLogs.create({
           user_id: input.user_id,
           id: auditLogId,
           datasource_id: input.datasource_id,
@@ -325,7 +325,7 @@ export class LocalDataGateway implements DataGateway {
     };
     const name = `SQL result ${input.auditId}.csv`;
     try {
-      const path = writeSqlResultCsv(input.auditId, input.result);
+      const path = await writeSqlResultCsv(input.auditId, input.result);
       return await this.artifactService.createArtifactFromFile({
         user_id: input.userId,
         workspace_id: input.workspaceId ?? this.policy.workspaceId ?? "default",
@@ -350,9 +350,9 @@ export class LocalDataGateway implements DataGateway {
     }
   }
 
-  private createAdapter(dataSource: DataSourceRecord, workspaceId = this.policy.workspaceId ?? "default"): DataSourceAdapter {
+  private async createAdapter(dataSource: DataSourceRecord, workspaceId = this.policy.workspaceId ?? "default"): Promise<DataSourceAdapter> {
     const credentials = dataSource.credential_ref
-      ? this.metadataStore.secrets.get({
+      ? await this.metadataStore.secrets.get({
           ref: dataSource.credential_ref,
           workspace_id: workspaceId,
           user_id: dataSource.user_id
@@ -537,9 +537,9 @@ const stringArray = (value: unknown): string[] =>
 const positiveNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
-const writeSqlResultCsv = (auditId: string, result: TableResult): string => {
+const writeSqlResultCsv = async (auditId: string, result: TableResult): Promise<string> => {
   const root = process.env.SQL_RESULT_EXPORT_ROOT ?? join(process.env.STORAGE_ROOT_DIR ?? "storage", "sql-results");
-  mkdirSync(root, { recursive: true });
+  await mkdir(root, { recursive: true });
   const path = join(root, `${auditId}.csv`);
   const escape = (value: unknown): string => {
     const text = value === null || value === undefined ? "" : String(value);
@@ -549,7 +549,7 @@ const writeSqlResultCsv = (auditId: string, result: TableResult): string => {
     result.columns.map(escape).join(","),
     ...result.rows.map((row) => row.map(escape).join(","))
   ];
-  writeFileSync(path, `${lines.join("\n")}\n`, "utf8");
+  await writeFile(path, `${lines.join("\n")}\n`, "utf8");
   return path;
 };
 

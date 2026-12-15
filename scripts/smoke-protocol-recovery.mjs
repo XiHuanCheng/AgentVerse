@@ -13,17 +13,17 @@ const sessionId = "protocol-session";
 const runId = "protocol-run";
 
 try {
-  let store = createMetadataStore({ database_path: databasePath });
-  const { userId } = createVerifiedTestIdentity(store);
-  store.sessions.create({ user_id: userId, id: sessionId, title: "Protocol recovery" });
-  store.runs.create({
+  let store = await createMetadataStore({ database_path: databasePath });
+  const { userId } = await createVerifiedTestIdentity(store);
+  await store.sessions.create({ user_id: userId, id: sessionId, title: "Protocol recovery" });
+  await store.runs.create({
     user_id: userId,
     id: runId,
     session_id: sessionId,
     user_input: "Analyze orders",
     status: "running"
   });
-  store.contextPackageSnapshots.create({
+  await store.contextPackageSnapshots.create({
     user_id: userId,
     session_id: sessionId,
     run_id: runId,
@@ -32,7 +32,7 @@ try {
     payload: { packageId: "context-1", revision: 0 }
   });
   const initialState = createState(0, "semantic_grounding");
-  store.protocolStates.compareAndSet({
+  await store.protocolStates.compareAndSet({
     user_id: userId,
     run_id: runId,
     segment_id: "segment-1",
@@ -40,7 +40,7 @@ try {
     state: initialState
   });
 
-  assert.throws(() => store.protocolStates.compareAndSet({
+  await assert.rejects(async () => await store.protocolStates.compareAndSet({
     user_id: userId,
     run_id: runId,
     segment_id: "segment-1",
@@ -57,23 +57,23 @@ try {
     protocolVersion: "1",
     revision: 1
   };
-  store.protocolStates.compareAndSetWithEvents({
+  await store.protocolStates.compareAndSetWithEvents({
     user_id: userId,
     run_id: runId,
     segment_id: "segment-1",
     expected_revision: 0,
     state: createState(1, "execution")
   }, [stateUpdatedEvent]);
-  store.close();
+  await store.close();
 
-  store = createMetadataStore({ database_path: databasePath });
-  const recovered = store.protocolStates.latestByRun({ user_id: userId, run_id: runId });
+  store = await createMetadataStore({ database_path: databasePath });
+  const recovered = await store.protocolStates.latestByRun({ user_id: userId, run_id: runId });
   assert.equal(recovered?.revision, 1);
   assert.equal(JSON.parse(recovered?.state_json ?? "{}").phase, "execution");
-  assert.deepEqual(store.protocolStates.pendingEvents({ user_id: userId, run_id: runId }), [stateUpdatedEvent]);
-  store.protocolStates.acknowledgeEvent({ user_id: userId, event_id: stateUpdatedEvent.eventId });
-  assert.deepEqual(store.protocolStates.pendingEvents({ user_id: userId, run_id: runId }), []);
-  assert.throws(() => store.protocolStates.compareAndSet({
+  assert.deepEqual(await store.protocolStates.pendingEvents({ user_id: userId, run_id: runId }), [stateUpdatedEvent]);
+  await store.protocolStates.acknowledgeEvent({ user_id: userId, event_id: stateUpdatedEvent.eventId });
+  assert.deepEqual(await store.protocolStates.pendingEvents({ user_id: userId, run_id: runId }), []);
+  await assert.rejects(async () => await store.protocolStates.compareAndSet({
     user_id: userId,
     run_id: runId,
     segment_id: "segment-missing-context",
@@ -84,7 +84,7 @@ try {
       contextPackageRef: { packageId: "missing-context", revision: 0 }
     }
   }), /PROTOCOL_CONTEXT_REF_NOT_FOUND:missing-context@0/);
-  store.close();
+  await store.close();
 
   console.log("Protocol recovery smoke OK: CAS, event journal, restart recovery, and ContextPackage refs verified.");
 } finally {

@@ -1,7 +1,7 @@
 import { taskCheckTool, taskCompleteTool, taskWriteTool } from "@mastra/core/harness";
 import { Mastra } from "@mastra/core/mastra";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 
 import {
   CONVERSATION_WORKING_MEMORY_CONFIG,
@@ -54,6 +54,7 @@ try {
   const completed = await taskCompleteTool.execute({ id: "inspect" }, secondContext);
   assert(completed.tasks[0].status === "completed", "task_complete should persist the status transition");
   const configured = await createDataFoundry({
+    explicitProtocol: { protocolId: "general-task", protocolVersion: "1" },
     dataGateway: {},
     emitter: { emit: () => undefined },
     messages: [],
@@ -121,7 +122,7 @@ try {
   await workingMemoryRuntime.close();
   console.log("Task state smoke OK: builtin tools persist by thread in application-level Mastra LibSQL");
 } finally {
-  rmSync(smokeRoot, { force: true, recursive: true });
+  await rm(smokeRoot, { force: true, recursive: true, maxRetries: 6 });
 }
 
 function assert(condition, message) {

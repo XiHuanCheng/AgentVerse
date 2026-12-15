@@ -6,20 +6,20 @@ import { describe, expect, it } from "vitest";
 import { createMetadataStore, createVerifiedTestIdentity } from "./index.js";
 
 describe("SessionRepository.delete", () => {
-  it("deletes persisted protocol state and journal events with the session", () => {
+  it("deletes persisted protocol state and journal events with the session", async () => {
     const root = mkdtempSync(join(tmpdir(), "session-delete-protocol-"));
-    const metadata = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-      const { userId } = createVerifiedTestIdentity(metadata);
+    const metadata = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+      const { userId } = await createVerifiedTestIdentity(metadata);
     try {
-      metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
-      metadata.runs.create({
+      await metadata.sessions.create({ user_id: userId, id: "session-1", title: "Protocol" });
+      await metadata.runs.create({
         user_id: userId,
         id: "run-1",
         session_id: "session-1",
         user_input: "test",
         status: "completed"
       });
-      metadata.contextPackageSnapshots.create({
+      await metadata.contextPackageSnapshots.create({
         user_id: userId,
         session_id: "session-1",
         run_id: "run-1",
@@ -27,7 +27,7 @@ describe("SessionRepository.delete", () => {
         revision: 0,
         payload: {}
       });
-      metadata.protocolStates.compareAndSetWithEvents({
+      await metadata.protocolStates.compareAndSetWithEvents({
         user_id: userId,
         run_id: "run-1",
         segment_id: "segment-1",
@@ -53,19 +53,19 @@ describe("SessionRepository.delete", () => {
         revision: 0
       }]);
 
-      expect(metadata.sessions.delete({ user_id: userId, session_id: "session-1" })).toEqual({
+      expect(await metadata.sessions.delete({ user_id: userId, session_id: "session-1" })).toEqual({
         deleted: true,
         deletedSessionIds: ["session-1"]
       });
-      expect(metadata.sessions.list({ user_id: userId })).toHaveLength(0);
-      expect(metadata.protocolStates.find({
+      expect(await metadata.sessions.list({ user_id: userId })).toHaveLength(0);
+      expect(await metadata.protocolStates.find({
         user_id: userId,
         run_id: "run-1",
         segment_id: "segment-1"
       })).toBeUndefined();
-      expect(metadata.protocolStates.pendingEvents({ user_id: userId, run_id: "run-1" })).toEqual([]);
+      expect(await metadata.protocolStates.pendingEvents({ user_id: userId, run_id: "run-1" })).toEqual([]);
     } finally {
-      metadata.close();
+      await metadata.close();
       rmSync(root, { recursive: true, force: true });
     }
   });

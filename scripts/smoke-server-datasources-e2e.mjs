@@ -39,7 +39,7 @@ if (targets.length === 0) {
   process.exit(0);
 }
 
-const metadataStore = createMetadataStore({
+const metadataStore = await createMetadataStore({
   database_path: join(root, "metadata.sqlite"),
   secret_master_key: "server-datasources-e2e-master-key"
 });

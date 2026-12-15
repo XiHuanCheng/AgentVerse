@@ -1,7 +1,7 @@
 import type { FileAssetService } from "@datafoundry/files";
 import type { ConfigResourceRecord, MetadataStore } from "@datafoundry/metadata";
 import * as yaml from "js-yaml";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
 
@@ -219,14 +219,14 @@ export const buildSkillResourcePayload = (input: {
 };
 
 /** Select the exact skill set that one run is allowed to expose through Mastra workspace skills. */
-export const selectSkillsForRun = (input: SelectSkillsInput): SkillSelectionResult => {
+export const selectSkillsForRun = async (input: SelectSkillsInput): Promise<SkillSelectionResult> => {
   const workspaceId = input.workspaceId ?? "default";
   const policy = input.runConfig.skillPolicy;
-  const candidates = input.metadataStore.configResources.list({
+  const candidates = (await input.metadataStore.configResources.list({
     workspace_id: workspaceId,
     user_id: input.userId,
     kind: "skill"
-  }).map(configResourceToSkillRecord);
+  })).map(configResourceToSkillRecord);
   const explicitIds = unique([
     ...input.runConfig.skillIds,
     ...input.runConfig.enabledSkillIds,
@@ -288,7 +288,7 @@ export const selectSkillsForRun = (input: SelectSkillsInput): SkillSelectionResu
 export const materializeSkillPackages = async (input: MaterializeSkillPackagesInput): Promise<MaterializedSkill[]> => {
   const workspaceId = input.workspaceId ?? "default";
   const skillsRoot = resolve(input.runDir, "skills");
-  mkdirSync(skillsRoot, { recursive: true });
+  await mkdir(skillsRoot, { recursive: true });
   const materialized: MaterializedSkill[] = [];
   for (const skill of input.skills) {
     if (!skill.packageFileRefId) {
@@ -297,15 +297,15 @@ export const materializeSkillPackages = async (input: MaterializeSkillPackagesIn
     const skillDirName = safePathSegment(skill.name || skill.id);
     const skillDir = resolve(skillsRoot, skillDirName);
     assertChildPath(skillsRoot, skillDir);
-    rmSync(skillDir, { force: true, recursive: true });
-    mkdirSync(skillDir, { recursive: true });
-    const packageFile = input.fileAssetService.readRef({
+    await rm(skillDir, { force: true, recursive: true });
+    await mkdir(skillDir, { recursive: true });
+    const packageFile = await input.fileAssetService.readRef({
       id: skill.packageFileRefId,
       user_id: input.userId,
       workspace_id: workspaceId
     });
     if (skill.packageFormat === "skill-md") {
-      writeFileSync(resolve(skillDir, "SKILL.md"), packageFile.body);
+      await writeFile(resolve(skillDir, "SKILL.md"), packageFile.body);
     } else {
       await extractZipToSkillDir(packageFile.body, skillDir);
     }
@@ -493,21 +493,21 @@ const extractZipToSkillDir = async (buffer: Buffer, targetDir: string): Promise<
   const rootPrefix = skillEntry.name.endsWith("/SKILL.md")
     ? skillEntry.name.slice(0, -"SKILL.md".length)
     : "";
-  entries.forEach((entry) => {
+  for (const entry of entries) {
     if (rootPrefix && !entry.name.startsWith(rootPrefix)) {
-      return;
+      continue;
     }
     const relativeName = rootPrefix && entry.name.startsWith(rootPrefix)
       ? entry.name.slice(rootPrefix.length)
       : entry.name;
     if (!relativeName) {
-      return;
+      continue;
     }
     const targetPath = resolve(targetDir, relativeName);
     assertChildPath(targetDir, targetPath);
-    mkdirSync(dirname(targetPath), { recursive: true });
-    writeFileSync(targetPath, entry.content);
-  });
+    await mkdir(dirname(targetPath), { recursive: true });
+    await writeFile(targetPath, entry.content);
+  }
 };
 
 const parseFrontmatter = (value: string): Record<string, unknown> => {

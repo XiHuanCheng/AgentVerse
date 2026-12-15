@@ -64,10 +64,10 @@ export class LongTermMemoryService {
       new DeterministicLongTermMemoryExtractor().extract(input)
     );
     throwIfAborted(input.signal);
-    return candidates
+    return (await Promise.all(candidates
       .filter((candidate: LongTermMemoryCandidate) => isPersistableCandidate(candidate, input))
       .slice(0, this.maxCandidates)
-      .map((candidate: LongTermMemoryCandidate) => this.repository.upsert({
+      .map(async (candidate: LongTermMemoryCandidate) => await this.repository.upsert({
         id: createMemoryId(input, candidate),
         user_id: input.userId,
         scope: candidate.scope,
@@ -83,7 +83,7 @@ export class LongTermMemoryService {
         ...(candidate.scope === "datasource" && input.datasourceId ? { datasource_id: input.datasourceId } : {}),
         source: this.extractor.kind,
         source_run_id: input.runId
-      }));
+      }))));
   }
 }
 

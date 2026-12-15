@@ -12,34 +12,34 @@ describe("session branch intent pinning", () => {
   let metadata: MetadataStore;
   let userId: string;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), "session-branch-intent-"));
-    metadata = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-    userId = createVerifiedTestIdentity(metadata).userId;
-    metadata.sessions.create({ user_id: userId, id: "parent", title: "parent" });
-    metadata.runs.create({
+    metadata = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+    userId = (await createVerifiedTestIdentity(metadata)).userId;
+    await metadata.sessions.create({ user_id: userId, id: "parent", title: "parent" });
+    await metadata.runs.create({
       user_id: userId, id: "run-a", session_id: "parent", user_input: "分析订单", status: "completed"
     });
-    metadata.runs.create({
+    await metadata.runs.create({
       user_id: userId, id: "run-b", session_id: "parent", user_input: "分析退货", status: "completed"
     });
   });
 
-  afterEach(() => {
-    metadata.close();
+  afterEach(async () => {
+    await metadata.close();
     rmSync(root, { recursive: true, force: true });
   });
 
-  const seedRevisions = () => {
-    const first = metadata.sessionIntents.upsert({
+  const seedRevisions = async () => {
+    const first = await metadata.sessionIntents.upsert({
       user_id: userId, session_id: "parent", protocol_id: "data-analysis",
       protocol_version: "1", intent_text: "分析订单", source_run_id: "run-a"
     });
-    const second = metadata.sessionIntents.upsert({
+    const second = await metadata.sessionIntents.upsert({
       user_id: userId, session_id: "parent", protocol_id: "data-analysis",
       protocol_version: "1", intent_text: "分析退货", source_run_id: "run-b"
     });
-    metadata.sessionIntents.bindRun({
+    await metadata.sessionIntents.bindRun({
       user_id: userId,
       run_id: "run-b",
       session_id: "parent",
@@ -50,22 +50,22 @@ describe("session branch intent pinning", () => {
     return { first, second };
   };
 
-  it("uses the target run base revision for a run rewrite branch", () => {
-    const { first } = seedRevisions();
-    const created = createSessionBranch({
+  it("uses the target run base revision for a run rewrite branch", async () => {
+    const { first } = await seedRevisions();
+    const created = await createSessionBranch({
       activeSessionId: "parent", metadataStore: metadata, runId: "run-b", userId
     });
 
     expect(created.branch.fork_intent_revision_id).toBe(first.id);
     expect(created.session.session_kind).toBe("datalab");
-    expect(metadata.sessionIntents.resolveForSession({
+    expect((await metadata.sessionIntents.resolveForSession({
       user_id: userId, session_id: created.session.id
-    })?.id).toBe(first.id);
+    }))?.id).toBe(first.id);
   });
 
-  it("uses the checkpoint active revision for a checkpoint branch", () => {
-    const { second } = seedRevisions();
-    const snapshot = metadata.contextPackageSnapshots.create({
+  it("uses the checkpoint active revision for a checkpoint branch", async () => {
+    const { second } = await seedRevisions();
+    const snapshot = await metadata.contextPackageSnapshots.create({
       user_id: userId,
       session_id: "parent",
       run_id: "run-b",
@@ -73,7 +73,7 @@ describe("session branch intent pinning", () => {
       revision: 0,
       payload: {}
     });
-    metadata.checkpoints.create({
+    await metadata.checkpoints.create({
       id: "checkpoint-b",
       user_id: userId,
       session_id: "parent",
@@ -86,7 +86,7 @@ describe("session branch intent pinning", () => {
       label: "after handoff",
       intent_revision_id: second.id
     });
-    const created = createSessionBranch({
+    const created = await createSessionBranch({
       activeSessionId: "parent", checkpointId: "checkpoint-b", metadataStore: metadata, userId
     });
 

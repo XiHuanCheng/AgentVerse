@@ -116,7 +116,7 @@ const emitEarlyRunFailure = (
   subscriber.complete();
 };
 
-const persistEarlyFailedUserMessage = (input: {
+const persistEarlyFailedUserMessage = async (input: {
   errorMessage: string;
   isResume: boolean;
   metadataStore: MetadataStore;
@@ -125,28 +125,28 @@ const persistEarlyFailedUserMessage = (input: {
   sessionId: string;
   userId: string;
   userInput: string;
-}): void => {
+}): Promise<void> => {
   if (input.isResume || !input.userInput.trim() ||
-      input.metadataStore.runs.find({ user_id: input.userId, run_id: input.runId })) {
+      await input.metadataStore.runs.find({ user_id: input.userId, run_id: input.runId })) {
     return;
   }
   try {
-    input.metadataStore.sessions.create({
+    await input.metadataStore.sessions.create({
       user_id: input.userId,
       id: input.sessionId,
       session_kind: newRunSessionKind(input.runInput)
     });
     // Only a successful new claim owns this failure. A repeated run ID must
     // never modify an existing attempt, even when config resolution fails.
-    const execution = RunLifecycle.claim(input.metadataStore, {
+    const execution = await RunLifecycle.claim(input.metadataStore, {
       user_id: input.userId,
       id: input.runId,
       session_id: input.sessionId,
       user_input: input.userInput,
       model_name: "unresolved"
     });
-    execution.transition({ status: "failed", errorMessage: input.errorMessage });
-    const record = persistCurrentUserMessage({
+    await execution.transition({ status: "failed", errorMessage: input.errorMessage });
+    const record = await persistCurrentUserMessage({
       currentUserText: input.userInput,
       repository: input.metadataStore.conversationMessages,
       runId: input.runId,
@@ -154,7 +154,7 @@ const persistEarlyFailedUserMessage = (input: {
       sessionId: input.sessionId,
       userId: input.userId
     });
-    input.metadataStore.sessions.touchLastMessage({
+    await input.metadataStore.sessions.touchLastMessage({
       user_id: input.userId,
       session_id: input.sessionId,
       last_message_at: record.created_at
@@ -189,7 +189,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
         process.env.AV_POSTGRES_URL, envConfig.storage.secret_master_key, process.env.AV_PG_SCHEMA
       );
     }
-    return createMetadataStore({
+    return await createMetadataStore({
       database_path: process.env.METADATA_DB_PATH ?? join(envConfig.storage.root_dir, "metadata", "workbench.sqlite"),
       ...(envConfig.storage.secret_master_key ? { secret_master_key: envConfig.storage.secret_master_key } : {})
     });
@@ -218,6 +218,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
       ...(envConfig.embedding.api_key ? { api_key: envConfig.embedding.api_key } : {})
     }
   });
+  await knowledgeService.initializeSchema();
   const ownsTaskStateRuntime = options.taskStateRuntime === undefined;
   // Mastra init and builtin skill materialization are independent — overlap them.
   const taskStateRuntimePromise =
@@ -232,7 +233,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
   const taskStateRuntime = await timer.measure("mastra_runtime", () => taskStateRuntimePromise);
 
   // An empty local registry says nothing about workers in other API instances.
-  const reclaim = () => reclaimOrphanedQueuedAndRunningRuns({ metadataStore });
+  const reclaim = async () => await reclaimOrphanedQueuedAndRunningRuns({ metadataStore });
   const reclaimedActiveRuns = await timer.measure("stale_active_run_reclaim", reclaim);
   if (reclaimedActiveRuns > 0) {
     console.log(`[startup] stale active run reclaim: canceled=${reclaimedActiveRuns}`);
@@ -258,7 +259,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
 
       if (request.method === "GET" && requestUrl.pathname === "/ready") {
         try {
-          await metadataStore.db.allAsync?.("SELECT 1", []);
+          await metadataStore.db.prepare("SELECT 1").get();
         } catch {
           sendJson(response, 503, createErrorResult("INTERNAL_ERROR", "Metadata unavailable."));
           return;
@@ -283,7 +284,7 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
       if (requestUrl.pathname.startsWith("/api/v1/auth/")) {
         let identity: AuthIdentity | undefined;
         try {
-          identity = resolvePasswordSessionIdentity(authService, request);
+          identity = await resolvePasswordSessionIdentity(authService, request);
         } catch {
           identity = undefined;
         }
@@ -297,11 +298,11 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
         }
       }
 
-      const authContext = resolveRequestAuth(request, authService);
+      const authContext = await resolveRequestAuth(request, authService);
       if (isUnsafeMethod(request.method)) {
         authService.validateCsrf(authContext.identity, headerString(request.headers["x-csrf-token"]));
       }
-      removeLegacyBuiltinDemoDataSourceOnce(metadataStore, authContext.user.id);
+      await removeLegacyBuiltinDemoDataSourceOnce(metadataStore, authContext.user.id);
       await ensureBuiltinConfigResourcesOnce(
         authContext.user.id,
         authContext.workspaceId,
@@ -382,16 +383,22 @@ export const createServer = async (options: CreateServerOptions = {}): Promise<S
     }
   });
 
-  const sweep = setInterval(() => {
-    try { reclaim(); } catch (error) { console.warn("[runtime] lease recovery failed", error); }
+  const sweep = setInterval(async () => {
+    try { await reclaim(); } catch (error) { console.warn("[runtime] lease recovery failed", error); }
   }, RUN_LEASE_MS / 2).unref();
-  server.on("close", () => {
+  const close = server.close.bind(server);
+  let cleanup: Promise<void> | undefined;
+  server.once("close", () => {
     clearInterval(sweep);
-    void closeMarketingStore();
-    metadataStore.close();
-    if (ownsTaskStateRuntime) {
-      void taskStateRuntime.close();
-    }
+    cleanup = Promise.all([
+      closeMarketingStore(),
+      metadataStore.close(),
+      ownsTaskStateRuntime ? taskStateRuntime.close() : undefined
+    ]).then(() => {}, error => console.warn("[shutdown]", error));
+  });
+  // Wait for worker threads to release the database files before resolving close callbacks.
+  server.close = callback => close(error => {
+    if (callback) void (cleanup ?? Promise.resolve()).then(() => callback(error));
   });
 
   return server;
@@ -462,11 +469,12 @@ const handleCopilotKitRequest = async ({
   } as unknown as Parameters<typeof copilotRuntimeNodeHttpEndpoint>[0];
   const endpoint = copilotRuntimeNodeHttpEndpoint(endpointOptions);
 
-  try {
-    await endpoint(request, response);
-  } catch (error) {
-    throw error;
+  // During asynchronous authentication Node may receive the entire body.
+  // CopilotKit treats req.complete as consumed even when bytes are still buffered.
+  if (request.complete && request.readableLength > 0) {
+    Object.assign(request, { body: request.read() });
   }
+  await endpoint(request, response);
 };
 
 type DataFoundryAgUiAgentInput = {
@@ -520,9 +528,9 @@ class DataFoundryAgUiAgent extends AbstractAgent {
         const sessionId = runInput.threadId;
         // Operations threads only accept their versioned commands. Reject before even a
         // failed general/DataLab run can append a message to the shared session.
-        if (getPlatformOpsIndex(this.input.metadataStore, {
+        if ((await getPlatformOpsIndex(this.input.metadataStore, {
           userId: this.input.user.id, workspaceId: this.input.workspaceId
-        }, [sessionId]).has(sessionId)) {
+        }, [sessionId])).has(sessionId)) {
           emitEarlyRunFailure(subscriber, runId, "请在跨境平台运营的 AI 助手中继续对话。");
           return;
         }
@@ -551,7 +559,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             runTimeoutMs,
             selectedSkills,
             skillSelection
-          } = resolveRunConfig({
+          } = await resolveRunConfig({
             ...(this.input.defaultDatasourceId
               ? { defaultDatasourceId: this.input.defaultDatasourceId }
               : {}),
@@ -564,7 +572,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           }));
         } catch (error) {
           const message = reportRunError(error, runId);
-          persistEarlyFailedUserMessage({
+          await persistEarlyFailedUserMessage({
             errorMessage: message,
             isResume: Boolean(interactionResume),
             metadataStore: this.input.metadataStore,
@@ -578,7 +586,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           return;
         }
         const runEventWriter = new RunEventWriter(this.input.metadataStore.runEvents);
-        const identity = resolveRunIdentity({
+        const identity = await resolveRunIdentity({
           effectiveRunConfig,
           ...(interactionResume ? { interactionResume } : {}),
           metadataStore: this.input.metadataStore,
@@ -600,22 +608,30 @@ class DataFoundryAgUiAgent extends AbstractAgent {
 
         // Start renewing before any asynchronous setup. Cancellation during this
         // window aborts setup and is rechecked before invoking the first tool.
-        let onCancel = (reason = "RUN_CANCELLED"): void => {
+        let onCancel = async (reason = "RUN_CANCELLED"): Promise<void> => {
           if (terminalStarted) return;
           terminalStarted = true;
           runAbortController.abort(new Error(reason));
-          execution.cancellationEvents().forEach(({ event }) => subscriber.next(event));
+          (await execution.cancellationEvents()).forEach(({ event }) => subscriber.next(event));
           subscriber.complete();
         };
         const unregisterCancel = this.input.runCancelRegistry.register({
-          cancel: reason => onCancel(reason), runId, sessionId, userId: this.input.user.id
+          cancel: async reason => await onCancel(reason), runId, sessionId, userId: this.input.user.id
         });
-        const heartbeat = setInterval(() => {
+        let renewing = false;
+        const heartbeat = setInterval(async () => {
+          if (renewing) return;
+          renewing = true;
           try {
-            if (!execution.heartbeat()) onCancel("RUN_LEASE_LOST");
+            const renewed = await execution.heartbeat().catch(error => {
+              console.warn("[runtime] cannot renew lease", runId, error);
+              return false;
+            });
+            if (!renewed) await onCancel("RUN_LEASE_LOST");
           } catch (error) {
-            console.warn("[runtime] cannot renew lease", runId, error);
-            onCancel("RUN_LEASE_LOST");
+            subscriber.error(error);
+          } finally {
+            renewing = false;
           }
         }, HEARTBEAT_MS).unref();
         subscriber.add(() => {
@@ -624,17 +640,18 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           if (!terminalStarted) {
             terminalStarted = true;
             runAbortController.abort(new Error("RUN_SUBSCRIBER_CLOSED"));
-            execution.transition({ status: "canceled", errorMessage: "RUN_SUBSCRIBER_CLOSED" });
+            void execution.transition({ status: "canceled", errorMessage: "RUN_SUBSCRIBER_CLOSED" })
+              .catch(error => console.warn("[runtime] disconnect cleanup failed",runId,error));
             void destroyWorkspace?.().catch(() => undefined);
           }
         });
-        const stopped = (): boolean => {
+        const stopped = async (): Promise<boolean> => {
           if (terminalStarted || subscriber.closed) return true;
-          if (execution.isCurrent()) return false;
-          onCancel("RUN_LEASE_LOST");
+          if (await execution.isCurrent()) return false;
+          await onCancel("RUN_LEASE_LOST");
           return true;
         };
-        const checkpointResumeSeed = isResume ? undefined : resolveCheckpointResumeSeed({
+        const checkpointResumeSeed = isResume ? undefined : await resolveCheckpointResumeSeed({
           metadataStore: this.input.metadataStore,
           runInput: normalizedRunInput,
           sessionId,
@@ -659,7 +676,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           userInput,
           evidenceRefs: effectiveRunConfig.evidenceRefs
         });
-        if (stopped()) return;
+        if (await stopped()) return;
         const {
           conversationMemoryObserver,
           conversationMessages,
@@ -675,7 +692,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           userInput,
           workspaceId: this.input.workspaceId
         });
-        const evidenceContext = resolveEvidenceReferenceContext({
+        const evidenceContext = await resolveEvidenceReferenceContext({
           evidenceRefs: effectiveRunConfig.evidenceRefs,
           metadataStore: this.input.metadataStore,
           sessionId,
@@ -690,8 +707,8 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           modelProvider,
           this.input.user.id
         );
-        const assertOwner = () => {
-          if (!execution.isCurrent()) throw new Error(`RUN_LEASE_LOST:${runId}`);
+        const assertOwner = async () => {
+          if (!await execution.isCurrent()) throw new Error(`RUN_LEASE_LOST:${runId}`);
         };
         const contextPackageRecorder = createMetadataContextPackageRecorder({
           metadataStore: this.input.metadataStore,
@@ -699,18 +716,18 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           sessionId,
           userId: this.input.user.id
         });
-        const persistedProtocolState = this.input.metadataStore.protocolStates.latestByRun({
+        const persistedProtocolState = await this.input.metadataStore.protocolStates.latestByRun({
           user_id: this.input.user.id,
           run_id: runId
         });
-        const persistedIntentBinding = this.input.metadataStore.sessionIntents.findRunBinding({
+        const persistedIntentBinding = await this.input.metadataStore.sessionIntents.findRunBinding({
           user_id: this.input.user.id,
           run_id: runId
         });
         if (persistedProtocolState && !persistedIntentBinding) {
           throw new Error(`RUN_INTENT_BINDING_REQUIRED:${runId}`);
         }
-        const sessionIntent = resolveSessionIntentForRun({
+        const sessionIntent = await resolveSessionIntentForRun({
           metadataStore: this.input.metadataStore,
           userId: this.input.user.id,
           sessionId,
@@ -721,8 +738,8 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           this.input.user.id,
           {
             assertOwner,
-            onCreateWithinTransaction: ({ state, events }) => {
-              commitSessionIntentFromProtocolStartWithinTransaction({
+            onCreateWithinTransaction: async ({ state, events }) => {
+              await commitSessionIntentFromProtocolStartWithinTransaction({
                 metadataStore: this.input.metadataStore,
                 userId: this.input.user.id,
                 sessionId,
@@ -750,23 +767,23 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           toolCallResultBridge,
           sink: (event) => subscriber.next(event)
         });
-        const emit = (event: BaseEvent): void => {
-          eventPipeline.emit(event);
+        const emit = async (event: BaseEvent): Promise<void> => {
+          await eventPipeline.emit(event);
         };
-        replayPendingProtocolEvents({ runId, stateStore: protocolStateStore, emit });
+        await replayPendingProtocolEvents({ runId, stateStore: protocolStateStore, emit });
         const classifierContext = buildHelperContext({
           ...(sessionIntent
             ? { sessionIntent: { protocolId: sessionIntent.protocolId, intentText: sessionIntent.intentText } }
             : {}),
-          conversationSummary: this.input.metadataStore.conversationSummaries.latest({
+          conversationSummary: (await this.input.metadataStore.conversationSummaries.latest({
             user_id: this.input.user.id,
             session_id: sessionId
-          })?.summary_text,
+          }))?.summary_text,
           recentQueries: recentUserQueries(conversationMessages),
           relevantMemories: longTermMemories.map((memory) => memory.content_text)
         });
         const filterValueAliases = effectiveRunConfig.enabledDatasourceIds.includes(DTC_GROWTH_DATASOURCE_ID)
-          ? builtinDtcGrowthFilterValueAliases(this.input.metadataStore, this.input.user.id)
+          ? await builtinDtcGrowthFilterValueAliases(this.input.metadataStore, this.input.user.id)
           : [];
         const agentAssembly = await createRunAgentAssembly({
           abortSignal: runAbortController.signal,
@@ -774,13 +791,13 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             ? { analysisContractGrounder: createModelAnalysisContractGrounder(modelProvider, filterValueAliases) }
             : {}),
           contextPackageRecorder: {
-            record: snapshot => this.input.metadataStore.runs.transaction(() => {
-              assertOwner();
-              contextPackageRecorder.record(snapshot);
+            record: async snapshot => await this.input.metadataStore.runs.transaction(async () => {
+              await assertOwner();
+              await contextPackageRecorder.record(snapshot);
             })
           },
-          contextPackageExists: (reference) => Boolean(
-            this.input.metadataStore.contextPackageSnapshots.findByPackageRevision({
+          contextPackageExists: async (reference) => Boolean(
+            await this.input.metadataStore.contextPackageSnapshots.findByPackageRevision({
               user_id: this.input.user.id,
               package_id: reference.packageId,
               revision: reference.revision
@@ -815,7 +832,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           workspaceId: this.input.workspaceId,
           workspaceRoot: this.input.workspaceRoot
         });
-        if (stopped()) {
+        if (await stopped()) {
           await agentAssembly.destroyWorkspace().catch(() => undefined);
           return;
         }
@@ -825,12 +842,12 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           emit,
           fileAssetService: this.input.fileAssetService,
           flushCompletedMemory: (flushInput) => memoryAssembly.flushCompletedMemory(flushInput),
-          flushDraftsMemory: () => {
-            memoryAssembly.flushDraftsMemory();
+          flushDraftsMemory: async () => {
+            await memoryAssembly.flushDraftsMemory();
           },
           memoryExtractionTimeoutMs: this.input.memoryExtractionTimeoutMs,
           execution,
-          deliverCommitted: envelope => eventPipeline.deliverCommitted(envelope),
+          deliverCommitted: async envelope => await eventPipeline.deliverCommitted(envelope),
           flushPendingResults: () => eventPipeline.flushPendingResults(),
           runId,
           sessionId,
@@ -852,7 +869,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             runTimeout = undefined;
           }
         };
-        const failRun = (message: string, terminalEvent?: BaseEvent): void => {
+        const failRun = async (message: string, terminalEvent?: BaseEvent): Promise<void> => {
           if (terminalStarted) {
             return;
           }
@@ -860,7 +877,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           runAbortController.abort(new Error(message));
           clearRunTimeout();
           unregisterCancel();
-          finalizer.fail({
+          await finalizer.fail({
             errorMessage: message,
             terminalEvent: terminalEvent ?? {
               type: EventType.RUN_ERROR,
@@ -869,7 +886,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             }
           });
         };
-        onCancel = (reason = "RUN_CANCELLED"): void => {
+        onCancel = async (reason = "RUN_CANCELLED"): Promise<void> => {
           if (terminalStarted) {
             return;
           }
@@ -896,14 +913,27 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           });
         }
 
-        if (stopped()) return;
+        if (await stopped()) return;
+        // RxJS does not await an async observer. Queue next, error and complete
+        // together so that a terminal event cannot overtake an earlier write.
+        let delivery = Promise.resolve();
+        const enqueue = (handle: () => Promise<void>) => {
+          delivery = delivery.then(handle).catch(async error => {
+            try {
+              await failRun(reportRunError(error, runId));
+              subscriber.complete();
+            } catch (writeError) {
+              subscriber.error(writeError);
+            }
+          });
+        };
         subscription = agentAssembly.mastraAgent.run({
           ...normalizedRunInput,
           ...(generalChat ? { context: [], tools: [], state: {}, forwardedProps: {} } : {}),
           runId,
           messages: agentAssembly.governedMessages
         }).subscribe({
-          next: (event) => {
+          next: (event) => enqueue(async () => {
             if (terminalStarted) {
               return;
             }
@@ -913,8 +943,8 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             }
             if (event.type === EventType.CUSTOM && event.name === "on_interrupt") {
               try {
-                const suspended = finalizer.suspend(() => {
-                  const requested = interactionRuntime.capture(event);
+                const suspended = await finalizer.suspend(async () => {
+                  const requested = await interactionRuntime.capture(event);
                   if (!requested) throw new Error("INVALID_INTERACTION_INTERRUPT");
                   return buildHitlSuspendBridgeEvents({
                     interrupt: requested.interrupt,
@@ -923,29 +953,30 @@ class DataFoundryAgUiAgent extends AbstractAgent {
                     state: { startedToolCallIds, endedToolCallIds }
                   });
                 });
-                if (!suspended) return onCancel("RUN_LEASE_LOST");
+                if (!suspended) return await onCancel("RUN_LEASE_LOST");
                 terminalStarted = true;
                 clearRunTimeout();
                 unregisterCancel();
                 // This transport boundary closes CopilotKit's stream only.
                 subscriber.next({ type: EventType.RUN_FINISHED, timestamp: Date.now() });
               } catch (error) {
-                failRun(reportRunError(error, runId));
+                await failRun(reportRunError(error, runId));
               }
               return;
             }
             if (event.type === EventType.RUN_FINISHED) {
-              if (stopped()) return;
-              terminalStarted = true;
-              clearRunTimeout();
-              unregisterCancel();
+              if (await stopped()) return;
               const persistedAssistantMessage = lastAssistantMessageId
                 ? undefined
-                : this.input.metadataStore.conversationMessages.findLatestAssistantByRun({
+                : await this.input.metadataStore.conversationMessages.findLatestAssistantByRun({
                     user_id: this.input.user.id,
                     session_id: sessionId,
                     run_id: runId
                   });
+              if (terminalStarted || subscriber.closed) return;
+              terminalStarted = true;
+              clearRunTimeout();
+              unregisterCancel();
               finalization = completeProtocolRun({
                 finalizer,
                 ...(agentAssembly.goalRuntime ? { goalRuntime: agentAssembly.goalRuntime } : {}),
@@ -962,7 +993,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
             if (event.type === EventType.RUN_ERROR) {
               const errorMessage = "message" in event && typeof event.message === "string"
                 ? reportRunError(event.message, runId) : undefined;
-              failRun(errorMessage === MODEL_SERVICE_UNAVAILABLE ? errorMessage : "AG-UI run error", publicRunErrorEvent(event));
+              await failRun(errorMessage === MODEL_SERVICE_UNAVAILABLE ? errorMessage : "AG-UI run error", publicRunErrorEvent(event));
               return;
             }
             if (
@@ -980,11 +1011,11 @@ class DataFoundryAgUiAgent extends AbstractAgent {
               endedToolCallIds.add(event.toolCallId);
             }
             // The start event was already committed by claim/resume.
-            if (event.type !== EventType.RUN_STARTED) emit(event);
+            if (event.type !== EventType.RUN_STARTED) await emit(event);
 
             if (event.type === EventType.RUN_STARTED) {
-              agentAssembly.flushProtocolEvents();
-              emit(createCustomEvent("run.config.resolved", {
+              await agentAssembly.flushProtocolEvents();
+              await emit(createCustomEvent("run.config.resolved", {
                 active_datasource_id: effectiveRunConfig.activeDatasourceId,
                 active_skill_id: effectiveRunConfig.activeSkillId,
                 enabled_datasource_ids: effectiveRunConfig.enabledDatasourceIds,
@@ -1039,7 +1070,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
                   ? { unavailable_resources: effectiveRunConfig.unavailableResources }
                   : {})
               }));
-              emit(createCustomEvent("skill.selection", {
+              await emit(createCustomEvent("skill.selection", {
                 audit: skillSelection.audit,
                 effective_tool_policy: skillSelection.effectiveToolPolicy,
                 mode: effectiveRunConfig.skillMode,
@@ -1050,7 +1081,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
                   tags: skill.tags
                 }))
               }));
-              emit({
+              await emit({
                 type: EventType.STATE_SNAPSHOT,
                 snapshot: {
                   selectedDatasourceId,
@@ -1064,7 +1095,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
                 sessionTitleStarted = true;
                 startSessionTitleTask({
                   // Late titles may update the session but cannot append after terminal events.
-                  emit: event => { if (!terminalStarted) emit(event); },
+                  emit: async event => { if (!terminalStarted) await emit(event); },
                   metadataStore: this.input.metadataStore,
                   model: modelProvider.model,
                   modelTemperature: modelSettings?.temperature,
@@ -1073,44 +1104,45 @@ class DataFoundryAgUiAgent extends AbstractAgent {
                   // Title the session by its recorded task, not by a weak follow-up:
                   // a branched session whose first message is "再次尝试" should carry
                   // its inherited intent as the title.
-                  userInput: resolveSessionIntentForRun({
+                  userInput: (await resolveSessionIntentForRun({
                     metadataStore: this.input.metadataStore,
                     userId: this.input.user.id,
                     sessionId
-                  })?.intentText ?? userInput
+                  }))?.intentText ?? userInput
                 });
               }
             }
 
-          },
-          error: (error: unknown) => {
+          }),
+          error: (error: unknown) => enqueue(async () => {
             const message = reportRunError(error instanceof Error ? error : "Unknown AG-UI agent error", runId);
             const event: BaseEvent = {
               type: EventType.RUN_ERROR,
               message,
               timestamp: Date.now()
             };
-            failRun(message, event);
+            await failRun(message, event);
             subscriber.complete();
-          },
-          complete: () => {
+          }),
+          complete: () => enqueue(async () => {
             clearRunTimeout();
             unregisterCancel();
-            if (!terminalStarted) failRun("RUN_STREAM_ENDED_WITHOUT_TERMINAL");
+            if (!terminalStarted) await failRun("RUN_STREAM_ENDED_WITHOUT_TERMINAL");
             if (finalization) {
               void finalization.then(() => subscriber.complete(), (error: unknown) => subscriber.error(error));
               return;
             }
             subscriber.complete();
-          }
+          })
         });
 
         if (!terminalStarted && runTimeoutMs !== undefined) {
           runTimeout = setTimeout(() => {
             runAbortController.abort(new Error(`RUN_TIMEOUT:${runTimeoutMs}`));
             subscription?.unsubscribe();
-            failRun(`RUN_TIMEOUT:${runTimeoutMs}`);
-            subscriber.complete();
+            void failRun(`RUN_TIMEOUT:${runTimeoutMs}`).then(
+              () => subscriber.complete(), error => subscriber.error(error)
+            );
           }, runTimeoutMs);
         }
 
@@ -1120,7 +1152,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
         });
       };
 
-      run().catch((error: unknown) => {
+      run().catch(async (error: unknown) => {
         if (terminalStarted || subscriber.closed) return;
         const message = reportRunError(error, runId);
         if (!claimed) {
@@ -1131,8 +1163,8 @@ class DataFoundryAgUiAgent extends AbstractAgent {
         runAbortController.abort(new Error(message));
         void destroyWorkspace?.().catch(() => undefined);
         try {
-          const events = claimed.transition({ status: "failed", errorMessage: message });
-          (events.length ? events : claimed.cancellationEvents()).forEach(({ event }) => subscriber.next(event));
+          const events = await claimed.transition({ status: "failed", errorMessage: message });
+          (events.length ? events : await claimed.cancellationEvents()).forEach(({ event }) => subscriber.next(event));
           subscriber.complete();
         } catch (writeError) {
           subscriber.error(writeError);
@@ -1161,11 +1193,11 @@ type RequestAuthContext = {
   workspaceId: string;
 };
 
-const resolveRequestAuth = (
+const resolveRequestAuth = async (
   request: IncomingMessage,
   authService: AuthService
-): RequestAuthContext => {
-  const identity = resolvePasswordSessionIdentity(authService, request);
+): Promise<RequestAuthContext> => {
+  const identity = await resolvePasswordSessionIdentity(authService, request);
   return {
     identity,
     user: userRecordToMeResponse(identity.user),
@@ -1213,8 +1245,8 @@ const sendJson = (response: ServerResponse, statusCode: number, body: unknown): 
 const BUILTIN_DEMO_DATASOURCE_ID = "api-duckdb-demo";
 
 /** Drop previously auto-seeded builtin demo datasources; they are no longer injected by default. */
-const removeLegacyBuiltinDemoDataSource = (metadataStore: MetadataStore, userId: string): void => {
-  const current = metadataStore.dataSources.find({
+const removeLegacyBuiltinDemoDataSource = async (metadataStore: MetadataStore, userId: string): Promise<void> => {
+  const current = await metadataStore.dataSources.find({
     user_id: userId,
     datasource_id: BUILTIN_DEMO_DATASOURCE_ID
   });
@@ -1222,7 +1254,7 @@ const removeLegacyBuiltinDemoDataSource = (metadataStore: MetadataStore, userId:
   try {
     const config = JSON.parse(current.config_json) as Record<string, unknown>;
     if (config.builtin === true && config.mode === "demo") {
-      metadataStore.dataSources.delete({
+      await metadataStore.dataSources.delete({
         user_id: userId,
         datasource_id: BUILTIN_DEMO_DATASOURCE_ID
       });
@@ -1232,9 +1264,9 @@ const removeLegacyBuiltinDemoDataSource = (metadataStore: MetadataStore, userId:
   }
 };
 
-const removeLegacyBuiltinDemoDataSourceOnce = (metadataStore: MetadataStore, userId: string): void => {
+const removeLegacyBuiltinDemoDataSourceOnce = async (metadataStore: MetadataStore, userId: string): Promise<void> => {
   if (legacyDemoRemovedUsers.has(userId)) return;
-  removeLegacyBuiltinDemoDataSource(metadataStore, userId);
+  await removeLegacyBuiltinDemoDataSource(metadataStore, userId);
   legacyDemoRemovedUsers.add(userId);
 };
 
@@ -1250,8 +1282,8 @@ const ensureBuiltinConfigResources = async (
   serverModelEnv: ServerModelEnv,
 ): Promise<void> => {
   const common = { workspace_id: workspaceId, user_id: userId };
-  ensureServerDefaultModelProfile(metadataStore, userId, workspaceId, serverModelEnv);
-  ensureBuiltinDtcGrowthDatasource({
+  await ensureServerDefaultModelProfile(metadataStore, userId, workspaceId, serverModelEnv);
+  await ensureBuiltinDtcGrowthDatasource({
     metadataStore,
     userId,
     workspaceId
@@ -1260,7 +1292,7 @@ const ensureBuiltinConfigResources = async (
   for (const source of BUILTIN_SKILL_SOURCES) {
     const content = readFileSync(source.path);
     const contentSha256 = createHash("sha256").update(content).digest("hex");
-    const current = metadataStore.configResources.find({ ...common, kind: "skill", id: source.id });
+    const current = await metadataStore.configResources.find({ ...common, kind: "skill", id: source.id });
     const currentPackageRefId = stringRecordValue(current?.payload, "packageFileRefId");
     const currentContentSha256 = stringRecordValue(current?.payload, "builtinContentSha256");
     if (currentPackageRefId && currentContentSha256 === contentSha256 && current?.status === "valid") {
@@ -1271,7 +1303,7 @@ const ensureBuiltinConfigResources = async (
       filename: "SKILL.md",
       mimeType: "text/markdown"
     });
-    const packageRef = fileAssetService.createRef({
+    const packageRef = await fileAssetService.createRef({
       user_id: userId,
       workspace_id: workspaceId,
       filename: "SKILL.md",
@@ -1280,7 +1312,7 @@ const ensureBuiltinConfigResources = async (
       source: "skill-package",
       metadata: { builtin: true, kind: "skill-package", skill: parsed.name, version: parsed.version }
     });
-    metadataStore.configResources.upsert({
+    await metadataStore.configResources.upsert({
       ...common,
       kind: "skill",
       id: source.id,
@@ -1309,11 +1341,11 @@ const materializeConfiguredSkillCache = async (
   userId: string,
   workspaceId: string
 ): Promise<void> => {
-  const skills = metadataStore.configResources.list({
+  const skills = (await metadataStore.configResources.list({
     workspace_id: workspaceId,
     user_id: userId,
     kind: "skill"
-  }).map(configResourceToSkillRecord)
+  })).map(configResourceToSkillRecord)
     .filter((skill) => skill.status === "valid" && Boolean(skill.packageFileRefId));
   const signature = skills.map((skill) => `${skill.id}:${skill.revision}:${skill.packageFileRefId}`).sort().join("|");
   const cacheKey = `${userId}:${workspaceId}`;

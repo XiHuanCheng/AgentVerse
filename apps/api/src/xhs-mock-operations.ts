@@ -159,52 +159,52 @@ export function isMockOperationsAction(value: unknown): value is ActionName {
   return value === "start" || value === "confirm_report" || value === "execute" || value === "replay";
 }
 
-export function getMockOperations(metadata: MetadataStore, scope: ResourceScope): MockOperationsState | null {
-  const resource = metadata.configResources.find(resourceKey(scope));
+export async function getMockOperations(metadata: MetadataStore, scope: ResourceScope): Promise<MockOperationsState | null> {
+  const resource = await metadata.configResources.find(resourceKey(scope));
   return resource ? publicState(resource.payload as StoredOperations) : null;
 }
 
 /** Run inside the configuration transaction so session creation and each state change commit together. */
-export function advanceMockOperations(
+export async function advanceMockOperations(
   metadata: MetadataStore,
   scope: ResourceScope,
   action: ActionName,
   reportId?: string
-): Transition {
+): Promise<Transition> {
   const key = resourceKey(scope);
-  const resource = metadata.configResources.find(key);
+  const resource = await metadata.configResources.find(key);
   const current = resource?.payload as StoredOperations | undefined;
   const sessionKey = { user_id: scope.userId, session_id: scope.sessionId };
-  const save = (state: StoredOperations): Transition => {
-    metadata.configResources.upsert({
+  const save = async (state: StoredOperations): Promise<Transition> => {
+    await metadata.configResources.upsert({
       ...key,
       name: "模拟店铺周度监控",
       payload: state,
       ...(resource ? { expected_revision: resource.revision } : {})
     });
-    metadata.sessions.touchLastMessage(sessionKey);
+    await metadata.sessions.touchLastMessage(sessionKey);
     return { state: publicState(state) };
   };
 
   if (action === "start") {
     if (current) return { state: publicState(current) };
-    if (!metadata.sessions.find(sessionKey)) {
-      metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title: "模拟店铺周度监控", title_source: "fallback" });
+    if (!await metadata.sessions.find(sessionKey)) {
+      await metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title: "模拟店铺周度监控", title_source: "fallback" });
     }
-    return save(buildOperations());
+    return await save(buildOperations());
   }
   if (!current || current.report.id !== reportId) return { conflict: "报告不存在或已更新，请重新打开本次模拟监控。" };
 
   if (action === "confirm_report") {
     return current.status === "report_ready"
-      ? save({ ...current, status: "report_confirmed", confirmedAt: new Date().toISOString() })
+      ? await save({ ...current, status: "report_confirmed", confirmedAt: new Date().toISOString() })
       : { state: publicState(current) };
   }
   if (action === "execute") {
     if (current.execution) return { state: publicState(current) };
     if (current.status !== "report_confirmed") return { conflict: "请先确认使用本次报告。" };
     const plan = { currentCreative: current.strategy.afterCreative };
-    return save({
+    return await save({
       ...current,
       status: "executed",
       plan,
@@ -213,5 +213,5 @@ export function advanceMockOperations(
   }
   if (current.review) return { state: publicState(current) };
   if (current.status !== "executed") return { conflict: "请先执行本次模拟投流策略。" };
-  return save({ ...current, status: "reviewed", review: current.nextWeek });
+  return await save({ ...current, status: "reviewed", review: current.nextWeek });
 }

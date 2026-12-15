@@ -98,28 +98,30 @@ export type ProtocolIntentTransition = {
   targetProtocolVersion: string;
 };
 
+type Awaitable<T> = T | Promise<T>;
+
 export interface ProtocolStateStore {
   create<TDomainState>(
     state: ProtocolRunState<TDomainState>,
     events?: ProtocolEvent[]
-  ): ProtocolRunState<TDomainState>;
-  find<TDomainState>(runId: string, segmentId?: string): ProtocolRunState<TDomainState> | undefined;
-  get<TDomainState>(runId: string, segmentId?: string): ProtocolRunState<TDomainState>;
+  ): Awaitable<ProtocolRunState<TDomainState>>;
+  find<TDomainState>(runId: string, segmentId?: string): Awaitable<ProtocolRunState<TDomainState> | undefined>;
+  get<TDomainState>(runId: string, segmentId?: string): Awaitable<ProtocolRunState<TDomainState>>;
   compareAndSet<TDomainState>(
     state: ProtocolRunState<TDomainState>,
     expectedRevision: number,
     events?: ProtocolEvent[]
-  ): ProtocolRunState<TDomainState>;
+  ): Awaitable<ProtocolRunState<TDomainState>>;
   transitionSegment<TCurrentDomainState, TNextDomainState>(input: {
     current: ProtocolRunState<TCurrentDomainState>;
     expectedRevision: number;
     next: ProtocolRunState<TNextDomainState>;
     events?: ProtocolEvent[];
     intentTransition?: ProtocolIntentTransition;
-  }): {
+  }): Awaitable<{
     current: ProtocolRunState<TCurrentDomainState>;
     next: ProtocolRunState<TNextDomainState>;
-  };
-  acknowledgeEvent(event: ProtocolEvent): void;
-  pendingEvents(runId: string): ProtocolEvent[];
+  }>;
+  acknowledgeEvent(event: ProtocolEvent): Awaitable<void>;
+  pendingEvents(runId: string): Awaitable<ProtocolEvent[]>;
 }

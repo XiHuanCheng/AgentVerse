@@ -31,9 +31,9 @@ export type ResolvedEvidenceReferenceContext = {
 };
 
 /** Resolves client EvidenceRef handles into server-authoritative ContextItems for prompt assembly. */
-export function resolveEvidenceReferenceContext(
+export async function resolveEvidenceReferenceContext(
   input: ResolveEvidenceReferenceContextInput
-): ResolvedEvidenceReferenceContext {
+): Promise<ResolvedEvidenceReferenceContext> {
   const items: AgentContextItem[] = [];
   const accepted: string[] = [];
   const dropped: EvidenceResolutionIssue[] = [];
@@ -46,7 +46,7 @@ export function resolveEvidenceReferenceContext(
       dropped.push({ id: ref.id, reason: "session_mismatch" });
       continue;
     }
-    const result = resolveEvidenceRef(input, ref);
+    const result = await resolveEvidenceRef(input, ref);
     if (result.issue) {
       dropped.push(result.issue);
       continue;
@@ -58,19 +58,19 @@ export function resolveEvidenceReferenceContext(
   return { diagnostics: { accepted, dropped }, items };
 }
 
-const resolveEvidenceRef = (
+const resolveEvidenceRef = async (
   input: ResolveEvidenceReferenceContextInput,
   ref: EvidenceRef
-): { items: AgentContextItem[]; issue?: never } | { items?: never; issue: EvidenceResolutionIssue } => {
+): Promise<{ items: AgentContextItem[]; issue?: never } | { items?: never; issue: EvidenceResolutionIssue }> => {
   try {
     if (ref.source.artifactId) {
-      return { items: artifactEvidenceItems(input, ref, ref.source.artifactId) };
+      return { items: await artifactEvidenceItems(input, ref, ref.source.artifactId) };
     }
     if (ref.source.auditLogId) {
-      return { items: sqlAuditEvidenceItems(input, ref, ref.source.auditLogId) };
+      return { items: await sqlAuditEvidenceItems(input, ref, ref.source.auditLogId) };
     }
     if (ref.source.toolCallId || ref.runId) {
-      return { items: toolEventEvidenceItems(input, ref) };
+      return { items: await toolEventEvidenceItems(input, ref) };
     }
     return { issue: { id: ref.id, reason: "unsupported" } };
   } catch (error) {
@@ -84,12 +84,12 @@ const resolveEvidenceRef = (
   }
 };
 
-const artifactEvidenceItems = (
+const artifactEvidenceItems = async (
   input: ResolveEvidenceReferenceContextInput,
   ref: EvidenceRef,
   artifactId: string
-): AgentContextItem[] => {
-  const artifact = input.metadataStore.artifacts.get({ user_id: input.userId, artifact_id: artifactId });
+): Promise<AgentContextItem[]> => {
+  const artifact = await input.metadataStore.artifacts.get({ user_id: input.userId, artifact_id: artifactId });
   assertSession(ref, artifact.session_id);
   const preview = parseJsonValue(artifact.preview_json);
   const metadata = parseJsonValue(artifact.metadata_json);
@@ -122,14 +122,14 @@ const artifactEvidenceItems = (
   ];
 };
 
-const sqlAuditEvidenceItems = (
+const sqlAuditEvidenceItems = async (
   input: ResolveEvidenceReferenceContextInput,
   ref: EvidenceRef,
   auditLogId: string
-): AgentContextItem[] => {
-  const audit = input.metadataStore.sqlAuditLogs.get({ user_id: input.userId, audit_log_id: auditLogId });
+): Promise<AgentContextItem[]> => {
+  const audit = await input.metadataStore.sqlAuditLogs.get({ user_id: input.userId, audit_log_id: auditLogId });
   if (audit.run_id) {
-    const run = input.metadataStore.runs.get({ user_id: input.userId, run_id: audit.run_id });
+    const run = await input.metadataStore.runs.get({ user_id: input.userId, run_id: audit.run_id });
     assertSession(ref, run.session_id);
   }
   const focus = resolveSelectionFocus(ref.source.selection, undefined, input.maxCharsPerEvidence ?? 6000);
@@ -154,12 +154,12 @@ const sqlAuditEvidenceItems = (
   ];
 };
 
-const toolEventEvidenceItems = (
+const toolEventEvidenceItems = async (
   input: ResolveEvidenceReferenceContextInput,
   ref: EvidenceRef
-): AgentContextItem[] => {
-  const run = requireEvidenceRun(input, ref);
-  const events = input.metadataStore.runEvents.listByRun({ user_id: input.userId, run_id: run.id });
+): Promise<AgentContextItem[]> => {
+  const run = await requireEvidenceRun(input, ref);
+  const events = await input.metadataStore.runEvents.listByRun({ user_id: input.userId, run_id: run.id });
   const event = findToolEvent(events, ref);
   if (!event) {
     throw new Error(`EVIDENCE_TOOL_EVENT_NOT_FOUND:${ref.id}`);
@@ -241,12 +241,12 @@ const toolEventActivity = (event: ResolvedToolEvent): Record<string, unknown> =>
   ...(event.resultSeq !== undefined ? { result_seq: event.resultSeq } : {})
 });
 
-const requireEvidenceRun = (input: ResolveEvidenceReferenceContextInput, ref: EvidenceRef): RunRecord => {
+const requireEvidenceRun = async (input: ResolveEvidenceReferenceContextInput, ref: EvidenceRef): Promise<RunRecord> => {
   const runId = ref.runId;
   if (!runId) {
     throw new Error(`EVIDENCE_RUN_REQUIRED:${ref.id}`);
   }
-  const run = input.metadataStore.runs.get({ user_id: input.userId, run_id: runId });
+  const run = await input.metadataStore.runs.get({ user_id: input.userId, run_id: runId });
   assertSession(ref, run.session_id);
   return run;
 };

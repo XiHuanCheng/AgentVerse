@@ -18,8 +18,8 @@ import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 const stamp = Date.now();
 const metadataPath = `storage/agent-smoke/${stamp}/metadata.sqlite`;
 const sqlitePath = `storage/agent-smoke/${stamp}/large.sqlite`;
-const store = createMetadataStore({ database_path: metadataPath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: metadataPath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -39,13 +39,13 @@ try {
     type: "sqlite",
     config: { path: sqlitePath }
   });
-  store.sessions.create({
+  await store.sessions.create({
     user_id,
     id: session_id,
     title: "Agent smoke",
     selected_datasource_id: datasource_id
   });
-  store.runs.create({
+  await store.runs.create({
     user_id,
     id: run_id,
     session_id,
@@ -97,8 +97,8 @@ try {
     }
   });
   let sqlPkg;
-  const factory = new GovernedToolFactory(new ToolObservationDispatcher(packager, runScope), (result) => {
-    registry.onGovernedResult(result);
+  const factory = new GovernedToolFactory(new ToolObservationDispatcher(packager, runScope), async (result) => {
+    await registry.onGovernedResult(result);
     if (result.toolName === "run_sql_readonly") {
       sqlPkg = result.contextPackage;
     }
@@ -144,7 +144,7 @@ try {
     (record) => record.event.type === EventType.CUSTOM && record.event.name === "artifact"
   );
   const legacyEvent = events.find((record) => String(record.event.type).includes("."));
-  const auditLogs = store.sqlAuditLogs.listByDataSource({ user_id, datasource_id });
+  const auditLogs = await store.sqlAuditLogs.listByDataSource({ user_id, datasource_id });
 
   assert(Boolean(schemaActivity), "inspect_schema activity was not emitted");
   assert(Boolean(sqlActivity), "run_sql_readonly activity was not emitted");
@@ -288,7 +288,7 @@ try {
       `audit_logs=${auditLogs.length}`
   );
 } finally {
-  store.close();
+  await store.close();
 }
 
 function assert(condition, message) {

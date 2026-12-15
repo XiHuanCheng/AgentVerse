@@ -15,8 +15,8 @@ import { rmSync } from "node:fs";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
 const storageDir = `storage/collaboration-smoke/${Date.now()}`;
-const store = createMetadataStore({ database_path: `${storageDir}/metadata.sqlite` });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: `${storageDir}/metadata.sqlite` });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -25,8 +25,8 @@ const sessionId = "collaboration-session";
 const runId = "collaboration-run";
 
 try {
-  store.sessions.create({ user_id: userId, id: sessionId, title: "collaboration smoke" });
-  store.runs.create({
+  await store.sessions.create({ user_id: userId, id: sessionId, title: "collaboration smoke" });
+  await store.runs.create({
     user_id: userId,
     id: runId,
     session_id: sessionId,
@@ -78,9 +78,9 @@ try {
     runId
   };
   const runtime = new InteractionRuntimeAdapter(store, userId, sessionId, runId);
-  const requested = runtime.capture(createCustomEvent("on_interrupt", JSON.stringify(interrupt)));
+  const requested = await runtime.capture(createCustomEvent("on_interrupt", JSON.stringify(interrupt)));
   assert(requested?.event.name === "interaction.requested", "interrupt should project to interaction.requested");
-  const stored = store.interactions.getByToolCall({
+  const stored = await store.interactions.getByToolCall({
     user_id: userId,
     run_id: runId,
     tool_call_id: interrupt.toolCallId
@@ -89,7 +89,7 @@ try {
     stored.interrupt_event_json?.includes("mastra_suspend"),
     "interrupt_event_json should be persisted for restored resume"
   );
-  const pending = store.interactions.listPendingBySession({
+  const pending = await store.interactions.listPendingBySession({
     user_id: userId,
     session_id: sessionId
   });
@@ -110,9 +110,9 @@ try {
     { agent: { resumeData: "orders" } }
   );
   assert(answer.content.includes("orders"), "governed ask_user result should reach the model");
-  const resolved = runtime.resolve(resume);
+  const resolved = await runtime.resolve(resume);
   assert(resolved.name === "interaction.resolved", "resume should project to interaction.resolved");
-  runtime.resolve(resume);
+  await runtime.resolve(resume);
 
   const changedResume = extractInteractionResume({
     threadId: sessionId,
@@ -123,7 +123,7 @@ try {
     state: {},
     forwardedProps: { command: { resume: "customers", interruptEvent: JSON.stringify(interrupt) } }
   });
-  await assertRejects(() => runtime.resolve(changedResume), "INTERACTION_RESUME_MISMATCH");
+  await assertRejects(async () => await runtime.resolve(changedResume), "INTERACTION_RESUME_MISMATCH");
 
   let planSuspendPayload;
   await submitPlan.execute(
@@ -139,7 +139,7 @@ try {
     resumeSchema: { type: "object" },
     runId
   };
-  runtime.capture(createCustomEvent("on_interrupt", JSON.stringify(planInterrupt)));
+  await runtime.capture(createCustomEvent("on_interrupt", JSON.stringify(planInterrupt)));
   const cancellation = extractInteractionResume({
     threadId: sessionId,
     runId,
@@ -149,7 +149,7 @@ try {
     state: {},
     forwardedProps: { command: { resume: false, interruptEvent: JSON.stringify(planInterrupt) } }
   });
-  assert(runtime.cancel(cancellation).value.status === "canceled", "resume=false should cancel the interaction");
+  assert((await runtime.cancel(cancellation)).value.status === "canceled", "resume=false should cancel the interaction");
 
   const planResult = await submitPlan.execute(
     { title: "Plan", plan: "1. Inspect\n2. Query" },
@@ -158,7 +158,7 @@ try {
   assert(planResult.content.includes("approved"), "submit_plan approval should reach the model");
   console.log("Collaboration tools smoke OK: suspend, resume idempotency, cancel, adapters, and plan approval");
 } finally {
-  store.close();
+  await store.close();
   rmSync(storageDir, { force: true, recursive: true });
 }
 

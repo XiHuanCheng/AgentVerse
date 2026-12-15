@@ -13,12 +13,12 @@ export type ResolveExistingRunInput = {
   sessionId: string;
 };
 
-export const resolveExistingRun = ({
+export const resolveExistingRun = async ({
   existingRun,
   requestFingerprint,
   runEventWriter,
   sessionId
-}: ResolveExistingRunInput): BaseEvent[] => {
+}: ResolveExistingRunInput): Promise<BaseEvent[]> => {
   if (existingRun.session_id !== sessionId) {
     throw new Error(`RUN_SESSION_MISMATCH: ${existingRun.id}`);
   }
@@ -32,7 +32,7 @@ export const resolveExistingRun = ({
     throw new Error(`RUN_ALREADY_ACTIVE: ${existingRun.id}`);
   }
 
-  const replayedEvents = runEventWriter.replay({
+  const replayedEvents = await runEventWriter.replay({
     user_id: existingRun.user_id,
     run_id: existingRun.id
   });
@@ -59,17 +59,17 @@ export type ValidateParentRunInput = {
   userId: string;
 };
 
-export const validateParentRun = ({
+export const validateParentRun = async ({
   metadataStore,
   parentRunId,
   sessionId,
   userId
-}: ValidateParentRunInput): void => {
+}: ValidateParentRunInput): Promise<void> => {
   if (!parentRunId) {
     return;
   }
 
-  const parentRun = metadataStore.runs.find({ user_id: userId, run_id: parentRunId });
+  const parentRun = await metadataStore.runs.find({ user_id: userId, run_id: parentRunId });
 
   if (!parentRun) {
     throw new Error(`PARENT_RUN_NOT_FOUND: ${parentRunId}`);
@@ -79,7 +79,7 @@ export const validateParentRun = ({
   }
 
   try {
-    const lineage = resolveSessionLineage({ metadataStore, sessionId, userId });
+    const lineage = await resolveSessionLineage({ metadataStore, sessionId, userId });
     if (!isRunVisibleInSessionLineage({ lineage, run: parentRun })) {
       throw new Error(`PARENT_RUN_SESSION_MISMATCH: ${parentRunId}`);
     }

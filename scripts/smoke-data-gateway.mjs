@@ -1,22 +1,23 @@
 import { LocalDataGateway } from "../packages/data-gateway/dist/index.js";
 import { createMetadataStore } from "../packages/metadata/dist/index.js";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createServer as createHttpServer } from "node:http";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import duckdb from "duckdb";
 import writeXlsxFile from "write-excel-file/node";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
-const stamp = Date.now();
-const root = `storage/data-gateway-smoke/${stamp}`;
+const root = mkdtempSync(join(tmpdir(), "smoke-data-gateway-"));
+process.env.SQL_RESULT_EXPORT_ROOT = join(root, "exports");
 const metadataPath = `${root}/metadata.sqlite`;
 const sqlitePath = `${root}/orders.sqlite`;
 const duckdbPath = `${root}/orders.duckdb`;
 const csvPath = `${root}/orders.csv`;
 const xlsxPath = `${root}/orders.xlsx`;
 
-mkdirSync(root, { recursive: true });
 createSqliteFixture(sqlitePath);
 await createDuckDbFixture(duckdbPath);
 writeFileSync(
@@ -26,8 +27,8 @@ writeFileSync(
 );
 await createXlsxFixture(xlsxPath);
 
-const store = createMetadataStore({ database_path: metadataPath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: metadataPath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -148,7 +149,8 @@ try {
   );
 } finally {
   await closeHttpServer(clickHouseServer);
-  store.close();
+  await store.close();
+  await rm(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
 function createClickHouseFixtureServer() {

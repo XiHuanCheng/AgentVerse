@@ -1,8 +1,5 @@
-import { posterSchema, schemaName } from "@datafoundry/metadata";
+import { openPosterDatabase, schemaName, type MetadataDatabase } from "@datafoundry/metadata";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { Pool } from "pg";
 import type { MarketingJob } from "@datafoundry/contracts";
 
@@ -44,7 +41,8 @@ const serialize = (row: Row): MarketingJob => ({
 // One row is the durable queue entry and publication record. The winning update
 // commits both the image and its immutable version; no filesystem/DB race.
 export class PosterStore {
-  private readonly sqlite?: DatabaseSync;
+  private readonly filename?: string;
+  private sqlite?: Promise<MetadataDatabase>;
   private readonly pg?: Pool;
   private readonly now: string;
 
@@ -64,11 +62,7 @@ export class PosterStore {
       this.pg.on("error", () => console.error("Marketing database connection lost"));
       this.now = "(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint";
     } else {
-      const filename = resolve(config.filename);
-      mkdirSync(dirname(filename), { recursive: true });
-      this.sqlite = new DatabaseSync(filename);
-      this.sqlite.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
-      this.sqlite.exec(posterSchema);
+      this.filename = config.filename;
       this.now = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
     }
   }
@@ -83,7 +77,8 @@ export class PosterStore {
         )
       ).rows;
     }
-    return this.sqlite!.prepare(sql).all(...args) as Row[];
+    this.sqlite ??= openPosterDatabase(this.filename!);
+    return (await this.sqlite).prepare(sql).all(...args) as Promise<Row[]>;
   }
 
   async list(owner: Owner) {
@@ -186,7 +181,7 @@ export class PosterStore {
   }
 
   async close() {
-    this.sqlite?.close();
+    await (await this.sqlite)?.close();
     await this.pg?.end();
   }
 }

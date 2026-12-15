@@ -146,14 +146,14 @@ test("loadPasswordAuthConfig rejects removed auth modes and requires password se
   );
 });
 
-test("fresh metadata schema has no dev_token and no default user", () => {
+test("fresh metadata schema has no dev_token and no default user", async () => {
   const root = mkdtempSync(join(tmpdir(), "password-only-schema-"));
   try {
-    const store = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-    const columns = store.db.prepare("PRAGMA table_info(users)").all().map((row) => row.name);
+    const store = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+    const columns = (await store.db.prepare("PRAGMA table_info(users)").all()).map((row) => row.name);
     assert.ok(!columns.includes("dev_token"));
-    assert.equal(store.users.list().length, 0);
-    store.close();
+    assert.equal((await store.users.list()).length, 0);
+    await store.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

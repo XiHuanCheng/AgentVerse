@@ -33,8 +33,8 @@ const stamp = Date.now();
 const metadataPath = `storage/verify-tools/data-${stamp}/metadata.sqlite`;
 mkdirSync(`storage/verify-tools/data-${stamp}`, { recursive: true });
 
-const store = createMetadataStore({ database_path: metadataPath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: metadataPath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -45,20 +45,20 @@ const session_id = `verify-session-${stamp}`;
 const run_id = `verify-run-${stamp}`;
 const datasource_id = "api-duckdb-demo";
 
-store.dataSources.create({
+await store.dataSources.create({
   user_id,
   id: datasource_id,
   name: "API DuckDB Demo",
   type: "duckdb",
   config: { mode: "demo" },
 });
-store.sessions.create({
+await store.sessions.create({
   user_id,
   id: session_id,
   title: "verify data tools",
   selected_datasource_id: datasource_id,
 });
-store.runs.create({
+await store.runs.create({
   user_id,
   id: run_id,
   session_id,
@@ -249,5 +249,5 @@ try {
   console.log(JSON.stringify({ exitCode, metadataPath, results }, null, 2));
   process.exitCode = exitCode;
 } finally {
-  store.close();
+  await store.close();
 }

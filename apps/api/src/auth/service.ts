@@ -71,33 +71,36 @@ export class AuthService {
     }
     const email = normalizeEmail(input.email);
     assertPassword(input.password);
-    this.checkRateLimit(`register:ip:${input.ipAddress ?? "unknown"}`, 5, 60 * 60);
-    if (this.metadataStore.users.findByEmail({ email })) {
-      throw new AuthError(409, "CONFLICT", "Email is already registered.");
-    }
-    const user = this.metadataStore.users.createPasswordUser({
-      id: randomUUID(),
-      email,
-      ...(input.displayName ? { display_name: normalizeDisplayName(input.displayName) } : {})
-    });
+    await this.checkRateLimit(`register:ip:${input.ipAddress ?? "unknown"}`, 5, 60 * 60);
     const password = await hashPassword(input.password);
-    this.metadataStore.userPasswordCredentials.set({
-      user_id: user.id,
-      password_hash: password.hash,
-      password_hash_params: password.params
-    });
-    this.metadataStore.users.touchPasswordUpdated({ user_id: user.id });
-    const workspace = this.ensurePersonalWorkspace(user);
     const verificationToken = createSecretToken();
-    this.metadataStore.authTokens.create({
-      id: randomUUID(),
-      user_id: user.id,
-      purpose: "email_verification",
-      token_hash: hashToken(verificationToken, this.config.sessionSecret),
-      expires_at: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS).toISOString()
+    const { user, workspace } = await this.metadataStore.db.transaction(async () => {
+      if (await this.metadataStore.users.findByEmail({ email })) {
+        throw new AuthError(409, "CONFLICT", "Email is already registered.");
+      }
+      const user = await this.metadataStore.users.createPasswordUser({
+        id: randomUUID(),
+        email,
+        ...(input.displayName ? { display_name: normalizeDisplayName(input.displayName) } : {})
+      });
+      await this.metadataStore.userPasswordCredentials.set({
+        user_id: user.id,
+        password_hash: password.hash,
+        password_hash_params: password.params
+      });
+      await this.metadataStore.users.touchPasswordUpdated({ user_id: user.id });
+      const workspace = await this.ensurePersonalWorkspace(user);
+      await this.metadataStore.authTokens.create({
+        id: randomUUID(),
+        user_id: user.id,
+        purpose: "email_verification",
+        token_hash: hashToken(verificationToken, this.config.sessionSecret),
+        expires_at: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS).toISOString()
+      });
+      return { user, workspace };
     });
     const mail = await this.mailer.sendVerification({ email, token: verificationToken });
-    this.audit("auth.register", { email, ipAddress: input.ipAddress, userAgent: input.userAgent, userId: user.id });
+    await this.audit("auth.register", { email, ipAddress: input.ipAddress, userAgent: input.userAgent, userId: user.id });
     return {
       user: userDto(user),
       workspace: workspaceDto(workspace),
@@ -110,10 +113,13 @@ export class AuthService {
     ipAddress?: string | undefined;
     userAgent?: string | undefined;
   }): Promise<{ user: AuthUserDto }> {
-    const token = this.requireToken("email_verification", input.token);
-    const user = this.metadataStore.users.markEmailVerified({ user_id: token.user_id });
-    this.metadataStore.authTokens.consume({ id: token.id });
-    this.audit("auth.email_verified", {
+    const user = await this.metadataStore.db.transaction(async () => {
+      const token = await this.requireToken("email_verification", input.token);
+      const user = await this.metadataStore.users.markEmailVerified({ user_id: token.user_id });
+      await this.metadataStore.authTokens.consume({ id: token.id });
+      return user;
+    });
+    await this.audit("auth.email_verified", {
       email: user.email,
       ipAddress: input.ipAddress,
       userAgent: input.userAgent,
@@ -137,19 +143,19 @@ export class AuthService {
     workspace: AuthWorkspaceDto;
   }> {
     const email = normalizeEmail(input.email);
-    this.checkRateLimit(`login:email:${email}`, 5, 60);
-    this.checkRateLimit(`login:ip:${input.ipAddress ?? "unknown"}`, 20, 60);
-    const user = this.metadataStore.users.findByEmail({ email });
+    await this.checkRateLimit(`login:email:${email}`, 5, 60);
+    await this.checkRateLimit(`login:ip:${input.ipAddress ?? "unknown"}`, 20, 60);
+    const user = await this.metadataStore.users.findByEmail({ email });
     const credential = user
-      ? this.metadataStore.userPasswordCredentials.find({ user_id: user.id })
+      ? await this.metadataStore.userPasswordCredentials.find({ user_id: user.id })
       : undefined;
     if (!user || user.disabled_at || !credential) {
       await verifyPassword(await this.dummyPasswordHash, input.password);
-      this.audit("auth.login_failed", { email, ipAddress: input.ipAddress, userAgent: input.userAgent });
+      await this.audit("auth.login_failed", { email, ipAddress: input.ipAddress, userAgent: input.userAgent });
       throw new AuthError(401, "UNAUTHORIZED", "Invalid email or password.");
     }
     if (!(await verifyPassword(credential.password_hash, input.password))) {
-      this.audit("auth.login_failed", {
+      await this.audit("auth.login_failed", {
         email,
         ipAddress: input.ipAddress,
         userAgent: input.userAgent,
@@ -158,7 +164,7 @@ export class AuthService {
       throw new AuthError(401, "UNAUTHORIZED", "Invalid email or password.");
     }
     if (!user.email_verified_at) {
-      this.audit("auth.login_unverified", {
+      await this.audit("auth.login_unverified", {
         email,
         ipAddress: input.ipAddress,
         userAgent: input.userAgent,
@@ -170,7 +176,7 @@ export class AuthService {
     const expiresAt = new Date(Date.now() + maxAgeSeconds * 1000).toISOString();
     const sessionToken = createSecretToken();
     const csrfToken = createSecretToken();
-    const session = this.metadataStore.authSessions.create({
+    const session = await this.metadataStore.authSessions.create({
       id: randomUUID(),
       user_id: user.id,
       token_hash: hashToken(sessionToken, this.config.sessionSecret),
@@ -179,8 +185,8 @@ export class AuthService {
       ...(input.ipAddress ? { ip_address: input.ipAddress } : {}),
       ...(input.userAgent ? { user_agent: input.userAgent } : {})
     });
-    const workspace = this.ensurePersonalWorkspace(user);
-    this.audit("auth.login_succeeded", {
+    const workspace = await this.ensurePersonalWorkspace(user);
+    await this.audit("auth.login_succeeded", {
       email,
       ipAddress: input.ipAddress,
       metadata: { sessionId: session.id, client: input.client ?? "web" },
@@ -203,10 +209,10 @@ export class AuthService {
     userAgent?: string | undefined;
   }): Promise<{ resetToken?: string; ok: boolean }> {
     const email = normalizeEmail(input.email);
-    this.checkRateLimit(`password-reset:email:${email}`, 3, 60 * 60);
-    const user = this.metadataStore.users.findByEmail({ email });
+    await this.checkRateLimit(`password-reset:email:${email}`, 3, 60 * 60);
+    const user = await this.metadataStore.users.findByEmail({ email });
     if (!user) {
-      this.audit("auth.password_reset_requested_unknown", {
+      await this.audit("auth.password_reset_requested_unknown", {
         email,
         ipAddress: input.ipAddress,
         userAgent: input.userAgent
@@ -214,7 +220,7 @@ export class AuthService {
       return { ok: true };
     }
     const resetToken = createSecretToken();
-    this.metadataStore.authTokens.create({
+    await this.metadataStore.authTokens.create({
       id: randomUUID(),
       user_id: user.id,
       purpose: "password_reset",
@@ -222,7 +228,7 @@ export class AuthService {
       expires_at: new Date(Date.now() + PASSWORD_RESET_TTL_MS).toISOString()
     });
     const mail = await this.mailer.sendPasswordReset({ email, token: resetToken });
-    this.audit("auth.password_reset_requested", {
+    await this.audit("auth.password_reset_requested", {
       email,
       ipAddress: input.ipAddress,
       userAgent: input.userAgent,
@@ -238,17 +244,20 @@ export class AuthService {
     userAgent?: string | undefined;
   }): Promise<{ ok: boolean }> {
     assertPassword(input.password);
-    const token = this.requireToken("password_reset", input.token);
     const password = await hashPassword(input.password);
-    this.metadataStore.userPasswordCredentials.set({
-      user_id: token.user_id,
-      password_hash: password.hash,
-      password_hash_params: password.params
+    const user = await this.metadataStore.db.transaction(async () => {
+      const token = await this.requireToken("password_reset", input.token);
+      await this.metadataStore.userPasswordCredentials.set({
+        user_id: token.user_id,
+        password_hash: password.hash,
+        password_hash_params: password.params
+      });
+      const user = await this.metadataStore.users.touchPasswordUpdated({ user_id: token.user_id });
+      await this.metadataStore.authTokens.consume({ id: token.id });
+      await this.metadataStore.authSessions.revokeByUser({ user_id: token.user_id });
+      return user;
     });
-    const user = this.metadataStore.users.touchPasswordUpdated({ user_id: token.user_id });
-    this.metadataStore.authTokens.consume({ id: token.id });
-    this.metadataStore.authSessions.revokeByUser({ user_id: token.user_id });
-    this.audit("auth.password_reset_completed", {
+    await this.audit("auth.password_reset_completed", {
       email: user.email,
       ipAddress: input.ipAddress,
       userAgent: input.userAgent,
@@ -265,22 +274,28 @@ export class AuthService {
     userAgent?: string | undefined;
   }): Promise<{ ok: boolean }> {
     assertPassword(input.newPassword);
-    const credential = this.metadataStore.userPasswordCredentials.get({ user_id: input.identity.user.id });
+    const credential = await this.metadataStore.userPasswordCredentials.get({ user_id: input.identity.user.id });
     if (!(await verifyPassword(credential.password_hash, input.currentPassword))) {
       throw new AuthError(401, "UNAUTHORIZED", "Current password is invalid.");
     }
     const password = await hashPassword(input.newPassword);
-    this.metadataStore.userPasswordCredentials.set({
-      user_id: input.identity.user.id,
-      password_hash: password.hash,
-      password_hash_params: password.params
+    await this.metadataStore.db.transaction(async () => {
+      const current = await this.metadataStore.userPasswordCredentials.get({ user_id: input.identity.user.id });
+      if (current.password_hash !== credential.password_hash) {
+        throw new AuthError(401, "UNAUTHORIZED", "Current password is invalid.");
+      }
+      await this.metadataStore.userPasswordCredentials.set({
+        user_id: input.identity.user.id,
+        password_hash: password.hash,
+        password_hash_params: password.params
+      });
+      await this.metadataStore.users.touchPasswordUpdated({ user_id: input.identity.user.id });
+      await this.metadataStore.authSessions.revokeByUser({
+        user_id: input.identity.user.id,
+        ...(input.identity.session ? { except_session_id: input.identity.session.id } : {})
+      });
     });
-    this.metadataStore.users.touchPasswordUpdated({ user_id: input.identity.user.id });
-    this.metadataStore.authSessions.revokeByUser({
-      user_id: input.identity.user.id,
-      ...(input.identity.session ? { except_session_id: input.identity.session.id } : {})
-    });
-    this.audit("auth.password_changed", {
+    await this.audit("auth.password_changed", {
       email: input.identity.user.email,
       ipAddress: input.ipAddress,
       userAgent: input.userAgent,
@@ -289,25 +304,25 @@ export class AuthService {
     return { ok: true };
   }
 
-  authenticateSession(sessionToken: string | undefined): AuthIdentity {
+  async authenticateSession(sessionToken: string | undefined): Promise<AuthIdentity> {
     if (!sessionToken) {
       throw new AuthError(401, "UNAUTHORIZED", "Authentication required.");
     }
-    const session = this.metadataStore.authSessions.findByTokenHash({
+    const session = await this.metadataStore.authSessions.findByTokenHash({
       token_hash: hashToken(sessionToken, this.config.sessionSecret)
     });
     if (!session) {
       throw new AuthError(401, "UNAUTHORIZED", "Authentication required.");
     }
-    const user = this.metadataStore.users.getById({ user_id: session.user_id });
+    const user = await this.metadataStore.users.getById({ user_id: session.user_id });
     if (user.disabled_at) {
       throw new AuthError(401, "UNAUTHORIZED", "Authentication required.");
     }
-    this.metadataStore.authSessions.touch({ id: session.id });
+    await this.metadataStore.authSessions.touch({ id: session.id });
     return {
       session,
       user,
-      workspace: this.ensurePersonalWorkspace(user)
+      workspace: await this.ensurePersonalWorkspace(user)
     };
   }
 
@@ -321,13 +336,13 @@ export class AuthService {
     }
   }
 
-  rotateCsrf(identity: AuthIdentity): { csrfToken: string; maxAgeSeconds: number } {
+  async rotateCsrf(identity: AuthIdentity): Promise<{ csrfToken: string; maxAgeSeconds: number }> {
     if (!identity.session) {
       throw new AuthError(401, "UNAUTHORIZED", "Authentication required.");
     }
     const csrfToken = createSecretToken();
     try {
-      this.metadataStore.authSessions.rotateCsrf({
+      await this.metadataStore.authSessions.rotateCsrf({
         id: identity.session.id,
         csrf_token_hash: hashToken(csrfToken, this.config.sessionSecret)
       });
@@ -342,23 +357,23 @@ export class AuthService {
     return { csrfToken, maxAgeSeconds };
   }
 
-  logout(identity: AuthIdentity): { ok: boolean } {
+  async logout(identity: AuthIdentity): Promise<{ ok: boolean }> {
     if (identity.session) {
-      this.metadataStore.authSessions.revoke({ id: identity.session.id });
-      this.audit("auth.logout", { email: identity.user.email, userId: identity.user.id });
+      await this.metadataStore.authSessions.revoke({ id: identity.session.id });
+      await this.audit("auth.logout", { email: identity.user.email, userId: identity.user.id });
     }
     return { ok: true };
   }
 
-  logoutAll(identity: AuthIdentity): { ok: boolean } {
-    this.metadataStore.authSessions.revokeByUser({ user_id: identity.user.id });
-    this.audit("auth.logout_all", { email: identity.user.email, userId: identity.user.id });
+  async logoutAll(identity: AuthIdentity): Promise<{ ok: boolean }> {
+    await this.metadataStore.authSessions.revokeByUser({ user_id: identity.user.id });
+    await this.audit("auth.logout_all", { email: identity.user.email, userId: identity.user.id });
     return { ok: true };
   }
 
-  listSessions(identity: AuthIdentity): { sessions: Array<Record<string, unknown>> } {
+  async listSessions(identity: AuthIdentity): Promise<{ sessions: Array<Record<string, unknown>> }> {
     return {
-      sessions: this.metadataStore.authSessions.listByUser({ user_id: identity.user.id }).map((session) => ({
+      sessions: (await this.metadataStore.authSessions.listByUser({ user_id: identity.user.id })).map((session) => ({
         id: session.id,
         createdAt: session.created_at,
         expiresAt: session.expires_at,
@@ -368,17 +383,17 @@ export class AuthService {
     };
   }
 
-  revokeSession(identity: AuthIdentity, id: string): { revoked: boolean } {
-    const sessions = this.metadataStore.authSessions.listByUser({ user_id: identity.user.id });
+  async revokeSession(identity: AuthIdentity, id: string): Promise<{ revoked: boolean }> {
+    const sessions = await this.metadataStore.authSessions.listByUser({ user_id: identity.user.id });
     if (!sessions.some((session) => session.id === id)) {
       throw new AuthError(404, "RESOURCE_NOT_FOUND", "Session not found.");
     }
-    this.metadataStore.authSessions.revoke({ id });
+    await this.metadataStore.authSessions.revoke({ id });
     return { revoked: true };
   }
 
-  private requireToken(purpose: "email_verification" | "password_reset", token: string) {
-    const record = this.metadataStore.authTokens.findValid({
+  private async requireToken(purpose: "email_verification" | "password_reset", token: string) {
+    const record = await this.metadataStore.authTokens.findValid({
       purpose,
       token_hash: hashToken(token, this.config.sessionSecret)
     });
@@ -388,43 +403,38 @@ export class AuthService {
     return record;
   }
 
-  private ensurePersonalWorkspace(user: UserRecord): WorkspaceRecord {
-    const existing = this.metadataStore.workspaces.findPersonalByUser({ user_id: user.id });
+  private async ensurePersonalWorkspace(user: UserRecord): Promise<WorkspaceRecord> {
+    const existing = await this.metadataStore.workspaces.findPersonalByUser({ user_id: user.id });
     if (existing) {
-      this.metadataStore.workspaceMemberships.upsertOwner({ workspace_id: existing.id, user_id: user.id });
+      await this.metadataStore.workspaceMemberships.upsertOwner({ workspace_id: existing.id, user_id: user.id });
       return existing;
     }
-    const workspace = this.metadataStore.workspaces.createPersonal({
+    const workspace = await this.metadataStore.workspaces.createPersonal({
       id: `personal-${user.id}`,
       owner_user_id: user.id,
       name: user.display_name ? `${user.display_name}'s workspace` : "Personal workspace"
     });
-    this.metadataStore.workspaceMemberships.upsertOwner({ workspace_id: workspace.id, user_id: user.id });
+    await this.metadataStore.workspaceMemberships.upsertOwner({ workspace_id: workspace.id, user_id: user.id });
     return workspace;
   }
 
-  private checkRateLimit(bucket: string, limit: number, windowSeconds: number): void {
+  private async checkRateLimit(bucket: string, limit: number, windowSeconds: number): Promise<void> {
     const now = new Date();
-    const current = this.metadataStore.db.prepare(`
-      SELECT bucket, count, reset_at FROM auth_rate_limits WHERE bucket = ?
-    `).get(bucket);
-    if (isRateLimitRow(current) && new Date(String(current.reset_at)).getTime() > now.getTime()) {
-      if (Number(current.count) >= limit) {
-        throw new AuthError(429, "RATE_LIMITED", "Too many requests. Try again later.");
-      }
-      this.metadataStore.db.prepare(`
-        UPDATE auth_rate_limits SET count = count + 1, updated_at = ? WHERE bucket = ?
-      `).run(now.toISOString(), bucket);
-      return;
-    }
-    this.metadataStore.db.prepare(`
+    const result = await this.metadataStore.db.prepare(`
       INSERT INTO auth_rate_limits (bucket, count, reset_at, updated_at)
       VALUES (?, 1, ?, ?)
-      ON CONFLICT(bucket) DO UPDATE SET count = 1, reset_at = excluded.reset_at, updated_at = excluded.updated_at
-    `).run(bucket, new Date(now.getTime() + windowSeconds * 1000).toISOString(), now.toISOString());
+      ON CONFLICT(bucket) DO UPDATE SET
+        count = CASE WHEN auth_rate_limits.reset_at <= excluded.updated_at THEN 1 ELSE auth_rate_limits.count + 1 END,
+        reset_at = CASE WHEN auth_rate_limits.reset_at <= excluded.updated_at THEN excluded.reset_at ELSE auth_rate_limits.reset_at END,
+        updated_at = excluded.updated_at
+      WHERE auth_rate_limits.reset_at <= excluded.updated_at OR auth_rate_limits.count < ?
+    `).run(bucket, new Date(now.getTime() + windowSeconds * 1000).toISOString(), now.toISOString(), limit);
+    if (!result.changes) {
+      throw new AuthError(429, "RATE_LIMITED", "Too many requests. Try again later.");
+    }
   }
 
-  private audit(
+  private async audit(
     eventType: string,
     input: {
       email?: string | undefined;
@@ -433,8 +443,8 @@ export class AuthService {
       userAgent?: string | undefined;
       userId?: string | undefined;
     }
-  ): void {
-    this.metadataStore.authAuditEvents.append({
+  ): Promise<void> {
+    await this.metadataStore.authAuditEvents.append({
       id: randomUUID(),
       event_type: eventType,
       ...(input.email ? { email: input.email } : {}),
@@ -478,8 +488,4 @@ function assertPassword(password: string): void {
   if (password.length < 6) {
     throw new AuthError(400, "BAD_REQUEST", "Password must be at least 6 characters.");
   }
-}
-
-function isRateLimitRow(value: unknown): value is { count: number; reset_at: string } {
-  return typeof value === "object" && value !== null && "count" in value && "reset_at" in value;
 }

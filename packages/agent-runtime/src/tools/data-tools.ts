@@ -71,8 +71,8 @@ export type ToolRegistry = {
     preview_table: ReturnType<typeof createTool>;
     run_sql_readonly: ReturnType<typeof createTool>;
   };
-  onGovernedResult(input: GovernedResultInput): void;
-  onGovernanceError(input: { error: unknown; rawResult: unknown; toolName: string }): void;
+  onGovernedResult(input: GovernedResultInput): Promise<void>;
+  onGovernanceError(input: { error: unknown; rawResult: unknown; toolName: string }): Promise<void>;
   previewTable(input: { schema_id: string; table: string; limit?: number }): Promise<unknown>;
   runSqlReadonly(
     input: {
@@ -123,13 +123,13 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     return { datasources: results.filter((datasource) => allowedIds.has(datasource.id)) };
   };
 
-  const emitStepCorrelation = (
+  const emitStepCorrelation = async (
     stepId: string,
     toolName: string,
     toolCallId?: string,
-  ): void => {
+  ): Promise<void> => {
     if (!toolCallId || !input.tokenUsageCorrelation) return;
-    input.tokenUsageCorrelation.emitCorrelation(input.emitter, {
+    await input.tokenUsageCorrelation.emitCorrelation(input.emitter, {
       stepId,
       toolCallId,
       toolName,
@@ -143,8 +143,8 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     throwIfAborted(input.abortSignal);
     const datasourceId = resolveDatasourceId(input.runContext, toolInput.datasource_id);
     const stepId = `schema-${randomUUID()}`;
-    emitStepCorrelation(stepId, "inspect_schema", options?.toolCallId);
-    input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
+    await emitStepCorrelation(stepId, "inspect_schema", options?.toolCallId);
+    await input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
       step_id: stepId,
       title: "Inspect data source schema",
       kind: "schema",
@@ -172,7 +172,7 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
       resultMetadata.set(rawResult, { datasourceId, stepId });
       return rawResult;
     } catch (error) {
-      emitFailedStep(input, stepId, "inspect_schema", "Inspect data source schema", error);
+      await emitFailedStep(input, stepId, "inspect_schema", "Inspect data source schema", error);
       throw error;
     }
   };
@@ -216,9 +216,9 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     }
 
     const stepId = `sql-${state.sql_execution_count}`;
-    emitStepCorrelation(stepId, "run_sql_readonly", options?.toolCallId);
+    await emitStepCorrelation(stepId, "run_sql_readonly", options?.toolCallId);
     const sqlActivityPreview = truncateContextText(toolInput.sql, SQL_MAX_SQL_CHARS);
-    input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
+    await input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
       step_id: stepId,
       title: "Run read-only SQL",
       kind: "sql",
@@ -251,13 +251,13 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
       if (result.artifact_id) {
         state.artifact_ids.push(result.artifact_id);
       }
-      emitSqlReferences(input, datasourceId, result);
+      await emitSqlReferences(input, datasourceId, result);
       const rawResult = { result, sql: toolInput.sql };
       sqlResultCache.set(cacheKey, rawResult);
       resultMetadata.set(rawResult, { datasourceId, stepId });
       return rawResult;
     } catch (error) {
-      emitFailedStep(input, stepId, "run_sql_readonly", "Run read-only SQL", error);
+      await emitFailedStep(input, stepId, "run_sql_readonly", "Run read-only SQL", error);
       throw enrichSqlDialectError(error, capability.dialect);
     }
   };
@@ -283,7 +283,7 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     return { datasource_id: capability.datasource_id, table: toolInput.table, ...result };
   };
 
-  const onGovernedResult = (governed: GovernedResultInput): void => {
+  const onGovernedResult = async (governed: GovernedResultInput): Promise<void> => {
     if (!isObject(governed.rawResult)) {
       return;
     }
@@ -296,7 +296,7 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     if (!isSchema && !isSql) {
       return;
     }
-    input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
+    await input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
       step_id: metadata.stepId,
       title: isSchema ? "Inspect data source schema" : "Run read-only SQL",
       kind: isSchema ? "schema" : "sql",
@@ -307,7 +307,7 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     }));
   };
 
-  const onGovernanceError = (failed: { error: unknown; rawResult: unknown; toolName: string }): void => {
+  const onGovernanceError = async (failed: { error: unknown; rawResult: unknown; toolName: string }): Promise<void> => {
     if (!isObject(failed.rawResult)) {
       return;
     }
@@ -315,7 +315,7 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     if (!metadata || (failed.toolName !== "inspect_schema" && failed.toolName !== "run_sql_readonly")) {
       return;
     }
-    emitFailedStep(
+    await emitFailedStep(
       input,
       metadata.stepId,
       failed.toolName,
@@ -418,12 +418,12 @@ const createMastraDataTools = (executors: DataToolExecutors): ToolRegistry["mast
   })
 });
 
-const emitSqlReferences = (
+const emitSqlReferences = async (
   input: CreateDataFoundryToolRegistryInput,
   datasourceId: string,
   result: SqlExecutionResult
-): void => {
-  input.emitter.emit(createCustomEvent("sql_audit", {
+): Promise<void> => {
+  await input.emitter.emit(createCustomEvent("sql_audit", {
     audit_log_id: result.audit_log_id,
     datasource_id: datasourceId,
     status: "succeeded",
@@ -431,18 +431,19 @@ const emitSqlReferences = (
     elapsed_ms: result.elapsed_ms
   }));
   if (result.artifact) {
-    input.emitter.emit(createArtifactEvent(result.artifact));
+    // SQL activities carry a bounded sample. Keep the full result behind the artifact endpoint.
+    await input.emitter.emit(createArtifactEvent(result.artifact, { includePreview: false }));
   }
 };
 
-const emitFailedStep = (
+const emitFailedStep = async (
   input: CreateDataFoundryToolRegistryInput,
   stepId: string,
   toolName: string,
   title: string,
   error: unknown
-): void => {
-  input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
+): Promise<void> => {
+  await input.emitter.emit(createActivitySnapshot(input.runContext, "STEP", {
     step_id: stepId,
     title,
     kind: toolName === "inspect_schema" ? "schema" : "sql",

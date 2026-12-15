@@ -54,8 +54,8 @@ it.each(backends)("%s keeps a live run on API B startup, then cancels it from B 
     })) vi.stubEnv(key, value);
     const api = async (metadataStore) => {
       // General conversations do not require the Mastra DataLab store.
-      const server = await createServer({ metadataStore, taskStateRuntime: {} }).catch(error => {
-        metadataStore.close();
+      const server = await createServer({ metadataStore, taskStateRuntime: {} }).catch(async error => {
+        await metadataStore.close();
         throw error;
       });
       servers.push(server);
@@ -83,16 +83,16 @@ it.each(backends)("%s keeps a live run on API B startup, then cancels it from B 
     ]);
     const b = await api(await stores.open());
     b.cookies.replace(a.cookies.snapshot());
-    expect(owner.runs.get(scope).status).toBe("running");
+    expect((await owner.runs.get(scope)).status).toBe("running");
     const cancel = await b.fetch("/api/v1/runs/shared-run/cancel", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "user" })
     });
     expect(cancel.status).toBe(200);
-    expect(owner.runs.get(scope)).toMatchObject({ status: "canceled", version: 1 });
+    expect(await owner.runs.get(scope)).toMatchObject({ status: "canceled", version: 1 });
     // The owner's heartbeat must close the stream without a model response or Redis.
     const text = await response;
     expect(text).toContain('"value":"canceled"');
-    expect(owner.runEvents.listByRun(scope).filter(row => row.event_type === "RUN_FINISHED")).toHaveLength(1);
+    expect((await owner.runEvents.listByRun(scope)).filter(row => row.event_type === "RUN_FINISHED")).toHaveLength(1);
   } finally {
     release.resolve();
     await Promise.all(servers.map(server => new Promise(resolve => {

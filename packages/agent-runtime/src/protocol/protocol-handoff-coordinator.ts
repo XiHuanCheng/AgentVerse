@@ -10,7 +10,7 @@ import type {
 import type { ProtocolIdentity } from "./protocol-router.js";
 
 export type ProtocolHandoffCoordinatorOptions = {
-  onEvent?(event: ProtocolEvent): void;
+  onEvent?(event: ProtocolEvent): unknown;
 };
 
 export type CoordinateProtocolHandoffInput = {
@@ -32,11 +32,11 @@ export class ProtocolHandoffCoordinator {
     private readonly options: ProtocolHandoffCoordinatorOptions = {}
   ) {}
 
-  handoff(input: CoordinateProtocolHandoffInput): {
+  async handoff(input: CoordinateProtocolHandoffInput): Promise<{
     current: ProtocolRunState;
     next: ProtocolRunState;
-  } {
-    const current = this.store.get(input.runId, input.segmentId);
+  }> {
+    const current = await this.store.get(input.runId, input.segmentId);
     const currentDefinition = this.registry.find(current.protocolId, current.protocolVersion);
     if (!currentDefinition) {
       throw new Error(`PROTOCOL_HANDOFF_SOURCE_UNAVAILABLE:${current.protocolId}@${current.protocolVersion}`);
@@ -54,10 +54,10 @@ export class ProtocolHandoffCoordinator {
     });
     const targetDefinition = this.registry.find(input.target.protocolId, input.target.protocolVersion);
     if (!targetDefinition) {
-      this.reject(current, input.expectedRevision, proposedEvent, "PROTOCOL_HANDOFF_TARGET_UNAVAILABLE");
+      return this.reject(current, input.expectedRevision, proposedEvent, "PROTOCOL_HANDOFF_TARGET_UNAVAILABLE");
     }
     if (transitionKind === "route-correction" && !this.isSafeRouteCorrection(current, input)) {
-      this.reject(current, input.expectedRevision, proposedEvent, "PROTOCOL_ROUTE_CORRECTION_NOT_ALLOWED");
+      return this.reject(current, input.expectedRevision, proposedEvent, "PROTOCOL_ROUTE_CORRECTION_NOT_ALLOWED");
     }
     const decision = evaluateProtocolHandoff({
       authorizedProtocolIds: input.authorizedProtocolIds,
@@ -72,7 +72,7 @@ export class ProtocolHandoffCoordinator {
       transitionKind
     });
     if (decision.status === "rejected") {
-      this.reject(current, input.expectedRevision, proposedEvent, decision.reasonCode);
+      return this.reject(current, input.expectedRevision, proposedEvent, decision.reasonCode);
     }
     if (current.status !== "active" && current.status !== "waiting") {
       throw new Error(`PROTOCOL_HANDOFF_SOURCE_NOT_ACTIVE:${current.status}`);
@@ -112,14 +112,14 @@ export class ProtocolHandoffCoordinator {
       }),
       this.createEvent("protocol.segment.started", next, { phase: next.phase })
     ];
-    const persisted = this.store.transitionSegment({
+    const persisted = await this.store.transitionSegment({
       current: ended,
       expectedRevision: input.expectedRevision,
       next,
       events,
       ...(input.intentTransition ? { intentTransition: input.intentTransition } : {})
     });
-    events.forEach((event) => this.publish(event));
+    for (const event of events) await this.publish(event);
     return persisted;
   }
 
@@ -132,12 +132,12 @@ export class ProtocolHandoffCoordinator {
       && !current.actions.some((action) => action.status === "succeeded" && isDataActionName(action.actionName));
   }
 
-  private reject(
+  private async reject(
     current: ProtocolRunState,
     expectedRevision: number,
     proposedEvent: ProtocolEvent,
     reasonCode: string
-  ): never {
+  ): Promise<never> {
     const rejectedState: ProtocolRunState = {
       ...current,
       revision: current.revision + 1
@@ -146,8 +146,8 @@ export class ProtocolHandoffCoordinator {
       proposedEvent,
       this.createEvent("protocol.handoff.rejected", rejectedState, { reasonCode })
     ];
-    this.store.compareAndSet(rejectedState, expectedRevision, events);
-    events.forEach((event) => this.publish(event));
+    await this.store.compareAndSet(rejectedState, expectedRevision, events);
+    for (const event of events) await this.publish(event);
     throw new Error(reasonCode);
   }
 
@@ -164,12 +164,14 @@ export class ProtocolHandoffCoordinator {
     };
   }
 
-  private publish(event: ProtocolEvent): void {
+  private async publish(event: ProtocolEvent): Promise<void> {
     if (!this.options.onEvent) {
       return;
     }
-    this.options.onEvent(event);
-    this.store.acknowledgeEvent(event);
+    const delivered = await this.options.onEvent(event);
+    if (delivered !== false) {
+      await this.store.acknowledgeEvent(event);
+    }
   }
 }
 

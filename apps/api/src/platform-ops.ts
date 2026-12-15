@@ -37,7 +37,7 @@ const playbooks = {
 type Account = { userId: string; workspaceId: string };
 type Scope = Account & { sessionId: string };
 type Model = { model: unknown; model_name: string };
-type Transaction = <T>(operation: () => T) => T;
+type Transaction = <T>(operation: () => T | Promise<T>) => T | Promise<T>;
 type Stored = OpsState & { setting?: string };
 const now = () => new Date().toISOString();
 
@@ -88,11 +88,11 @@ const keyFor = (scope: Scope) => ({
   kind, id: scope.sessionId, user_id: scope.userId, workspace_id: scope.workspaceId
 } as const);
 
-function read(metadata: MetadataStore, scope: Scope) {
-  const item = metadata.configResources.find(keyFor(scope));
+async function read(metadata: MetadataStore, scope: Scope) {
+  const item = await metadata.configResources.find(keyFor(scope));
   if (!item) return;
   // Renaming a data conversation updates the shared session, independently of its report revision.
-  const session = metadata.sessions.find({ user_id: scope.userId, session_id: scope.sessionId });
+  const session = await metadata.sessions.find({ user_id: scope.userId, session_id: scope.sessionId });
   if (!session) return;
   const state = item.payload as Stored;
   return { state: { ...state, title: session.title ?? state.title }, revision: item.revision };
@@ -102,16 +102,16 @@ function publicState({ setting: _, ...state }: Stored): OpsState {
   return state;
 }
 
-export function getPlatformOps(metadata: MetadataStore, scope: Scope): OpsState | null {
-  const record = read(metadata, scope);
+export async function getPlatformOps(metadata: MetadataStore, scope: Scope): Promise<OpsState | null> {
+  const record = await read(metadata, scope);
   return record ? publicState(record.state) : null;
 }
 
 // The session table is user-scoped. Keep foreign workspace entries out of both history and mutation routes.
-export function getPlatformOpsIndex(metadata: MetadataStore, account: Account, ids: string[]) {
+export async function getPlatformOpsIndex(metadata: MetadataStore, account: Account, ids: string[]) {
   const index = new Map<string, "local" | "other">();
   if (!ids.length) return index;
-  const rows = metadata.db.prepare(`
+  const rows = await metadata.db.prepare(`
     SELECT id, workspace_id FROM config_resources
     WHERE kind = ? AND user_id = ? AND id IN (${ids.map(() => "?").join(",")})
   `).all(kind, account.userId, ...ids);
@@ -119,11 +119,11 @@ export function getPlatformOpsIndex(metadata: MetadataStore, account: Account, i
   return index;
 }
 
-export function queryPlatformOps(metadata: MetadataStore, account: Account, body: unknown) {
+export async function queryPlatformOps(metadata: MetadataStore, account: Account, body: unknown) {
   const result = filterSchema.safeParse(body);
   if (!result.success) throw new PlatformOpsError("请选择有效的经营范围和时间。", 400);
   // Keep the potentially large daily snapshots and conversation bodies out of the dashboard listing.
-  const rows = metadata.db.prepare(`
+  const rows = await metadata.db.prepare(`
     SELECT r.id, s.title, r.updated_at,
            json_extract(r.payload_json, '$.view') AS view,
            json_extract(r.payload_json, '$.filter') AS filters,
@@ -143,7 +143,7 @@ export function queryPlatformOps(metadata: MetadataStore, account: Account, body
 }
 
 // The model may call only the one tool chosen by the current step. Its arguments cannot override the approved data.
-async function callTool<T>(model: Model, name: string, description: string, invoke: (id: string) => T, message = description) {
+async function callTool<T>(model: Model, name: string, description: string, invoke: (id: string) => T | Promise<T>, message = description) {
   let result: { id: string; value: T } | undefined;
   let failure: unknown;
   const tool = createTool({
@@ -154,7 +154,7 @@ async function callTool<T>(model: Model, name: string, description: string, invo
       const id = context.agent?.toolCallId;
       if (!id) throw new Error("OPS_TOOL_ID_REQUIRED");
       try {
-        const value = invoke(id);
+        const value = await invoke(id);
         result = { id, value };
         return value;
       } catch (error) {
@@ -276,25 +276,25 @@ export async function advancePlatformOps(input: {
   scope: Scope;
   command: OpsCommand;
   transaction: Transaction;
-  resolveModel: (id?: string) => Model;
+  resolveModel: (id?: string) => Model | Promise<Model>;
 }): Promise<OpsState> {
   const { metadata, scope, command: c, transaction, resolveModel } = input;
   const session = { user_id: scope.userId, session_id: scope.sessionId };
-  const current = () => read(metadata, scope);
-  function save(state: Stored, resourceRevision?: number) {
+  const current = async () => await read(metadata, scope);
+  async function save(state: Stored, resourceRevision?: number) {
     const updatedAt = now();
     const next = { ...state, updatedAt };
-    metadata.configResources.upsert({
+    await metadata.configResources.upsert({
       ...keyFor(scope), name: state.title, payload: next,
       ...(resourceRevision === undefined ? {} : { expected_revision: resourceRevision })
     });
-    metadata.sessions.touchLastMessage({ ...session, last_message_at: updatedAt });
+    await metadata.sessions.touchLastMessage({ ...session, last_message_at: updatedAt });
     return publicState(next);
   }
 
   if (c.action === "start" || c.action === "chat") {
-    const prior = current();
-    function alreadyDone(record: typeof prior) {
+    const prior = await current();
+    async function alreadyDone(record: typeof prior) {
       if (c.action === "start") {
         if (record) {
           const state = record.state;
@@ -304,7 +304,7 @@ export async function advancePlatformOps(input: {
           }
           return true;
         }
-        if (metadata.sessions.find(session)) throw new PlatformOpsError("请使用新的数据会话开始演练。");
+        if (await metadata.sessions.find(session)) throw new PlatformOpsError("请使用新的数据会话开始演练。");
       } else if (c.action === "chat") {
         if (!record) throw new PlatformOpsError("请先创建运营分析。");
         const sent = record.state.turns.find(turn => turn.id === c.messageId);
@@ -314,9 +314,9 @@ export async function advancePlatformOps(input: {
       return false;
     }
 
-    if (alreadyDone(prior)) return publicState(prior!.state);
+    if (await alreadyDone(prior)) return publicState(prior!.state);
     const sentAt = now();
-    const model = resolveModel(c.modelProfileId);
+    const model = await resolveModel(c.modelProfileId);
     const prompt = c.action === "start" ? c.prompt : c.text;
     const tool = await callTool(model, "query_platform_ops", "查询当前筛选范围内的瑞和模拟经营数据及异常证据。",
       () => c.action === "start" ? queryOps(c.filter) : prior!.state.snapshot, prompt);
@@ -328,20 +328,20 @@ export async function advancePlatformOps(input: {
       tool: { id: tool.id, name: "query_platform_ops", result:
         `${snapshot.startDate} 至 ${snapshot.endDate} · ${snapshot.totals.orders} 单 · ${snapshot.currency} ${snapshot.totals.revenue}` }
     };
-    return transaction(() => {
-      const latest = current();
-      if (alreadyDone(latest)) return publicState(latest!.state);
+    return transaction(async () => {
+      const latest = await current();
+      if (await alreadyDone(latest)) return publicState(latest!.state);
       if (c.action === "chat") {
         if (!latest || latest.revision !== prior?.revision || latest.state.reportId !== prior.state.reportId) {
           throw new PlatformOpsError("对话或报告已更新，请刷新后重试。");
         }
-        return save({ ...latest.state, turns: [...latest.state.turns, turn] }, latest.revision);
+        return await save({ ...latest.state, turns: [...latest.state.turns, turn] }, latest.revision);
       }
       const title = labels[c.view] + " · " + (c.task
         ? snapshot.alerts.find(alert => alert.platform === c.task)?.title ?? playbooks[c.task].action
         : c.prompt.slice(0, 32));
-      metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title, title_source: "fallback" });
-      return save({
+      await metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title, title_source: "fallback" });
+      return await save({
         sessionId: scope.sessionId, view: c.view, title, filter: c.filter, revision: 1, status: "draft",
         turns: [turn], reportId: randomUUID(), draft: draft!, snapshot, updatedAt: turn.repliedAt,
         ...(c.task ? { task: c.task, setting: opsTasks[c.task].before } : {})
@@ -349,63 +349,63 @@ export async function advancePlatformOps(input: {
     });
   }
 
-  const checked = () => {
-    const latest = current();
+  const checked = async () => {
+    const latest = await current();
     if (!latest || latest.state.reportId !== c.reportId || latest.state.revision !== c.revision) {
       throw new PlatformOpsError("报告版本已变更，请刷新后核对最新版本。");
     }
     return latest;
   };
   if (c.action === "save") {
-    return transaction(() => {
-      const { state, revision } = checked();
+    return transaction(async () => {
+      const { state, revision } = await checked();
       if (state.execution) throw new PlatformOpsError("已有执行回执，报告已锁定。请重新演练。");
       validateDraft(state.task, c.draft);
       if (JSON.stringify(state.draft) === JSON.stringify(c.draft)) return publicState(state);
       const { approvedAt: _, ...editable } = state;
-      return save({ ...editable, draft: c.draft, revision: state.revision + 1, status: "draft" }, revision);
+      return await save({ ...editable, draft: c.draft, revision: state.revision + 1, status: "draft" }, revision);
     });
   }
-  const task = checked().state.task;
+  const task = (await checked()).state.task;
   if (!task) throw new PlatformOpsError("自由分析不执行变更，请从平台待办进入演练。");
   if (c.action === "confirm") {
-    return transaction(() => {
-      const { state, revision } = checked();
+    return transaction(async () => {
+      const { state, revision } = await checked();
       if (state.approvedAt) return publicState(state);
       validateDraft(task, state.draft);
-      return save({ ...state, status: "confirmed", approvedAt: now() }, revision);
+      return await save({ ...state, status: "confirmed", approvedAt: now() }, revision);
     });
   }
   if (c.action === "replay") {
-    return transaction(() => {
-      const { state, revision } = checked();
+    return transaction(async () => {
+      const { state, revision } = await checked();
       if (!state.execution || !state.setting) throw new PlatformOpsError("请先执行模拟操作。");
       if (state.outcome) return publicState(state);
-      return save({ ...state, status: "reviewed", outcome: replayOps(task, state.setting) }, revision);
+      return await save({ ...state, status: "reviewed", outcome: replayOps(task, state.setting) }, revision);
     });
   }
 
-  const approved = () => {
-    const latest = checked();
+  const approved = async () => {
+    const latest = await checked();
     if (!latest.state.approvedAt || !latest.state.setting) throw new PlatformOpsError("请先确认当前版本。");
     return latest;
   };
-  const prior = approved().state;
+  const prior = (await approved()).state;
   if (prior.execution) return publicState(prior);
   if (c.action !== "execute") throw new PlatformOpsError("未知的演练操作。", 400);
-  const model = resolveModel(c.modelProfileId);
+  const model = await resolveModel(c.modelProfileId);
   const tool = playbooks[task];
-  await callTool(model, tool.name, `按已确认报告${tool.action}并回读结果。`, toolId => transaction(() => {
-    const { state, revision } = approved();
+  await callTool(model, tool.name, `按已确认报告${tool.action}并回读结果。`, toolId => transaction(async () => {
+    const { state, revision } = await approved();
     if (state.execution) return state.execution;
     const setting = state.draft.change;
-    save({
+    await save({
       ...state, status: "executed", setting,
       execution: { toolId, toolName: tool.name, before: state.setting!, after: setting, at: now(), model: model.model_name }
     }, revision);
-    const result = checked().state;
+    const result = (await checked()).state;
     if (result.setting !== setting || result.execution?.after !== setting) throw new PlatformOpsError("模拟变更回读失败，请重试。", 502);
     return result.execution;
   }));
-  return publicState(checked().state);
+  return publicState((await checked()).state);
 }

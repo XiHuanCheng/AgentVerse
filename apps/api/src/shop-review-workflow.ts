@@ -49,7 +49,7 @@ type ReviewState = {
 };
 
 type StoredReview = ReviewState & { normalizedSources: ShopReviewSource[] };
-type StoredDemoReview = NonNullable<ReturnType<typeof getShopReviewDemo>> & { analysis: ShopReviewAnalysis };
+type StoredDemoReview = NonNullable<Awaited<ReturnType<typeof getShopReviewDemo>>> & { analysis: ShopReviewAnalysis };
 type ReviewImport = { storeName: string; sources: ShopReviewSource[] };
 type ReviewCommand =
   | { action: "analyze" | "generate_report"; importId: string }
@@ -187,8 +187,8 @@ export function parseShopReviewCommand(body: Record<string, unknown>): ReviewCom
   throw new ShopReviewDataError("复盘操作或版本标识无效，请刷新会话后重试。");
 }
 
-export function getShopReview(metadata: MetadataStore, scope: ReviewScope): ReviewState | null {
-  const resource = metadata.configResources.find(resourceKey(scope));
+export async function getShopReview(metadata: MetadataStore, scope: ReviewScope): Promise<ReviewState | null> {
+  const resource = await metadata.configResources.find(resourceKey(scope));
   return resource ? exposeState(resource.payload as StoredReview) : null;
 }
 
@@ -253,14 +253,14 @@ function rectificationRecord(sessionId: string, review: StoredReview, task: Rect
   };
 }
 
-export function listXhsRectifications(metadata: MetadataStore, scope: WorkspaceScope) {
+export async function listXhsRectifications(metadata: MetadataStore, scope: WorkspaceScope) {
   const key = resourceScope(scope);
-  const manual = metadata.configResources.list(key).flatMap((resource) => {
+  const manual = (await metadata.configResources.list(key)).flatMap((resource) => {
     const review = resource.payload as StoredReview;
     const task = review.rectificationTask ?? legacyRectificationTask(review);
     return task ? [rectificationRecord(resource.id, review, task)] : [];
   });
-  const demo = metadata.configResources.list({ ...key, kind: SHOP_REVIEW_DEMO_KIND }).flatMap((resource) => {
+  const demo = (await metadata.configResources.list({ ...key, kind: SHOP_REVIEW_DEMO_KIND })).flatMap((resource) => {
     const review = resource.payload as StoredDemoReview;
     if (review.approvedRevision !== review.report.revision) return [];
     return [demoRectificationRecord(resource.id, resource.created_at, review)];
@@ -303,9 +303,9 @@ function demoRectificationRecord(sessionId: string, reportCreatedAt: string, rev
 }
 
 /** Run inside the configuration transaction to serialize capture of an execution receipt. */
-export function recordXhsRectification(metadata: MetadataStore, scope: WorkspaceScope, taskId: string, note: string) {
+export async function recordXhsRectification(metadata: MetadataStore, scope: WorkspaceScope, taskId: string, note: string) {
   const key = resourceScope(scope);
-  for (const resource of metadata.configResources.list(key)) {
+  for (const resource of await metadata.configResources.list(key)) {
     const review = resource.payload as StoredReview;
     const task = review.rectificationTask ?? legacyRectificationTask(review);
     if (task?.id !== taskId) continue;
@@ -316,9 +316,9 @@ export function recordXhsRectification(metadata: MetadataStore, scope: Workspace
     const recorded: RectificationTask = {
       ...task,
       status: "recorded",
-      execution: { note, recordedBy: getActorName(metadata, scope.userId), recordedAt: new Date().toISOString() }
+      execution: { note, recordedBy: await getActorName(metadata, scope.userId), recordedAt: new Date().toISOString() }
     };
-    metadata.configResources.upsert({
+    await metadata.configResources.upsert({
       ...key, id: resource.id, name: resource.name,
       payload: { ...review, rectificationTask: recorded }, expected_revision: resource.revision
     });
@@ -328,23 +328,23 @@ export function recordXhsRectification(metadata: MetadataStore, scope: Workspace
 }
 
 /** Run inside the configuration transaction to keep all transitions atomic. */
-export function advanceShopReview(
+export async function advanceShopReview(
   metadata: MetadataStore,
   scope: ReviewScope,
   command: ReviewCommand | { action: "import"; input: ReviewImport }
-): Transition {
+): Promise<Transition> {
   const key = resourceKey(scope);
-  const resource = metadata.configResources.find(key);
+  const resource = await metadata.configResources.find(key);
   const current = resource?.payload as StoredReview | undefined;
   const sessionKey = { user_id: scope.userId, session_id: scope.sessionId };
-  const save = (state: StoredReview): Transition => {
-    metadata.configResources.upsert({
+  const save = async (state: StoredReview): Promise<Transition> => {
+    await metadata.configResources.upsert({
       ...key,
       name: `${state.storeName} · 店铺复盘`,
       payload: state,
       ...(resource ? { expected_revision: resource.revision } : {})
     });
-    metadata.sessions.touchLastMessage(sessionKey);
+    await metadata.sessions.touchLastMessage(sessionKey);
     return { state: exposeState(state) };
   };
 
@@ -352,10 +352,10 @@ export function advanceShopReview(
     if (current?.reportAcceptance || current?.stage === "confirmed") {
       return { conflict: "本次复盘已确认。请新建对话开展下一次复盘。" };
     }
-    if (!metadata.sessions.find(sessionKey)) {
-      metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title: `${command.input.storeName} · 店铺复盘`, title_source: "fallback" });
+    if (!await metadata.sessions.find(sessionKey)) {
+      await metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title: `${command.input.storeName} · 店铺复盘`, title_source: "fallback" });
     }
-    return save({
+    return await save({
       stage: "imported",
       importId: randomUUID(),
       storeName: command.input.storeName,
@@ -369,11 +369,11 @@ export function advanceShopReview(
     if (command.importId !== current.importId) return { conflict: "店铺报表已更新，请核对本次导入。" };
     if (command.action === "analyze") {
       if (current.analysis) return { state: exposeState(current) };
-      return save({ ...current, stage: "analyzed", analysis: analyzeShopReview({ sources: current.normalizedSources }) });
+      return await save({ ...current, stage: "analyzed", analysis: analyzeShopReview({ sources: current.normalizedSources }) });
     }
     if (current.report) return { state: exposeState(current) };
     if (!current.analysis) return { conflict: "请先确认导入数据并完成诊断。" };
-    const owner = getActorName(metadata, scope.userId);
+    const owner = await getActorName(metadata, scope.userId);
     const recommendation = current.analysis.recommendation;
     const draft: ActionDraft = {
       ...recommendation,
@@ -381,7 +381,7 @@ export function advanceShopReview(
       owner,
       dueDate: nextReviewDate()
     };
-    return save({
+    return await save({
       ...current,
       stage: "report_ready",
       report: {
@@ -399,11 +399,11 @@ export function advanceShopReview(
   }
   if (command.action === "accept_report") {
     if (current.reportAcceptance) return { state: exposeState(current) };
-    return save({
+    return await save({
       ...current,
       reportAcceptance: {
         reportId: current.report.id,
-        confirmedBy: getActorName(metadata, scope.userId),
+        confirmedBy: await getActorName(metadata, scope.userId),
         confirmedAt: new Date().toISOString()
       }
     });
@@ -425,11 +425,11 @@ export function advanceShopReview(
     const existingDraft = current.action.draft;
     if (fieldKeys.every((key) => existingDraft[key] === command.draft[key])) return { state: exposeState(current) };
     const { rectificationRequest: _invalidatedRequest, ...state } = current;
-    return save({ ...state, action: { revision: current.action.revision + 1, draft: command.draft } });
+    return await save({ ...state, action: { revision: current.action.revision + 1, draft: command.draft } });
   }
   if (command.action === "request_rectification") {
     if (current.rectificationRequest) return { state: exposeState(current) };
-    return save({
+    return await save({
       ...current,
       rectificationRequest: {
         id: randomUUID(),
@@ -445,10 +445,10 @@ export function advanceShopReview(
     return { conflict: "请在对话中发起本版整改，再确认创建任务。" };
   }
   if (current.rectificationTask) return { state: exposeState(current) };
-  const createdBy = getActorName(metadata, scope.userId);
+  const createdBy = await getActorName(metadata, scope.userId);
   const createdAt = new Date().toISOString();
   const legacyTask = legacyRectificationTask(current);
-  return save({
+  return await save({
     ...current,
     stage: "confirmed",
     action: {
@@ -468,8 +468,8 @@ export function advanceShopReview(
   });
 }
 
-function getActorName(metadata: MetadataStore, userId: string): string {
-  return metadata.users.getById({ user_id: userId }).display_name?.trim() || userId;
+async function getActorName(metadata: MetadataStore, userId: string): Promise<string> {
+  return (await metadata.users.getById({ user_id: userId })).display_name?.trim() || userId;
 }
 
 function nextReviewDate(): string {

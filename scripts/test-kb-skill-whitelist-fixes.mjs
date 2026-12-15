@@ -5,7 +5,7 @@
  * - extractSkillPolicy default maxSkills is 20
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -43,15 +43,17 @@ test("extractEffectiveRunConfig defaults maxSkills to 20", () => {
   assert.equal(config.skillPolicy.maxSkills, 20);
 });
 
-test("selectSkillsForRun keeps activeSkillId when maxSkills truncates", async () => {
+test("selectSkillsForRun keeps activeSkillId when maxSkills truncates", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "skill-active-truncate-"));
-  const metadataStore = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-const __testIdentity = createVerifiedTestIdentity(metadataStore);
-const userId = __testIdentity.userId;
-const workspaceId = __testIdentity.workspaceId;
+  const metadataStore = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+  t.after(async () => {
+    await metadataStore.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const { userId, workspaceId } = await createVerifiedTestIdentity(metadataStore);
 
   const fileAssetService = new LocalFileAssetService(metadataStore, { storageRoot: join(root, "files") });
-  
+
 
   const skillIds = [];
   for (let index = 0; index < 8; index += 1) {
@@ -72,7 +74,7 @@ Instructions for ${id}.
       filename: "SKILL.md",
       mimeType: "text/markdown"
     });
-    const packageRef = fileAssetService.createRef({
+    const packageRef = await fileAssetService.createRef({
       user_id: userId,
       workspace_id: workspaceId,
       filename: "SKILL.md",
@@ -81,7 +83,7 @@ Instructions for ${id}.
       source: "skill-package",
       metadata: { kind: "skill-package" }
     });
-    metadataStore.configResources.upsert({
+    await metadataStore.configResources.upsert({
       id,
       workspace_id: workspaceId,
       user_id: userId,
@@ -98,7 +100,7 @@ Instructions for ${id}.
   }
 
   const activeSkillId = "skill-h";
-  const selection = selectSkillsForRun({
+  const selection = await selectSkillsForRun({
     metadataStore,
     userId,
     workspaceId,

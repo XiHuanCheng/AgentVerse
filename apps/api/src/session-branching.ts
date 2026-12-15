@@ -39,56 +39,56 @@ export type CreatedSessionBranch = {
   session: SessionRecord;
 };
 
-export function resolveSessionLineage(input: {
+export async function resolveSessionLineage(input: {
   metadataStore: MetadataStore;
   sessionId: string;
   userId: string;
-}): SessionLineage {
-  return resolveSessionLineageInner(input, new Set<string>());
+}): Promise<SessionLineage> {
+  return await resolveSessionLineageInner(input, new Set<string>());
 }
 
-export function listVisibleConversationMessages(input: {
+export async function listVisibleConversationMessages(input: {
   excludeRunId?: string;
   limit: number;
   lineage: SessionLineage;
   metadataStore: MetadataStore;
   userId: string;
-}): ConversationMessageRecord[] {
-  const records = input.lineage.segments.flatMap((segment) =>
-    input.metadataStore.conversationMessages.listBySessionRange({
+}): Promise<ConversationMessageRecord[]> {
+  const records = (await Promise.all(input.lineage.segments.map(async (segment) =>
+    await input.metadataStore.conversationMessages.listBySessionRange({
       user_id: input.userId,
       session_id: segment.sessionId,
       ...(segment.maxPosition !== undefined ? { max_position: segment.maxPosition } : {}),
       ...(input.excludeRunId ? { exclude_run_id: input.excludeRunId } : {})
     })
-  );
+  ))).flat();
   return records.slice(Math.max(0, records.length - Math.max(0, Math.floor(input.limit))));
 }
 
-export function latestVisibleConversationSummary(input: {
+export async function latestVisibleConversationSummary(input: {
   lineage: SessionLineage;
   metadataStore: MetadataStore;
   sessionId: string;
   userId: string;
-}): ConversationSummaryRecord | undefined {
+}): Promise<ConversationSummaryRecord | undefined> {
   if (input.lineage.branch) {
     return undefined;
   }
-  return input.metadataStore.conversationSummaries.latest({
+  return await input.metadataStore.conversationSummaries.latest({
     user_id: input.userId,
     session_id: input.sessionId
   });
 }
 
-export function createSessionBranch(input: {
+export async function createSessionBranch(input: {
   activeSessionId: string;
   checkpointId?: string;
   metadataStore: MetadataStore;
   runId?: string;
   title?: string;
   userId: string;
-}): CreatedSessionBranch {
-  const activeLineage = resolveSessionLineage({
+}): Promise<CreatedSessionBranch> {
+  const activeLineage = await resolveSessionLineage({
     metadataStore: input.metadataStore,
     sessionId: input.activeSessionId,
     userId: input.userId
@@ -100,7 +100,7 @@ export function createSessionBranch(input: {
     throw new Error("BRANCH_TARGET_REQUIRED");
   }
 
-  const target = resolveBranchTarget({
+  const target = await resolveBranchTarget({
     activeLineage,
     checkpointId: input.checkpointId,
     metadataStore: input.metadataStore,
@@ -116,24 +116,24 @@ export function createSessionBranch(input: {
     throw new Error(`RUN_NOT_BRANCHABLE:${run.id}:${run.status}`);
   }
 
-  const runMessages = input.metadataStore.conversationMessages.listBySessionRange({
+  const runMessages = (await input.metadataStore.conversationMessages.listBySessionRange({
     user_id: input.userId,
     session_id: run.session_id
-  }).filter((message) => message.run_id === run.id);
+  })).filter((message) => message.run_id === run.id);
   const forkMessageEndPosition = target.checkpoint
     ? checkpointForkMessageEndPosition(target.checkpoint, runMessages)
     : runRewriteForkMessageEndPosition(runMessages);
-  const parentLineage = resolveSessionLineage({
+  const parentLineage = await resolveSessionLineage({
     metadataStore: input.metadataStore,
     sessionId: run.session_id,
     userId: input.userId
   });
   const parentRootSessionId = parentLineage.branch?.root_session_id ?? run.session_id;
-  const parentSession = input.metadataStore.sessions.get({
+  const parentSession = await input.metadataStore.sessions.get({
     user_id: input.userId,
     session_id: run.session_id
   });
-  const runIntentBinding = input.metadataStore.sessionIntents.findRunBinding({
+  const runIntentBinding = await input.metadataStore.sessionIntents.findRunBinding({
     user_id: input.userId,
     run_id: run.id
   });
@@ -141,7 +141,7 @@ export function createSessionBranch(input: {
     ? target.checkpoint.intent_revision_id
     : runIntentBinding?.base_revision_id;
   const childSessionId = parentSession.session_kind === "general" ? `av-general-${randomUUID()}` : randomUUID();
-  const session = input.metadataStore.sessions.create({
+  const session = await input.metadataStore.sessions.create({
     user_id: input.userId,
     id: childSessionId,
     session_kind: parentSession.session_kind,
@@ -150,7 +150,7 @@ export function createSessionBranch(input: {
     ...(parentSession.selected_datasource_id ? { selected_datasource_id: parentSession.selected_datasource_id } : {}),
     ...(parentSession.selected_collection_id ? { selected_collection_id: parentSession.selected_collection_id } : {})
   });
-  const branch = input.metadataStore.sessionBranches.create({
+  const branch = await input.metadataStore.sessionBranches.create({
     user_id: input.userId,
     id: `branch:${childSessionId}`,
     child_session_id: childSessionId,
@@ -164,30 +164,30 @@ export function createSessionBranch(input: {
   return { branch, session };
 }
 
-function resolveBranchTarget(input: {
+async function resolveBranchTarget(input: {
   activeLineage: SessionLineage;
   checkpointId?: string | undefined;
   metadataStore: MetadataStore;
   runId?: string | undefined;
   userId: string;
-}): { checkpoint?: CheckpointRecord; run: RunRecord } {
+}): Promise<{ checkpoint?: CheckpointRecord; run: RunRecord }> {
   if (!input.checkpointId) {
     if (!input.runId) {
       throw new Error("BRANCH_TARGET_REQUIRED");
     }
     return {
-      run: input.metadataStore.runs.get({ user_id: input.userId, run_id: input.runId })
+      run: await input.metadataStore.runs.get({ user_id: input.userId, run_id: input.runId })
     };
   }
 
-  const checkpoint = input.metadataStore.checkpoints.get({
+  const checkpoint = await input.metadataStore.checkpoints.get({
     user_id: input.userId,
     checkpoint_id: input.checkpointId
   });
   if (!BRANCHABLE_CHECKPOINT_STATUSES.has(checkpoint.status)) {
     throw new Error(`CHECKPOINT_NOT_BRANCHABLE:${checkpoint.id}:${checkpoint.status}`);
   }
-  const run = input.metadataStore.runs.get({ user_id: input.userId, run_id: checkpoint.run_id });
+  const run = await input.metadataStore.runs.get({ user_id: input.userId, run_id: checkpoint.run_id });
   const visibleSessionIds = new Set(input.activeLineage.segments.map((segment) => segment.sessionId));
   if (!visibleSessionIds.has(checkpoint.session_id)) {
     throw new Error(`CHECKPOINT_NOT_VISIBLE:${checkpoint.id}`);
@@ -216,14 +216,14 @@ function checkpointForkMessageEndPosition(
   return runRewriteForkMessageEndPosition(runMessages);
 }
 
-export function listConversationBranchOptions(input: {
+export async function listConversationBranchOptions(input: {
   lineage: SessionLineage;
   metadataStore: MetadataStore;
   sessionId: string;
   userId: string;
-}): ConversationBranchOption[] {
+}): Promise<ConversationBranchOption[]> {
   const parentSessionIds = input.lineage.segments.map((segment) => segment.sessionId);
-  const childBranches = input.metadataStore.sessionBranches.listChildrenForParents({
+  const childBranches = await input.metadataStore.sessionBranches.listChildrenForParents({
     user_id: input.userId,
     parent_session_ids: parentSessionIds
   });
@@ -231,7 +231,7 @@ export function listConversationBranchOptions(input: {
   const branchByKey = new Map<string, ConversationBranchOption>();
 
   for (const branch of childBranches) {
-    const child = safeGetSession(input.metadataStore, input.userId, branch.child_session_id);
+    const child = await safeGetSession(input.metadataStore, input.userId, branch.child_session_id);
     if (!child) {
       continue;
     }
@@ -249,7 +249,7 @@ export function listConversationBranchOptions(input: {
   }
 
   if (activeBranch) {
-    const activeSession = safeGetSession(input.metadataStore, input.userId, activeBranch.child_session_id);
+    const activeSession = await safeGetSession(input.metadataStore, input.userId, activeBranch.child_session_id);
     if (activeSession) {
       branchByKey.set(
         branchOptionKey(activeBranch.child_session_id, activeBranch.fork_run_id, activeBranch.fork_checkpoint_id),
@@ -270,7 +270,7 @@ export function listConversationBranchOptions(input: {
 
   const originalForks = new Map<string, ConversationBranchOption>();
   for (const option of branchByKey.values()) {
-    const parent = safeGetSession(input.metadataStore, input.userId, option.parentSessionId);
+    const parent = await safeGetSession(input.metadataStore, input.userId, option.parentSessionId);
     if (!parent) {
       continue;
     }
@@ -303,24 +303,24 @@ export function isRunVisibleInSessionLineage(input: {
   return input.lineage.segments.some((segment) => segment.sessionId === input.run.session_id);
 }
 
-function resolveSessionLineageInner(input: {
+async function resolveSessionLineageInner(input: {
   metadataStore: MetadataStore;
   sessionId: string;
   userId: string;
-}, seen: Set<string>): SessionLineage {
+}, seen: Set<string>): Promise<SessionLineage> {
   if (seen.has(input.sessionId)) {
     throw new Error(`SESSION_BRANCH_CYCLE:${input.sessionId}`);
   }
   seen.add(input.sessionId);
-  input.metadataStore.sessions.get({ user_id: input.userId, session_id: input.sessionId });
-  const branch = input.metadataStore.sessionBranches.findByChild({
+  await input.metadataStore.sessions.get({ user_id: input.userId, session_id: input.sessionId });
+  const branch = await input.metadataStore.sessionBranches.findByChild({
     user_id: input.userId,
     child_session_id: input.sessionId
   });
   if (!branch) {
     return { segments: [{ sessionId: input.sessionId }] };
   }
-  const parentLineage = resolveSessionLineageInner({
+  const parentLineage = await resolveSessionLineageInner({
     metadataStore: input.metadataStore,
     sessionId: branch.parent_session_id,
     userId: input.userId
@@ -358,13 +358,13 @@ function clampLineageAtSession(
   });
 }
 
-function safeGetSession(
+async function safeGetSession(
   metadataStore: MetadataStore,
   userId: string,
   sessionId: string
-): SessionRecord | undefined {
+): Promise<SessionRecord | undefined> {
   try {
-    return metadataStore.sessions.get({ user_id: userId, session_id: sessionId });
+    return await metadataStore.sessions.get({ user_id: userId, session_id: sessionId });
   } catch {
     return undefined;
   }

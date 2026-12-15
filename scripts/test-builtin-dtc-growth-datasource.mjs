@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,20 +35,20 @@ test("resolveDtcGrowthFixturePath prefers env override", () => {
   }
 });
 
-test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource idempotently", () => {
+test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource idempotently", async () => {
   assert.ok(existsSync(repoFixture), `fixture missing: ${repoFixture}`);
   const root = mkdtempSync(join(tmpdir(), "dtc-growth-builtin-"));
   const workspaceRoot = join(root, "workspaces");
-  const metadataStore = createMetadataStore({
+  const metadataStore = await createMetadataStore({
     database_path: join(root, "metadata.sqlite"),
     secret_master_key: "dtc-growth-builtin-test-key"
   });
-  const { userId, workspaceId } = createVerifiedTestIdentity(metadataStore, {
+  const { userId, workspaceId } = await createVerifiedTestIdentity(metadataStore, {
     displayName: "Builtin DTC Growth"
   });
 
   try {
-    const first = ensureBuiltinDtcGrowthDatasource({
+    const first = await ensureBuiltinDtcGrowthDatasource({
       metadataStore,
       userId,
       workspaceId,
@@ -57,7 +58,7 @@ test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource i
     assert.equal(first.action, "created");
     assert.ok(first.filePath && existsSync(first.filePath));
 
-    const record = metadataStore.dataSources.get({
+    const record = await metadataStore.dataSources.get({
       user_id: userId,
       datasource_id: DTC_GROWTH_DATASOURCE_ID
     });
@@ -68,7 +69,7 @@ test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource i
     assert.equal(config.builtin, true);
     assert.equal(config.defaultEnabled, true);
 
-    const second = ensureBuiltinDtcGrowthDatasource({
+    const second = await ensureBuiltinDtcGrowthDatasource({
       metadataStore,
       userId,
       workspaceId,
@@ -77,13 +78,13 @@ test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource i
     });
     assert.equal(second.action, "skipped");
     assert.equal(
-      metadataStore.dataSources.list({ user_id: userId }).filter((item) => item.id === DTC_GROWTH_DATASOURCE_ID).length,
+      (await metadataStore.dataSources.list({ user_id: userId })).filter((item) => item.id === DTC_GROWTH_DATASOURCE_ID).length,
       1
     );
 
     // Broken path → repair without duplicating.
     rmSync(first.filePath, { force: true });
-    metadataStore.dataSources.create({
+    await metadataStore.dataSources.create({
       user_id: userId,
       id: DTC_GROWTH_DATASOURCE_ID,
       name: DTC_GROWTH_DATASOURCE_NAME,
@@ -92,7 +93,7 @@ test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource i
       status: "ready",
       expected_revision: record.revision
     });
-    const repaired = ensureBuiltinDtcGrowthDatasource({
+    const repaired = await ensureBuiltinDtcGrowthDatasource({
       metadataStore,
       userId,
       workspaceId,
@@ -101,15 +102,15 @@ test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource i
     });
     assert.equal(repaired.action, "repaired");
     assert.ok(repaired.filePath && existsSync(repaired.filePath));
-    const repairedRecord = metadataStore.dataSources.get({
+    const repairedRecord = await metadataStore.dataSources.get({
       user_id: userId,
       datasource_id: DTC_GROWTH_DATASOURCE_ID
     });
     assert.equal(JSON.parse(repairedRecord.config_json).path, repaired.filePath);
 
     // Deleted datasource is not revived.
-    metadataStore.dataSources.delete({ user_id: userId, datasource_id: DTC_GROWTH_DATASOURCE_ID });
-    const afterDelete = ensureBuiltinDtcGrowthDatasource({
+    await metadataStore.dataSources.delete({ user_id: userId, datasource_id: DTC_GROWTH_DATASOURCE_ID });
+    const afterDelete = await ensureBuiltinDtcGrowthDatasource({
       metadataStore,
       userId,
       workspaceId,
@@ -118,11 +119,12 @@ test("ensureBuiltinDtcGrowthDatasource copies fixture and registers datasource i
     });
     assert.equal(afterDelete.action, "skipped");
     assert.equal(
-      metadataStore.dataSources.find({ user_id: userId, datasource_id: DTC_GROWTH_DATASOURCE_ID })?.status,
+      (await metadataStore.dataSources.find({ user_id: userId, datasource_id: DTC_GROWTH_DATASOURCE_ID }))?.status,
       "deleted"
     );
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    await metadataStore.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
@@ -139,7 +141,7 @@ test("createServer auto-provisions DTC Growth Review and test-connect works", as
   process.env.EMBEDDING_API_KEY = "";
   process.env.DTC_GROWTH_FIXTURE_PATH = repoFixture;
 
-  const metadataStore = createMetadataStore({
+  const metadataStore = await createMetadataStore({
     database_path: join(root, "metadata.sqlite"),
     secret_master_key: "dtc-growth-server-test-key"
   });
@@ -195,6 +197,6 @@ test("createServer auto-provisions DTC Growth Review and test-connect works", as
       server.close((error) => (error ? rejectClose(error) : resolveClose()));
       setImmediate(() => server.closeAllConnections?.());
     });
-    rmSync(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });

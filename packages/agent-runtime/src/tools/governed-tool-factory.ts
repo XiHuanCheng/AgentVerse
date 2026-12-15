@@ -123,7 +123,7 @@ export class GovernedToolFactory {
               });
             }
             if (actionResult.contextPackage) this.dispatcher.markGoverned(actionResult.observation);
-            this.emitToolCallResult(toolCallId, toolName, serializeToolResultContent(actionResult.observation));
+            await this.emitToolCallResult(toolCallId, toolName, serializeToolResultContent(actionResult.observation));
             return actionResult.observation;
           }
           const rawResult = await execute(...args);
@@ -139,7 +139,7 @@ export class GovernedToolFactory {
             ...(toolCallId ? { toolCallId } : {}),
             ...(toolInput !== undefined ? { toolInput } : {})
           });
-          this.emitToolCallResult(toolCallId, toolName, serializeToolResultContent(observation));
+          await this.emitToolCallResult(toolCallId, toolName, serializeToolResultContent(observation));
           return observation;
         } catch (error) {
           const errorObservation = toolErrorObservation(error, { toolName });
@@ -150,7 +150,7 @@ export class GovernedToolFactory {
             ...(toolCallId ? { toolCallId } : {}),
             ...(toolInput !== undefined ? { toolInput } : {})
           });
-          this.emitToolCallResult(
+          await this.emitToolCallResult(
             toolCallId,
             toolName,
             JSON.stringify(errorObservation),
@@ -166,18 +166,18 @@ export class GovernedToolFactory {
    * wired, when the runtime did not supply a toolCallId, or when another authority owns the
    * result (see externallyResolvedToolNames).
    */
-  private emitToolCallResult(
+  private async emitToolCallResult(
     toolCallId: string | undefined,
     toolName: string,
     content: string,
-  ): void {
+  ): Promise<void> {
     if (!this.emitter || !toolCallId) {
       return;
     }
     if (this.externallyResolvedToolNames.has(toolName)) {
       return;
     }
-    this.emitter.emit(createToolCallResult(toolCallId, toolName, content));
+    await this.emitter.emit(createToolCallResult(toolCallId, toolName, content));
   }
 }
 

@@ -35,11 +35,11 @@ const storageDir = `storage/verify-tools/knowledge-${stamp}`;
 mkdirSync(storageDir, { recursive: true });
 const metadataPath = `${storageDir}/metadata.sqlite`;
 
-const store = createMetadataStore({
+const store = await createMetadataStore({
   database_path: metadataPath,
   ...(process.env.SECRET_MASTER_KEY ? { secret_master_key: process.env.SECRET_MASTER_KEY } : {}),
 });
-const __testIdentity = createVerifiedTestIdentity(store);
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -50,20 +50,20 @@ const run_id = `verify-kb-run-${stamp}`;
 const datasource_id = "api-duckdb-demo";
 const collection_id = "verify-kb";
 
-store.dataSources.create({
+await store.dataSources.create({
   user_id,
   id: datasource_id,
   name: "API DuckDB Demo",
   type: "duckdb",
   config: { mode: "demo" },
 });
-store.sessions.create({
+await store.sessions.create({
   user_id,
   id: session_id,
   title: "verify knowledge tool",
   selected_datasource_id: datasource_id,
 });
-store.runs.create({
+await store.runs.create({
   user_id,
   id: run_id,
   session_id,
@@ -224,7 +224,7 @@ try {
   }
 
   if (hasEmbeddingCreds) {
-    store.configResources.upsert({
+    await store.configResources.upsert({
       id: collection_id,
       workspace_id: workspaceId,
       user_id,
@@ -311,7 +311,7 @@ try {
   );
   process.exitCode = exitCode;
 } finally {
-  store.close();
+  await store.close();
   if (configuredWithKb) await configuredWithKb.destroyWorkspace();
   if (configuredNoKb) await configuredNoKb.destroyWorkspace();
   if (configuredE2e) await configuredE2e.destroyWorkspace();

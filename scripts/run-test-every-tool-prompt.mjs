@@ -45,8 +45,8 @@ const storageDir = `storage/test-every-tool/${stamp}`;
 mkdirSync(storageDir, { recursive: true });
 const metadataPath = `${storageDir}/metadata.sqlite`;
 const taskDbPath = `${storageDir}/task-state.sqlite`;
-const store = createMetadataStore({ database_path: metadataPath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: metadataPath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -74,20 +74,20 @@ const knowledgeService = new LocalKnowledgeService(store, {
   },
 });
 
-store.dataSources.create({
+await store.dataSources.create({
   user_id,
   id: datasource_id,
   name: "API DuckDB Demo",
   type: "duckdb",
   config: { mode: "demo" },
 });
-store.sessions.create({
+await store.sessions.create({
   user_id,
   id: session_id,
   title: USER_PROMPT,
   selected_datasource_id: datasource_id,
 });
-store.runs.create({
+await store.runs.create({
   user_id,
   id: run_id,
   session_id,
@@ -198,5 +198,5 @@ try {
   }
 } finally {
   await taskStateRuntime.close();
-  store.close();
+  await store.close();
 }

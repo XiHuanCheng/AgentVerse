@@ -38,7 +38,7 @@ export type MastraContextBudgetProcessorOptions = {
 };
 
 export type ContextPackageRecorder = {
-  record(input: { contextPackage: ContextPackage; plan?: ContextPlan }): void;
+  record(input: { contextPackage: ContextPackage; plan?: ContextPlan }): void | Promise<void>;
 };
 
 export class MastraContextBudgetProcessor implements Processor<"context-budget"> {
@@ -57,8 +57,8 @@ export class MastraContextBudgetProcessor implements Processor<"context-budget">
     this.sourcePolicy = options.sourcePolicy ?? createDefaultContextSourcePolicy();
   }
 
-  processInputStep(args: ProcessInputStepArgs): ProcessInputStepResult {
-    const governedMessages = this.options.toolObservationRouter?.governMessages(args.messages) ?? args.messages;
+  async processInputStep(args: ProcessInputStepArgs): Promise<ProcessInputStepResult> {
+    const governedMessages = await this.options.toolObservationRouter?.governMessages(args.messages) ?? args.messages;
     const livePackage = this.builder.build(
       createMastraConversationContextItems(governedMessages, args.systemMessages),
       {
@@ -97,11 +97,11 @@ export class MastraContextBudgetProcessor implements Processor<"context-budget">
       tokenReport: result.plan.tokenReport
     });
     this.options.runState.recordPlan(result.plan);
-    this.options.contextPackageRecorder?.record({
+    await this.options.contextPackageRecorder?.record({
       contextPackage,
       plan: result.plan
     });
-    this.options.eventSink.emitContextEvent(
+    await this.options.eventSink.emitContextEvent(
       "context.compiled",
       createMastraContextCompiledEventPayload(contextPackage, result.plan, this.options.modelName)
     );

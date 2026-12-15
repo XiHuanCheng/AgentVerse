@@ -100,7 +100,7 @@ export type RunProtocolBoundary = {
   handoffCoordinator: ProtocolHandoffCoordinator;
   route: ProtocolRouteResult;
   segmentId: string;
-  acknowledgeEvent(event: import("./types.js").ProtocolEvent): void;
+  acknowledgeEvent(event: import("./types.js").ProtocolEvent): Promise<void>;
   dispose(): Promise<void>;
 };
 
@@ -110,7 +110,7 @@ export const createRunProtocolBoundary = async (
 ): Promise<RunProtocolBoundary> => {
   const actionNames = Object.keys(input.tools);
   const stateStore = input.stateStore ?? new InMemoryProtocolStateStore();
-  const persistedState = stateStore.find<RunProtocolDomainState>(input.runId);
+  const persistedState = await stateStore.find<RunProtocolDomainState>(input.runId);
   if (persistedState && !input.authorizedProtocolIds.includes(persistedState.protocolId)) {
     throw new Error(`PROTOCOL_NOT_AUTHORIZED:${persistedState.protocolId}@${persistedState.protocolVersion}`);
   }
@@ -190,7 +190,7 @@ export const createRunProtocolBoundary = async (
       }
     });
   } catch (error) {
-    input.runtimeOptions?.onEvent?.({
+    await input.runtimeOptions?.onEvent?.({
       eventId: `${input.runId}:segment:1:0:protocol.route.failed`,
       type: "protocol.route.failed",
       runId: input.runId,
@@ -301,9 +301,9 @@ export const createRunProtocolBoundary = async (
   );
   try {
     if (persistedState) {
-      protocolRuntime.restore(input.runId, segmentId);
+      await protocolRuntime.restore(input.runId, segmentId);
     } else {
-      protocolRuntime.start({
+      await protocolRuntime.start({
         runId: input.runId,
         segmentId,
         contextPackageRef: input.initialContextPackageRef
@@ -338,13 +338,14 @@ export const createRunProtocolBoundary = async (
     serverPolicy: input.serverPolicy ?? allowAction,
     ...(input.resourceAuthorization ? { resourceAuthorization: input.resourceAuthorization } : {}),
     projectContext: input.projectContext,
-    projectFinalObservation: ({ actionName, domain, observation, rawResult }) => {
+    projectFinalObservation: async ({ actionName, domain, observation, rawResult }) => {
       if (actionName === "protocol.handoff.propose") {
+        const { phase } = await protocolRuntime.getState(input.runId, segmentId);
         return handoffObservation({
           observation,
           protocolId: activeProtocolId,
-          phase: protocolRuntime.getState(input.runId, segmentId).phase,
-          allowedActions: protocolRuntime.allowedActions(input.runId, segmentId),
+          phase,
+          allowedActions: protocolRuntime.allowedActionsForPhase(phase),
           toolPlanEntries: input.toolPlanEntries ?? actionNames.map((name) => ({
             name,
             source: "selected-run-tools",
@@ -389,7 +390,7 @@ export const createRunProtocolBoundary = async (
         // requirements; extract them now so the new segment starts with a full contract.
         await extractRequirementsInto();
       }
-      const current = protocolRuntime.getState(input.runId, segmentId);
+      const current = await protocolRuntime.getState(input.runId, segmentId);
       const transitionKind = route.source === "classifier"
         && route.taskRelation === "replace"
         && current.protocolId === "data-analysis"
@@ -397,7 +398,7 @@ export const createRunProtocolBoundary = async (
         && current.phase === route.definition.initialPhase
         ? "route-correction" as const
         : "continue" as const;
-      const handoff = handoffCoordinator.handoff({
+      const handoff = await handoffCoordinator.handoff({
         runId: input.runId,
         segmentId,
         expectedRevision: current.revision,
@@ -429,7 +430,7 @@ export const createRunProtocolBoundary = async (
         stateStore,
         { ...runtimeOptions, startEvents: [] }
       );
-      protocolRuntime.restore(input.runId, segmentId);
+      await protocolRuntime.restore(input.runId, segmentId);
       actionRouter.replaceProtocolRuntime(protocolRuntime);
     }
   });
@@ -444,7 +445,7 @@ export const createRunProtocolBoundary = async (
     get segmentId() {
       return segmentId;
     },
-    acknowledgeEvent: (event) => stateStore.acknowledgeEvent(event),
+    acknowledgeEvent: async (event) => stateStore.acknowledgeEvent(event),
     dispose: () => capabilityRegistry.dispose()
   };
 };

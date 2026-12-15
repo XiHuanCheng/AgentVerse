@@ -14,38 +14,39 @@ export type VectorStoreQueryInput = {
 };
 
 export interface VectorStore {
-  clearCollection(input: { collection_id: string; user_id: string }): void;
-  clearDocument(input: { document_id: string; user_id: string }): void;
-  hasIndex(input: { collection_id: string; user_id: string }): boolean;
-  initializeSchema(): void;
-  query(input: VectorStoreQueryInput): RetrievedChunk[];
-  upsertRows(input: { collection_id: string; rows: VectorStoreUpsertRow[]; user_id: string }): void;
+  clearCollection(input: { collection_id: string; user_id: string }): Promise<void>;
+  clearDocument(input: { document_id: string; user_id: string }): Promise<void>;
+  hasIndex(input: { collection_id: string; user_id: string }): Promise<boolean>;
+  initializeSchema(): Promise<void>;
+  query(input: VectorStoreQueryInput): Promise<RetrievedChunk[]>;
+  upsertRows(input: { collection_id: string; rows: VectorStoreUpsertRow[]; user_id: string }): Promise<void>;
 }
 
 export class LocalSqliteVectorStore implements VectorStore {
   constructor(private readonly metadataStore: MetadataStore) {}
 
-  clearCollection(input: { collection_id: string; user_id: string }): void {
-    this.metadataStore.db.prepare(
+  async clearCollection(input: { collection_id: string; user_id: string }): Promise<void> {
+    await this.metadataStore.db.prepare(
       "DELETE FROM knowledge_embeddings WHERE user_id = ? AND collection_id = ?"
     ).run(input.user_id, input.collection_id);
   }
 
-  clearDocument(input: { document_id: string; user_id: string }): void {
-    this.metadataStore.db.prepare(
+  async clearDocument(input: { document_id: string; user_id: string }): Promise<void> {
+    await this.metadataStore.db.prepare(
       "DELETE FROM knowledge_embeddings WHERE user_id = ? AND document_id = ?"
     ).run(input.user_id, input.document_id);
   }
 
-  hasIndex(input: { collection_id: string; user_id: string }): boolean {
-    const row = this.metadataStore.db.prepare(`
+  async hasIndex(input: { collection_id: string; user_id: string }): Promise<boolean> {
+    const row = await this.metadataStore.db.prepare(`
       SELECT 1 AS present FROM knowledge_embeddings WHERE user_id = ? AND collection_id = ? LIMIT 1
     `).get(input.user_id, input.collection_id);
     return isRecord(row);
   }
 
-  initializeSchema(): void {
-    this.metadataStore.db.exec(`
+  async initializeSchema(): Promise<void> {
+    if (this.metadataStore.db.dialect === "postgres") return;
+    await this.metadataStore.db.exec(`
       CREATE TABLE IF NOT EXISTS knowledge_embeddings (
         chunk_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -62,11 +63,11 @@ export class LocalSqliteVectorStore implements VectorStore {
     `);
   }
 
-  query(input: VectorStoreQueryInput): RetrievedChunk[] {
-    const rows = this.metadataStore.db.prepare(`
+  async query(input: VectorStoreQueryInput): Promise<RetrievedChunk[]> {
+    const rows = (await this.metadataStore.db.prepare(`
       SELECT chunk_id, document_id, filename, content, vector_json FROM knowledge_embeddings
       WHERE user_id = ? AND collection_id = ?
-    `).all(input.user_id, input.collection_id).filter(isRecord);
+    `).all(input.user_id, input.collection_id)).filter(isRecord);
 
     return rows.map((row) => ({
       document_id: requiredString(row, "document_id"),
@@ -78,23 +79,25 @@ export class LocalSqliteVectorStore implements VectorStore {
     })).sort((left, right) => right.score - left.score).slice(0, input.top_k);
   }
 
-  upsertRows(input: { collection_id: string; rows: VectorStoreUpsertRow[]; user_id: string }): void {
-    const now = new Date().toISOString();
-    input.rows.forEach((row) => {
-      this.metadataStore.db.prepare(`
-        INSERT INTO knowledge_embeddings (
-          chunk_id, user_id, collection_id, document_id, filename, content, vector_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        row.id,
-        input.user_id,
-        input.collection_id,
-        row.document_id,
-        row.filename,
-        row.content,
-        JSON.stringify(row.vector),
-        now
-      );
+  async upsertRows(input: { collection_id: string; rows: VectorStoreUpsertRow[]; user_id: string }): Promise<void> {
+    return this.metadataStore.db.transaction(async () => {
+      const now = new Date().toISOString();
+      for (const row of input.rows) {
+        await this.metadataStore.db.prepare(`
+          INSERT INTO knowledge_embeddings (
+            chunk_id, user_id, collection_id, document_id, filename, content, vector_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          row.id,
+          input.user_id,
+          input.collection_id,
+          row.document_id,
+          row.filename,
+          row.content,
+          JSON.stringify(row.vector),
+          now
+        );
+      }
     });
   }
 }

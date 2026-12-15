@@ -37,12 +37,12 @@ type ResolveRunIdentityInput = {
 };
 
 /** Resolve run/session identity, replay idempotent runs, and claim or resume active work. */
-export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityResolution => {
+export const resolveRunIdentity = async (input: ResolveRunIdentityInput): Promise<RunIdentityResolution> => {
   const sessionId = input.runInput.threadId;
   const runId = input.runInput.runId;
   const resume = input.interactionResume;
   const requestFingerprint = createRunRequestFingerprint(input.runInput, input.effectiveRunConfig);
-  const existingRun = input.metadataStore.runs.find({
+  const existingRun = await input.metadataStore.runs.find({
     user_id: input.userId,
     run_id: runId
   });
@@ -54,7 +54,7 @@ export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityR
   if (resume && !existingRun) throw new Error(`INTERACTION_NOT_RESUMABLE:${runId}`);
   if (existingRun && !isResume) {
     if (resume) {
-      const interaction = input.metadataStore.interactions.getByToolCall({
+      const interaction = await input.metadataStore.interactions.getByToolCall({
         user_id: input.userId,
         run_id: runId,
         tool_call_id: resume.interrupt.toolCallId
@@ -65,7 +65,7 @@ export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityR
     }
     return {
       kind: "replay",
-      events: resolveExistingRun({
+      events: await resolveExistingRun({
         existingRun,
         requestFingerprint: resume ? existingRun.request_fingerprint ?? "" : requestFingerprint,
         runEventWriter: input.runEventWriter,
@@ -79,32 +79,32 @@ export const resolveRunIdentity = (input: ResolveRunIdentityInput): RunIdentityR
   if (isResume && resume && existingRun) {
     if (existingRun.session_id !== sessionId) throw new Error(`RUN_SESSION_MISMATCH:${runId}`);
     if (resume.response !== false) {
-      suspendedContext = resolveSuspendedContext(input.metadataStore, input.userId, runId, sessionId);
+      suspendedContext = await resolveSuspendedContext(input.metadataStore, input.userId, runId, sessionId);
     }
-    execution = RunLifecycle.resume(input.metadataStore, existingRun, resume);
+    execution = await RunLifecycle.resume(input.metadataStore, existingRun, resume);
     if (execution.attempt.status === "canceled") {
       return { kind: "replay", events: execution.started.map(envelope => envelope.event) };
     }
   } else {
-    validateParentRun({
+    await validateParentRun({
       metadataStore: input.metadataStore,
       parentRunId: input.runInput.parentRunId,
       sessionId,
       userId: input.userId
     });
     if (selectedDatasourceId) {
-      input.metadataStore.dataSources.get({
+      await input.metadataStore.dataSources.get({
         user_id: input.userId,
         datasource_id: selectedDatasourceId
       });
     }
-    input.metadataStore.sessions.create({
+    await input.metadataStore.sessions.create({
       user_id: input.userId,
       id: sessionId,
       session_kind: input.effectiveRunConfig.sessionKind ?? "datalab",
       ...(selectedDatasourceId ? { selected_datasource_id: selectedDatasourceId } : {})
     });
-    execution = RunLifecycle.claim(input.metadataStore, {
+    execution = await RunLifecycle.claim(input.metadataStore, {
       user_id: input.userId,
       id: runId,
       session_id: sessionId,

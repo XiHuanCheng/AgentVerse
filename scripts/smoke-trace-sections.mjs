@@ -22,22 +22,22 @@ const stamp = Date.now();
 
 const sessionId = `trace-section-session-${stamp}`;
 const runId = `trace-section-run-${stamp}`;
-const store = createMetadataStore({ database_path: `storage/trace-sections/${stamp}/metadata.sqlite` });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: `storage/trace-sections/${stamp}/metadata.sqlite` });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
 
 try {
-  store.sessions.create({ user_id: userId, id: sessionId, title: "Trace section smoke" });
-  store.runs.create({
+  await store.sessions.create({ user_id: userId, id: sessionId, title: "Trace section smoke" });
+  await store.runs.create({
     user_id: userId,
     id: runId,
     session_id: sessionId,
     user_input: "Inspect the orders table, validate a revenue query, and report the result.",
     status: "running"
   });
-  store.conversationMessages.append({
+  await store.conversationMessages.append({
     user_id: userId,
     session_id: sessionId,
     run_id: runId,
@@ -48,7 +48,7 @@ try {
   });
 
   const coordinator = new TraceSectionCoordinator(store, modelProvider, userId);
-  const snapshot = store.contextPackageSnapshots.create({
+  const snapshot = await store.contextPackageSnapshots.create({
     user_id: userId,
     session_id: sessionId,
     run_id: runId,
@@ -82,9 +82,9 @@ try {
 
   let terminalEventSeq = 0;
   for (const event of events) {
-    const record = store.runEvents.append({ user_id: userId, run_id: runId, session_id: sessionId, event });
+    const record = await store.runEvents.append({ user_id: userId, run_id: runId, session_id: sessionId, event });
     if (event.type === EventType.CUSTOM && event.name === "context.compiled") {
-      store.checkpoints.create({
+      await store.checkpoints.create({
         id: `checkpoint-${record.seq}`,
         user_id: userId,
         session_id: sessionId,
@@ -97,19 +97,19 @@ try {
         label: `Context step ${event.value.step_number}`
       });
     }
-    coordinator.observe(runEventRecordToEnvelope(record));
+    await coordinator.observe(runEventRecordToEnvelope(record));
     if (event.type === EventType.RUN_FINISHED) {
       terminalEventSeq = record.seq;
     }
   }
 
   const sections = await waitForSections(store, userId, runId, terminalEventSeq);
-  const dag = buildSessionTraceDag({ metadataStore: store, sessionId, userId });
+  const dag = await buildSessionTraceDag({ metadataStore: store, sessionId, userId });
   assert(dag.sections.length === sections.length, "Trace DAG did not include every persisted section.");
   assert(dag.sections.length >= 2, "Twenty context steps should produce multiple semantic sections.");
-  dag.sections.forEach((section) => {
-    const contextCount = store.checkpoints
-      .listByRun({ user_id: userId, run_id: runId })
+  const checkpoints = await store.checkpoints.listByRun({ user_id: userId, run_id: runId });
+  for (const section of dag.sections) {
+    const contextCount = checkpoints
       .filter((checkpoint) => checkpoint.kind === "context-compiled"
         && checkpoint.event_seq >= section.startEventSeq
         && checkpoint.event_seq <= section.endEventSeq)
@@ -119,7 +119,7 @@ try {
     assert(section.nodeIds.length > 0, "Section should include trace nodes.");
     assert(section.title.length > 0 && section.summary.length > 0, "LLM section title or summary was empty.");
     assert(!section.title.startsWith("Trace steps"), "Trace section fell back instead of using the real LLM response.");
-  });
+  }
   assert(sections.every((section) => !section.phase_key.startsWith("legacy:")), "Phase keys should be persisted.");
   const terminalNode = dag.nodes.find((node) => node.kind === "run-terminal");
   const finalSection = dag.sections.at(-1);
@@ -129,7 +129,7 @@ try {
   );
   console.log(`Trace section smoke passed with ${modelProvider.model_name}: ${dag.sections.length} sections`);
 } finally {
-  store.close();
+  await store.close();
 }
 
 // Mastra may retain an idle telemetry/socket handle after a successful real-model call.
@@ -155,7 +155,7 @@ function toolEvent(type, toolCallName, toolCallId, payload) {
 async function waitForSections(store, userId, runId, terminalEventSeq) {
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
-    const sections = store.traceSections.listByRun({ user_id: userId, run_id: runId });
+    const sections = await store.traceSections.listByRun({ user_id: userId, run_id: runId });
     const latest = sections.at(-1);
     if (sections.length > 0 && latest?.end_event_seq >= terminalEventSeq
       && sections.every((section) => section.status === "completed")) {

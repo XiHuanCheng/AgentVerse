@@ -9,7 +9,7 @@ import type {
 import { AGENT_RUNTIME_LIMITS } from "../config/agent-runtime-limits.js";
 
 export type ProtocolRuntimeOptions = {
-  contextPackageExists?(reference: ContextPackageRef): boolean;
+  contextPackageExists?(reference: ContextPackageRef): boolean | Promise<boolean>;
   deadlineMs?: number;
   maxActions?: number;
   maxCommitRetries?: number;
@@ -28,12 +28,12 @@ export class ProtocolRuntime<TDomainState> {
     validateProtocolDefinition(definition);
   }
 
-  start(input: {
+  async start(input: {
     runId: string;
     segmentId: string;
     contextPackageRef: ContextPackageRef;
-  }): ProtocolRunState<TDomainState> {
-    this.assertContextPackageRef(input.contextPackageRef);
+  }): Promise<ProtocolRunState<TDomainState>> {
+    await this.assertContextPackageRef(input.contextPackageRef);
     const initialState: ProtocolRunState<TDomainState> = {
       protocolId: this.definition.id,
       protocolVersion: this.definition.version,
@@ -53,17 +53,17 @@ export class ProtocolRuntime<TDomainState> {
       this.createEvent("protocol.run.started", initialState),
       this.createEvent("protocol.phase.entered", initialState, { phase: initialState.phase })
     ];
-    const state = this.stateStore.create(initialState, events);
-    events.forEach((event) => this.publish(event));
+    const state = await this.stateStore.create(initialState, events);
+    for (const event of events) await this.publish(event);
     return state;
   }
 
-  assertActionAllowed(input: {
+  async assertActionAllowed(input: {
     runId: string;
     actionName: string;
     actionInput: unknown;
-  }): ProtocolRunState<TDomainState> {
-    const state = this.stateStore.get<TDomainState>(input.runId);
+  }): Promise<ProtocolRunState<TDomainState>> {
+    const state = await this.stateStore.get<TDomainState>(input.runId);
     this.assertActionAllowedInState(state, input.actionName, input.actionInput);
     return state;
   }
@@ -97,22 +97,26 @@ export class ProtocolRuntime<TDomainState> {
     }
   }
 
-  getState(runId: string, segmentId?: string): ProtocolRunState<TDomainState> {
+  async getState(runId: string, segmentId?: string): Promise<ProtocolRunState<TDomainState>> {
     return this.stateStore.get<TDomainState>(runId, segmentId);
   }
 
-  allowedActions(runId: string, segmentId?: string): string[] {
-    const state = this.getState(runId, segmentId);
-    return [...(this.definition.phases[state.phase]?.allowedActions ?? [])];
+  async allowedActions(runId: string, segmentId?: string): Promise<string[]> {
+    const state = await this.getState(runId, segmentId);
+    return this.allowedActionsForPhase(state.phase);
   }
 
-  beginAction(input: {
+  allowedActionsForPhase(phase: string): string[] {
+    return [...(this.definition.phases[phase]?.allowedActions ?? [])];
+  }
+
+  async beginAction(input: {
     runId: string;
     segmentId: string;
     actionId: string;
     actionName: string;
     actionInput: unknown;
-  }): ProtocolRunState<TDomainState> {
+  }): Promise<ProtocolRunState<TDomainState>> {
     return this.commitWithRetry("begin_action", input.runId, input.segmentId, (current) => {
       this.assertActionAllowedInState(current, input.actionName, input.actionInput);
       const next: ProtocolRunState<TDomainState> = {
@@ -141,13 +145,13 @@ export class ProtocolRuntime<TDomainState> {
     });
   }
 
-  recordActionRejection(input: {
+  async recordActionRejection(input: {
     runId: string;
     segmentId: string;
     actionId: string;
     actionName: string;
     reasonCode: string;
-  }): ProtocolRunState<TDomainState> {
+  }): Promise<ProtocolRunState<TDomainState>> {
     return this.commitWithRetry("reject_action", input.runId, input.segmentId, (current) => {
       const next: ProtocolRunState<TDomainState> = {
         ...current,
@@ -177,19 +181,19 @@ export class ProtocolRuntime<TDomainState> {
     });
   }
 
-  restore(runId: string, segmentId: string): ProtocolRunState<TDomainState> {
-    const state = this.stateStore.get<TDomainState>(runId, segmentId);
+  async restore(runId: string, segmentId: string): Promise<ProtocolRunState<TDomainState>> {
+    const state = await this.stateStore.get<TDomainState>(runId, segmentId);
     if (state.protocolId !== this.definition.id || state.protocolVersion !== this.definition.version) {
       throw new Error(
         `PROTOCOL_RESTORE_DEFINITION_MISMATCH:${state.protocolId}@${state.protocolVersion}:`
         + `${this.definition.id}@${this.definition.version}`
       );
     }
-    this.assertContextPackageRef(state.contextPackageRef);
+    await this.assertContextPackageRef(state.contextPackageRef);
     return state;
   }
 
-  recordActionSuccess(input: {
+  async recordActionSuccess(input: {
     runId: string;
     segmentId: string;
     actionId: string;
@@ -197,8 +201,8 @@ export class ProtocolRuntime<TDomainState> {
     reduceDomain?(domain: TDomainState): TDomainState;
     eventResult?: unknown;
     outputContextPackageRef: ContextPackageRef;
-  }): ProtocolRunState<TDomainState> {
-    this.assertContextPackageRef(input.outputContextPackageRef);
+  }): Promise<ProtocolRunState<TDomainState>> {
+    await this.assertContextPackageRef(input.outputContextPackageRef);
     return this.commitWithRetry("complete_action", input.runId, input.segmentId, (current) => {
       const action = requireRequestedAction(current, input.actionId, input.actionName);
       const domain = input.reduceDomain?.(current.domain) ?? current.domain;
@@ -235,13 +239,13 @@ export class ProtocolRuntime<TDomainState> {
     });
   }
 
-  recordActionFailure(input: {
+  async recordActionFailure(input: {
     runId: string;
     segmentId: string;
     actionId: string;
     actionName: string;
     reasonCode: string;
-  }): ProtocolRunState<TDomainState> {
+  }): Promise<ProtocolRunState<TDomainState>> {
     return this.commitWithRetry("fail_action", input.runId, input.segmentId, (current) => {
       const action = requireRequestedAction(current, input.actionId, input.actionName);
       const next: ProtocolRunState<TDomainState> = {
@@ -269,13 +273,13 @@ export class ProtocolRuntime<TDomainState> {
     });
   }
 
-  proposeCompletion(input: {
+  async proposeCompletion(input: {
     runId: string;
     segmentId: string;
     expectedRevision: number;
     forceTerminal?: boolean;
-  }): ProtocolRunState<TDomainState> {
-    const current = this.stateStore.get<TDomainState>(input.runId, input.segmentId);
+  }): Promise<ProtocolRunState<TDomainState>> {
+    const current = await this.stateStore.get<TDomainState>(input.runId, input.segmentId);
     const decision = this.definition.completionPolicy({
       contextPackageRef: current.contextPackageRef,
       state: current.domain
@@ -323,21 +327,21 @@ export class ProtocolRuntime<TDomainState> {
     } else {
       events.push(this.createEvent(`protocol.run.${terminalDecision.status}`, next, { decision: terminalDecision }));
     }
-    const persisted = this.stateStore.compareAndSet(next, input.expectedRevision, events);
-    events.forEach((event) => this.publish(event));
+    const persisted = await this.stateStore.compareAndSet(next, input.expectedRevision, events);
+    for (const event of events) await this.publish(event);
     return persisted;
   }
 
   /** Persist an explicit failed terminal decision when an external governance
    * invariant proves the run cannot honestly complete. Unlike forceTerminal,
    * this never rewrites an unmet completion decision into `partial`. */
-  terminateFailure(input: {
+  async terminateFailure(input: {
     runId: string;
     segmentId: string;
     expectedRevision: number;
     reasons: string[];
-  }): ProtocolRunState<TDomainState> {
-    const current = this.stateStore.get<TDomainState>(input.runId, input.segmentId);
+  }): Promise<ProtocolRunState<TDomainState>> {
+    const current = await this.stateStore.get<TDomainState>(input.runId, input.segmentId);
     if (current.status !== "active" && current.status !== "waiting") {
       throw new Error(`PROTOCOL_RUN_NOT_ACTIVE:${current.status}`);
     }
@@ -356,12 +360,12 @@ export class ProtocolRuntime<TDomainState> {
       this.createEvent("protocol.completion.proposed", next, { decision: terminalDecision }),
       this.createEvent("protocol.run.failed", next, { decision: terminalDecision })
     ];
-    const persisted = this.stateStore.compareAndSet(next, input.expectedRevision, events);
-    events.forEach((event) => this.publish(event));
+    const persisted = await this.stateStore.compareAndSet(next, input.expectedRevision, events);
+    for (const event of events) await this.publish(event);
     return persisted;
   }
 
-  private commitWithRetry(
+  private async commitWithRetry(
     operation: string,
     runId: string,
     segmentId: string,
@@ -369,23 +373,25 @@ export class ProtocolRuntime<TDomainState> {
       next: ProtocolRunState<TDomainState>;
       events: ProtocolEvent[];
     }
-  ): ProtocolRunState<TDomainState> {
+  ): Promise<ProtocolRunState<TDomainState>> {
     const maxAttempts = Math.max(1, (this.options.maxCommitRetries
       ?? AGENT_RUNTIME_LIMITS.protocolMaxCommitRetries) + 1);
     let lastConflict: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const current = this.stateStore.get<TDomainState>(runId, segmentId);
+      const current = await this.stateStore.get<TDomainState>(runId, segmentId);
       const { next, events } = build(current);
+      let persisted: ProtocolRunState<TDomainState>;
       try {
-        const persisted = this.stateStore.compareAndSet(next, current.revision, events);
-        events.forEach((event) => this.publish(event));
-        return persisted;
+        persisted = await this.stateStore.compareAndSet(next, current.revision, events);
       } catch (error) {
         if (!isProtocolRevisionConflict(error)) {
           throw error;
         }
         lastConflict = error;
+        continue;
       }
+      for (const event of events) await this.publish(event);
+      return persisted;
     }
     const detail = lastConflict instanceof Error ? lastConflict.message : "PROTOCOL_REVISION_CONFLICT";
     throw new Error(`PROTOCOL_COMMIT_CONTENTION:${operation}:${runId}:${segmentId}:${maxAttempts}:${detail}`);
@@ -408,21 +414,21 @@ export class ProtocolRuntime<TDomainState> {
     };
   }
 
-  private publish(event: ProtocolEvent): void {
+  private async publish(event: ProtocolEvent): Promise<void> {
     if (!this.options.onEvent) {
       return;
     }
-    const delivered = this.options.onEvent(event);
+    const delivered = await this.options.onEvent(event);
     if (delivered !== false) {
-      this.stateStore.acknowledgeEvent(event);
+      await this.stateStore.acknowledgeEvent(event);
     }
   }
 
-  private assertContextPackageRef(reference: ContextPackageRef): void {
+  private async assertContextPackageRef(reference: ContextPackageRef): Promise<void> {
     if (!reference.packageId.trim() || !Number.isInteger(reference.revision) || reference.revision < 0) {
       throw new Error("PROTOCOL_CONTEXT_REF_INVALID");
     }
-    if (this.options.contextPackageExists && !this.options.contextPackageExists(reference)) {
+    if (this.options.contextPackageExists && !await this.options.contextPackageExists(reference)) {
       throw new Error(`PROTOCOL_CONTEXT_REF_NOT_FOUND:${reference.packageId}@${reference.revision}`);
     }
   }

@@ -26,12 +26,12 @@ export class LocalKnowledgeRetriever implements KnowledgeRetriever {
   ) {}
 
   async retrieve(plan: KnowledgeRetrievePlan): Promise<RetrievedChunk[]> {
-    const chunks = plan.embedding?.api_key && this.vectorStore.hasIndex({
+    const chunks = plan.embedding?.api_key && await this.vectorStore.hasIndex({
       user_id: plan.input.user_id,
       collection_id: plan.input.collection_id
     })
       ? await this.retrieveByVector(plan)
-      : this.documentStore.retrieveFullText({
+      : await this.documentStore.retrieveFullText({
           user_id: plan.input.user_id,
           collection_id: plan.input.collection_id,
           query: plan.input.query,

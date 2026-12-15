@@ -20,19 +20,19 @@ type ProtocolCompletionInput = {
       }): Promise<unknown>;
     };
     protocolRuntime: {
-      getState(runId: string, segmentId?: string): ProtocolRunState;
+      getState(runId: string, segmentId?: string): ProtocolRunState | Promise<ProtocolRunState>;
       proposeCompletion(input: {
         runId: string;
         segmentId: string;
         expectedRevision: number;
         forceTerminal?: boolean;
-      }): ProtocolRunState;
+      }): ProtocolRunState | Promise<ProtocolRunState>;
       terminateFailure(input: {
         runId: string;
         segmentId: string;
         expectedRevision: number;
         reasons: string[];
-      }): ProtocolRunState;
+      }): ProtocolRunState | Promise<ProtocolRunState>;
     };
     segmentId: string;
   };
@@ -43,7 +43,7 @@ type ProtocolCompletionInput = {
 /** Complete a governed protocol run and convert finalization failures into a durable RUN_ERROR. */
 export const completeProtocolRun = async (input: ProtocolCompletionInput): Promise<void> => {
   try {
-    let protocolState = input.protocol.protocolRuntime.getState(input.runId, input.protocol.segmentId);
+    let protocolState = await input.protocol.protocolRuntime.getState(input.runId, input.protocol.segmentId);
     const rejectedDataActions = protocolState.actions.filter((action) =>
       action.status === "rejected"
       && isDataActionName(action.actionName)
@@ -57,13 +57,13 @@ export const completeProtocolRun = async (input: ProtocolCompletionInput): Promi
       const message = `DATA_ACTIONS_REJECTED_BY_PROTOCOL: ${rejectedDataActions.length} data tool call(s) `
         + `(${attempted}) were rejected by the general-task protocol before execution, so the requested analysis `
         + "never ran. The final assistant text explains the failure and is not a completed analysis.";
-      input.protocol.protocolRuntime.terminateFailure({
+      await input.protocol.protocolRuntime.terminateFailure({
         runId: input.runId,
         segmentId: input.protocol.segmentId,
         expectedRevision: protocolState.revision,
         reasons: [message]
       });
-      input.finalizer.fail({ errorMessage: message, terminalEvent: createRunErrorEvent(message) });
+      await input.finalizer.fail({ errorMessage: message, terminalEvent: createRunErrorEvent(message) });
       return;
     }
     const answerMessageId = input.lastAssistantMessageId ?? input.persistedAssistantMessageId;
@@ -80,9 +80,9 @@ export const completeProtocolRun = async (input: ProtocolCompletionInput): Promi
         input: { messageId: answerMessageId },
         idempotencyKey: answerMessageId
       });
-      protocolState = input.protocol.protocolRuntime.getState(input.runId, input.protocol.segmentId);
+      protocolState = await input.protocol.protocolRuntime.getState(input.runId, input.protocol.segmentId);
     }
-    const terminalState = input.protocol.protocolRuntime.proposeCompletion({
+    const terminalState = await input.protocol.protocolRuntime.proposeCompletion({
       runId: input.runId,
       segmentId: input.protocol.segmentId,
       expectedRevision: protocolState.revision,
@@ -93,7 +93,7 @@ export const completeProtocolRun = async (input: ProtocolCompletionInput): Promi
       throw new Error("PROTOCOL_TERMINAL_DECISION_REQUIRED");
     }
     if (terminalDecision.status === "failed") {
-      input.finalizer.fail({
+      await input.finalizer.fail({
         errorMessage: terminalDecision.reasons.join("; "),
         terminalEvent: createRunErrorEvent(terminalDecision.reasons.join("; "))
       });
@@ -106,7 +106,7 @@ export const completeProtocolRun = async (input: ProtocolCompletionInput): Promi
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "PROTOCOL_FINALIZATION_FAILED";
-    input.finalizer.fail({ errorMessage: message, terminalEvent: createRunErrorEvent(message) });
+    await input.finalizer.fail({ errorMessage: message, terminalEvent: createRunErrorEvent(message) });
   }
 };
 

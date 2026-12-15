@@ -4,11 +4,9 @@ import { createCustomEvent } from "../../../events.js";
 import type { ContextProtocolEventSink } from "../context-protocol-event-sink.js";
 
 export type AgUiContextEventEmitter = {
-  emit(event: BaseEvent): void;
+  emit(event: BaseEvent): void | Promise<void>;
 };
 
 export const createAgUiContextEventSink = (emitter: AgUiContextEventEmitter): ContextProtocolEventSink => ({
-  emitContextEvent: (name, value) => {
-    emitter.emit(createCustomEvent(name, value));
-  }
+  emitContextEvent: (name, value) => emitter.emit(createCustomEvent(name, value))
 });

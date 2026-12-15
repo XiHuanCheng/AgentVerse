@@ -35,7 +35,7 @@ export type RunAgentAssembly = {
   governedMessages: RunAgentInput["messages"];
   mastraAgent: MastraAgent;
   protocol: RunProtocolBoundary;
-  flushProtocolEvents(): void;
+  flushProtocolEvents(): Promise<void>;
   workspace: {
     command_execution_enabled: boolean;
     isolation: "bwrap" | "none" | "seatbelt";
@@ -65,7 +65,7 @@ type CreateRunAgentAssemblyInput = {
   effectiveRunConfig: EffectiveRunConfig;
   emitter: AgUiEventEmitter;
   contextPackageRecorder?: ContextPackageRecorder;
-  contextPackageExists(reference: ContextPackageRef): boolean;
+  contextPackageExists(reference: ContextPackageRef): boolean | Promise<boolean>;
   evidenceContextItems?: AgentContextItem[] | undefined;
   fileAssetService: FileAssetService;
   goal?: EffectiveRunConfig["goal"] | undefined;
@@ -189,7 +189,7 @@ export const createRunAgentAssembly = async (
     ...(!generalChat ? { taskStateRuntime: input.taskStateRuntime } : {}),
     ...(!input.interactionResume && input.goal ? { goal: input.goal } : {}),
     ...(input.effectiveRunConfig.fileIds.length > 0
-      ? { workspaceAttachments: resolveWorkspaceAttachments(input) }
+      ? { workspaceAttachments: await resolveWorkspaceAttachments(input) }
       : {}),
     workspaceRoot: input.workspaceRoot
   });
@@ -214,9 +214,9 @@ export const createRunAgentAssembly = async (
   };
 };
 
-const resolveWorkspaceAttachments = (input: CreateRunAgentAssemblyInput): WorkspaceAttachment[] =>
-  input.effectiveRunConfig.fileIds.map((fileId) => {
-    const resolved = input.fileAssetService.getRef({
+const resolveWorkspaceAttachments = async (input: CreateRunAgentAssemblyInput): Promise<WorkspaceAttachment[]> =>
+  Promise.all(input.effectiveRunConfig.fileIds.map(async (fileId) => {
+    const resolved = await input.fileAssetService.getRef({
       user_id: input.userId,
       workspace_id: input.workspaceId,
       id: fileId
@@ -230,4 +230,4 @@ const resolveWorkspaceAttachments = (input: CreateRunAgentAssemblyInput): Worksp
       size_bytes: resolved.asset.size_bytes,
       source_path: resolved.asset.storage_path
     };
-  });
+  }));

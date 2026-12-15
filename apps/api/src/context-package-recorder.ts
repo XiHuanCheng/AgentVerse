@@ -7,8 +7,8 @@ export const createMetadataContextPackageRecorder = (input: {
   sessionId: string;
   userId: string;
 }): ContextPackageRecorder => ({
-  record: ({ contextPackage, plan }) => {
-    input.metadataStore.contextPackageSnapshots.create({
+  record: async ({ contextPackage, plan }) => {
+    await input.metadataStore.contextPackageSnapshots.create({
       user_id: input.userId,
       session_id: input.sessionId,
       run_id: input.runId,

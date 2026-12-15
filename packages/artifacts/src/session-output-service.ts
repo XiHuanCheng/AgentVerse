@@ -54,7 +54,7 @@ export class SessionOutputService {
     const type = inferOutputTypeFromPath(normalizedPath);
     const name = basename(normalizedPath);
     const mimeType = mimeTypeForFilename(name);
-    const file = this.fileAssetService.createRefFromPath({
+    const file = await this.fileAssetService.createRefFromPath({
       user_id: input.user_id,
       workspace_id: input.workspace_id,
       session_id: input.session_id,
@@ -83,47 +83,49 @@ export class SessionOutputService {
       ...(input.tool_call_id ? { tool_call_id: input.tool_call_id } : {}),
       file: fileAssetRefDto(file)
     };
-    const existing = this.metadataStore.artifacts.findBySessionLogicalKey({
-      user_id: input.user_id,
-      session_id: input.session_id,
-      logical_key: logicalKey
-    });
-    const record = existing
-      ? this.metadataStore.artifacts.updateFileAssetRef({
-        user_id: input.user_id,
-        artifact_id: existing.id,
-        run_id: input.run_id,
-        type,
-        name,
-        mime_type: mimeType,
-        file_asset_ref_id: file.ref.id,
-        preview_json: preview,
-        metadata_json: metadata
-      })
-      : this.metadataStore.artifacts.create({
-        id: randomUUID(),
+    return this.metadataStore.db.transaction(async () => {
+      const existing = await this.metadataStore.artifacts.findBySessionLogicalKey({
         user_id: input.user_id,
         session_id: input.session_id,
-        run_id: input.run_id,
-        type,
-        name,
-        mime_type: mimeType,
+        logical_key: logicalKey
+      });
+      const record = existing
+        ? await this.metadataStore.artifacts.updateFileAssetRef({
+          user_id: input.user_id,
+          artifact_id: existing.id,
+          run_id: input.run_id,
+          type,
+          name,
+          mime_type: mimeType,
+          file_asset_ref_id: file.ref.id,
+          preview_json: preview,
+          metadata_json: metadata
+        })
+        : await this.metadataStore.artifacts.create({
+          id: randomUUID(),
+          user_id: input.user_id,
+          session_id: input.session_id,
+          run_id: input.run_id,
+          type,
+          name,
+          mime_type: mimeType,
+          file_asset_ref_id: file.ref.id,
+          preview_json: preview,
+          metadata_json: metadata
+        });
+      const version = await this.metadataStore.artifactVersions.create({
+        id: randomUUID(),
+        user_id: input.user_id,
+        artifact_id: record.id,
         file_asset_ref_id: file.ref.id,
         preview_json: preview,
-        metadata_json: metadata
+        content_hash: file.asset.sha256
       });
-    const version = this.metadataStore.artifactVersions.create({
-      id: randomUUID(),
-      user_id: input.user_id,
-      artifact_id: record.id,
-      file_asset_ref_id: file.ref.id,
-      preview_json: preview,
-      content_hash: file.asset.sha256
+      return {
+        artifact: toSessionOutputArtifactSummary(record, logicalKey, version.version),
+        version
+      };
     });
-    return {
-      artifact: toSessionOutputArtifactSummary(record, logicalKey, version.version),
-      version
-    };
   }
 }
 

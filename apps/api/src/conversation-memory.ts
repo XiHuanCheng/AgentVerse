@@ -54,10 +54,10 @@ export type ConversationMemoryHistoryProvider = (input: {
   limit: number;
   sessionId: string;
   userId: string;
-}) => {
+}) => Promise<{
   history: ConversationMessageRecord[];
   summary?: ConversationSummaryRecord;
-};
+}>;
 
 export type ConversationMemoryServiceInput = {
   compactMemorySource?: ConversationCompactMemorySource | undefined;
@@ -146,20 +146,20 @@ export class ConversationMemoryService {
     this.tokenCounter = input.tokenCounter ?? new ContextTokenCounter();
   }
 
-  buildRunMessages(input: {
+  async buildRunMessages(input: {
     currentUserText: string;
     modelName?: string | undefined;
     runId: string;
     runInput: RunAgentInput;
-  }): ConversationMemoryRunMessages {
+  }): Promise<ConversationMemoryRunMessages> {
     const policy = normalizePolicy(this.input.policy);
-    const provided = this.input.historyProvider?.({
+    const provided = await this.input.historyProvider?.({
       excludeRunId: input.runId,
       limit: policy.historyLoadLimit,
       sessionId: this.input.sessionId,
       userId: this.input.userId
     });
-    const history = provided?.history ?? this.input.repository.listRecent({
+    const history = provided?.history ?? await this.input.repository.listRecent({
       user_id: this.input.userId,
       session_id: this.input.sessionId,
       exclude_run_id: input.runId,
@@ -167,7 +167,7 @@ export class ConversationMemoryService {
     });
     const summary = provided
       ? provided.summary
-      : this.input.summaryRepository?.latest({
+      : await this.input.summaryRepository?.latest({
         user_id: this.input.userId,
         session_id: this.input.sessionId
       });
@@ -198,13 +198,13 @@ export class ConversationMemoryService {
     });
   }
 
-  persistCurrentUserMessage(input: {
+  async persistCurrentUserMessage(input: {
     currentUserText: string;
     evidenceRefs?: EvidenceRef[];
     runId: string;
     runInput: RunAgentInput;
-  }): ConversationMessageRecord {
-    return persistCurrentUserMessage({
+  }): Promise<ConversationMessageRecord> {
+    return await persistCurrentUserMessage({
       currentUserText: input.currentUserText,
       evidenceRefs: input.evidenceRefs ?? [],
       repository: this.input.repository,
@@ -219,7 +219,7 @@ export class ConversationMemoryService {
     if (!this.input.memoryBridge || !this.input.summaryRepository) {
       return false;
     }
-    const summary = this.input.summaryRepository.latest({
+    const summary = await this.input.summaryRepository.latest({
       user_id: this.input.userId,
       session_id: this.input.sessionId
     });
@@ -294,9 +294,9 @@ export const buildConversationMemoryMessagesWithReport = (
   return { messages, report: selected.report };
 };
 
-export const persistCurrentUserMessage = (input: PersistCurrentUserMessageInput): ConversationMessageRecord => {
+export const persistCurrentUserMessage = async (input: PersistCurrentUserMessageInput): Promise<ConversationMessageRecord> => {
   const message = lastUserMessage(input.runInput);
-  return input.repository.append({
+  return await input.repository.append({
     user_id: input.userId,
     session_id: input.sessionId,
     run_id: input.runId,
@@ -420,18 +420,18 @@ export class ConversationMemoryEventObserver {
   }
 
   async flushCompleted(input: { signal?: AbortSignal | undefined } = {}): Promise<ConversationMessageRecord[]> {
-    const records = this.persistAssistantDrafts();
+    const records = await this.persistAssistantDrafts();
     throwIfAborted(input.signal);
     await this.maybeCreateSummary(input.signal);
     return records;
   }
 
   /** Persist in-flight assistant drafts without summarization (e.g. on HITL suspend). */
-  flushDrafts(): ConversationMessageRecord[] {
-    return this.persistAssistantDrafts();
+  async flushDrafts(): Promise<ConversationMessageRecord[]> {
+    return await this.persistAssistantDrafts();
   }
 
-  private persistAssistantDrafts(): ConversationMessageRecord[] {
+  private async persistAssistantDrafts(): Promise<ConversationMessageRecord[]> {
     const maxMessageChars = normalizePolicy({
       ...this.input.policy,
       ...(this.input.maxMessageChars ? { maxMessageChars: this.input.maxMessageChars } : {})
@@ -456,7 +456,7 @@ export class ConversationMemoryEventObserver {
         parts.push({ type: "text", text: boundText(text, maxMessageChars) });
       }
       const contentText = boundText(text || reasoning, maxMessageChars);
-      records.push(this.input.repository.append({
+      records.push(await this.input.repository.append({
         user_id: this.input.userId,
         session_id: this.input.sessionId,
         run_id: this.input.runId,
@@ -512,11 +512,11 @@ export const createAutomaticConversationSummary = async (input: {
   userId: string;
 }): Promise<ConversationSummaryRecord | undefined> => {
   const policy = normalizePolicy(input.policy);
-  const latestSummary = input.summaryRepository.latest({
+  const latestSummary = await input.summaryRepository.latest({
     user_id: input.userId,
     session_id: input.sessionId
   });
-  const history = input.repository.listRecent({
+  const history = await input.repository.listRecent({
     user_id: input.userId,
     session_id: input.sessionId,
     limit: policy.historyLoadLimit
@@ -548,7 +548,7 @@ export const createAutomaticConversationSummary = async (input: {
     userId: input.userId
   }), policy.summaryMaxChars);
   throwIfAborted(input.signal);
-  const summary = input.summaryRepository.create({
+  const summary = await input.summaryRepository.create({
     user_id: input.userId,
     session_id: input.sessionId,
     id: `summary:${input.sessionId}:${first.position}-${last.position}`,

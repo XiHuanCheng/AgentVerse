@@ -9,8 +9,8 @@ export type TokenUsageCorrelationPayload = {
 
 /** Links ACTIVITY STEP step_id to AG-UI/Mastra tool_call_id for per-step token display. */
 export const createTokenUsageCorrelationStore = () => ({
-  emitCorrelation(emitter: AgUiEventEmitter, payload: TokenUsageCorrelationPayload): void {
-    emitter.emit(
+  async emitCorrelation(emitter: AgUiEventEmitter, payload: TokenUsageCorrelationPayload): Promise<void> {
+    await emitter.emit(
       createCustomEvent("token_usage.correlation", {
         step_id: payload.stepId,
         tool_call_id: payload.toolCallId,

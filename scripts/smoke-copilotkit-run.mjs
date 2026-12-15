@@ -149,8 +149,8 @@ const stores = runtimeTestStore({
 });
 async function startApi() {
   const metadataStore = await stores.open();
-  const api = await createServer({ metadataStore }).catch(error => {
-    metadataStore.close();
+  const api = await createServer({ metadataStore }).catch(async error => {
+    await metadataStore.close();
     throw error;
   });
   await new Promise(resolve => api.listen(0, "127.0.0.1", resolve));
@@ -314,19 +314,19 @@ try {
   const branchParentRunId = `copilotkit-branch-parent-run-${Date.now()}`;
   const branchSeedStore = await stores.open();
   try {
-    branchSeedStore.sessions.create({
+    await branchSeedStore.sessions.create({
       user_id: userId,
       id: branchParentSessionId,
       title: "CopilotKit branch smoke"
     });
-    branchSeedStore.runs.create({
+    await branchSeedStore.runs.create({
       user_id: userId,
       id: branchParentRunId,
       session_id: branchParentSessionId,
       user_input: "请分析订单。",
       status: "completed"
     });
-    branchSeedStore.conversationMessages.append({
+    await branchSeedStore.conversationMessages.append({
       user_id: userId,
       session_id: branchParentSessionId,
       run_id: branchParentRunId,
@@ -337,7 +337,7 @@ try {
       content_text: "请分析订单。",
       content: { text: "请分析订单。" }
     });
-    branchSeedStore.conversationMessages.append({
+    await branchSeedStore.conversationMessages.append({
       user_id: userId,
       session_id: branchParentSessionId,
       run_id: branchParentRunId,
@@ -348,12 +348,12 @@ try {
       content_text: "订单分析已完成。",
       content: { text: "订单分析已完成。" }
     });
-    branchSeedStore.sessions.touchLastMessage({
+    await branchSeedStore.sessions.touchLastMessage({
       user_id: userId,
       session_id: branchParentSessionId
     });
   } finally {
-    branchSeedStore.close();
+    await branchSeedStore.close();
   }
   const branchResponse = await client.fetch(`/api/v1/sessions/${branchParentSessionId}/branches`, {
     method: "POST",
@@ -468,13 +468,13 @@ try {
 
   const store = await stores.open();
   try {
-    const persisted = store.runEvents.listByRun({ user_id: userId, run_id: runId });
+    const persisted = await store.runEvents.listByRun({ user_id: userId, run_id: runId });
     assert(persisted.length > 0, "DataFoundryAgUiAgent.run should persist AG-UI events");
     const persistedEvents = persisted.map((item) => JSON.parse(item.payload_json));
     assert.equal(persistedEvents[persistedEvents.length - 1]?.type, EventType.RUN_FINISHED);
     assertRunStatusCompletedBeforeFinish(persistedEvents);
   } finally {
-    store.close();
+    await store.close();
   }
 
   const replayEvents = await connectCopilotKitAgent(baseUrl, threadId);
@@ -524,10 +524,10 @@ try {
 
   const suspendedStore = await stores.open();
   try {
-    const suspendedRun = suspendedStore.runs.get({ user_id: userId, run_id: suspendedRunId });
+    const suspendedRun = await suspendedStore.runs.get({ user_id: userId, run_id: suspendedRunId });
     assert.equal(suspendedRun.status, "suspended");
-    const suspendedPersistedEvents = suspendedStore.runEvents
-      .listByRun({ user_id: userId, run_id: suspendedRunId })
+    const suspendedPersistedEvents = (await suspendedStore.runEvents
+      .listByRun({ user_id: userId, run_id: suspendedRunId }))
       .map((item) => JSON.parse(item.payload_json));
     assert.equal(
       suspendedPersistedEvents.some((event) => event.type === EventType.RUN_FINISHED),
@@ -537,7 +537,7 @@ try {
         .join(",")}`
     );
     assertRunStatusDelta(suspendedPersistedEvents, "suspended");
-    const suspendedMessages = suspendedStore.conversationMessages.listRecent({
+    const suspendedMessages = await suspendedStore.conversationMessages.listRecent({
       user_id: userId,
       session_id: suspendedThreadId,
       limit: 20
@@ -548,7 +548,7 @@ try {
       "Suspended run should not flush partial assistant memory"
     );
   } finally {
-    suspendedStore.close();
+    await suspendedStore.close();
   }
 
   // Recreate the API with the same metadata and Mastra storage. No registry, agent
@@ -587,18 +587,18 @@ try {
   const reviewStore = await stores.open();
   try {
     const scope = { user_id: userId, run_id: suspendedRunId };
-    assert.equal(reviewStore.runs.get(scope).status, "completed");
-    assert.equal(reviewStore.interactions.getByToolCall({ ...scope, tool_call_id: interrupt.toolCallId }).status, "resolved");
-    const journal = reviewStore.runEvents.listByRun(scope);
+    assert.equal((await reviewStore.runs.get(scope)).status, "completed");
+    assert.equal((await reviewStore.interactions.getByToolCall({ ...scope, tool_call_id: interrupt.toolCallId })).status, "resolved");
+    const journal = await reviewStore.runEvents.listByRun(scope);
     assert.equal(journal.filter(row => JSON.parse(row.payload_json).name === "interaction.resolved").length, 1);
     assert.equal(journal.filter(row => row.event_type === EventType.RUN_FINISHED).length, 1);
     const replay = await runCopilotKitAgent(restartedUrl, resume);
     assert.equal(replay.filter(event => event.type === EventType.RUN_STARTED).length, 1);
     assert.equal(replay.filter(event => event.type === EventType.RUN_ERROR).length, 0);
     assertRunStatusCompletedBeforeFinish(replay);
-    assert.deepEqual(reviewStore.runEvents.listByRun(scope), journal);
+    assert.deepEqual(await reviewStore.runEvents.listByRun(scope), journal);
   } finally {
-    reviewStore.close();
+    await reviewStore.close();
   }
   console.log(
     (process.env.AV_TEST_POSTGRES_URL ? "PostgreSQL" : "SQLite") + " CopilotKit run smoke OK: restart and consume one approval, endpoint run, branch thread creation, bad model failure persistence, terminal order, tool results, persistence, replay, suspended state, run timeout"

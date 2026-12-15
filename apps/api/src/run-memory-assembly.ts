@@ -29,8 +29,8 @@ export type RunMemoryAssembly = {
   conversationMemoryObserver: ConversationMemoryEventObserver;
   conversationMessages: RunAgentInput["messages"];
   longTermMemories: LongTermMemoryRecord[];
-  flushCompletedMemory(input: { emit(event: BaseEvent): void; signal: AbortSignal }): Promise<void>;
-  flushDraftsMemory(): ConversationMessageRecord[];
+  flushCompletedMemory(input: { emit(event: BaseEvent): void | Promise<void>; signal: AbortSignal }): Promise<void>;
+  flushDraftsMemory(): Promise<ConversationMessageRecord[]>;
 };
 
 type CreateRunMemoryAssemblyInput = {
@@ -64,20 +64,20 @@ export const createRunMemoryAssembly = async (
       : createMastraConversationMemoryBridge({
         memory: input.taskStateRuntime.memory
       }),
-    historyProvider: ({ excludeRunId, limit, sessionId, userId }) => {
-      const lineage = resolveSessionLineage({
+    historyProvider: async ({ excludeRunId, limit, sessionId, userId }) => {
+      const lineage = await resolveSessionLineage({
         metadataStore: input.metadataStore,
         sessionId,
         userId
       });
-      const summary = latestVisibleConversationSummary({
+      const summary = await latestVisibleConversationSummary({
         lineage,
         metadataStore: input.metadataStore,
         sessionId,
         userId
       });
       return {
-        history: listVisibleConversationMessages({
+        history: await listVisibleConversationMessages({
           excludeRunId,
           lineage,
           limit,
@@ -106,13 +106,13 @@ export const createRunMemoryAssembly = async (
   let currentUserRecord: ConversationMessageRecord | undefined;
 
   if (!input.isResume) {
-    currentUserRecord = conversationMemory.persistCurrentUserMessage({
+    currentUserRecord = await conversationMemory.persistCurrentUserMessage({
       currentUserText: input.userInput,
       evidenceRefs: input.evidenceRefs ?? [],
       runId: input.runId,
       runInput: input.runInput
     });
-    input.metadataStore.sessions.touchLastMessage({
+    await input.metadataStore.sessions.touchLastMessage({
       user_id: input.userId,
       session_id: input.sessionId,
       last_message_at: currentUserRecord.created_at
@@ -124,18 +124,18 @@ export const createRunMemoryAssembly = async (
 
   const conversationMessages = input.isResume
     ? input.runInput.messages
-    : conversationMemory.buildRunMessages({
+    : (await conversationMemory.buildRunMessages({
       currentUserText: input.userInput,
       modelName: input.modelName,
       runId: input.runId,
       runInput: input.runInput
-    }).messages;
+    })).messages;
   if (!input.isResume) {
     assertCompactMemoryPromptBoundary(conversationMessages, input.conversationMemoryMode);
   }
 
   const conversationMemoryObserver = conversationMemory.createEventObserver({ runId: input.runId });
-  const longTermMemories = input.generalChat ? [] : resolveLongTermMemories({
+  const longTermMemories = input.generalChat ? [] : await resolveLongTermMemories({
     ...(input.selectedDatasourceId ? { datasourceId: input.selectedDatasourceId } : {}),
     metadataStore: input.metadataStore,
     sessionId: input.sessionId,
@@ -147,11 +147,11 @@ export const createRunMemoryAssembly = async (
     conversationMemoryObserver,
     conversationMessages,
     longTermMemories,
-    flushDraftsMemory: () => {
-      const assistantRecords = conversationMemoryObserver.flushDrafts();
+    flushDraftsMemory: async () => {
+      const assistantRecords = await conversationMemoryObserver.flushDrafts();
       const lastAssistantRecord = assistantRecords.at(-1);
       if (lastAssistantRecord) {
-        input.metadataStore.sessions.touchLastMessage({
+        await input.metadataStore.sessions.touchLastMessage({
           user_id: input.userId,
           session_id: input.sessionId,
           last_message_at: lastAssistantRecord.created_at
@@ -163,7 +163,7 @@ export const createRunMemoryAssembly = async (
       const assistantRecords = await conversationMemoryObserver.flushCompleted({ signal });
       const lastAssistantRecord = assistantRecords.at(-1);
       if (lastAssistantRecord) {
-        input.metadataStore.sessions.touchLastMessage({
+        await input.metadataStore.sessions.touchLastMessage({
           user_id: input.userId,
           session_id: input.sessionId,
           last_message_at: lastAssistantRecord.created_at
@@ -182,7 +182,7 @@ export const createRunMemoryAssembly = async (
       }).catch(() => []);
       throwIfAborted(signal);
       if (extractedMemories.length > 0) {
-        emit(createCustomEvent("memory.long-term.extracted", {
+        await emit(createCustomEvent("memory.long-term.extracted", {
           count: extractedMemories.length,
           memory_ids: extractedMemories.map((memory) => memory.id),
           source: "completed-run"
@@ -192,21 +192,21 @@ export const createRunMemoryAssembly = async (
   };
 };
 
-const resolveLongTermMemories = (input: {
+const resolveLongTermMemories = async (input: {
   datasourceId?: string;
   metadataStore: MetadataStore;
   sessionId: string;
   userId: string;
   userInput: string;
-}): LongTermMemoryRecord[] => {
-  const memories = input.metadataStore.longTermMemories.listRelevant({
+}): Promise<LongTermMemoryRecord[]> => {
+  const memories = await input.metadataStore.longTermMemories.listRelevant({
     user_id: input.userId,
     session_id: input.sessionId,
     ...(input.datasourceId ? { datasource_id: input.datasourceId } : {}),
     query: input.userInput,
     limit: 6
   });
-  input.metadataStore.longTermMemories.markAccessed({
+  await input.metadataStore.longTermMemories.markAccessed({
     user_id: input.userId,
     memory_ids: memories.map((memory) => memory.id)
   });

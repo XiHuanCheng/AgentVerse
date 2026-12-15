@@ -34,5 +34,5 @@ export type AgentRunContext = {
 export type AgentRunContextInput = AgentRunContext;
 
 export interface AgUiEventEmitter {
-  emit(event: BaseEvent): void;
+  emit(event: BaseEvent): void | Promise<void>;
 }

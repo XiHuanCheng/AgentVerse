@@ -190,78 +190,78 @@ export const extractEffectiveRunConfig = (
 };
 
 /** Resolve workspace defaults, per-run overrides, and immutable resource revisions for one run. */
-export const resolveEffectiveRunConfig = (
+export const resolveEffectiveRunConfig = async (
   input: RunAgentInput,
   metadataStore: MetadataStore,
   userId: string,
   defaultDatasourceId?: string,
   workspaceId = "default"
-): EffectiveRunConfig => {
-  const stored = metadataStore.sessions.find({ user_id: userId, session_id: input.threadId });
+): Promise<EffectiveRunConfig> => {
+  const stored = await metadataStore.sessions.find({ user_id: userId, session_id: input.threadId });
   const kind = stored?.session_kind ?? newRunSessionKind(input);
-  const defaults = loadWorkspaceRunDefaults(metadataStore, userId, workspaceId, kind);
+  const defaults = await loadWorkspaceRunDefaults(metadataStore, userId, workspaceId, kind);
   const config = extractEffectiveRunConfig(input, defaultDatasourceId, defaults, kind);
   return {
     ...config,
-    resourceRevisions: resolveResourceRevisions(config, metadataStore, userId, workspaceId)
+    resourceRevisions: await resolveResourceRevisions(config, metadataStore, userId, workspaceId)
   };
 };
 
-const loadWorkspaceRunDefaults = (
+const loadWorkspaceRunDefaults = async (
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string,
   sessionKind: SessionKind
-): RunConfigDefaults => {
+): Promise<RunConfigDefaults> => {
   const general = sessionKind === "general";
-  const datasourceIds = general ? [] : metadataStore.dataSources.list({ user_id: userId })
+  const datasourceIds = general ? [] : (await metadataStore.dataSources.list({ user_id: userId }))
     .filter((item) => {
       const config = recordFromUnknown(item.config_json) ?? {};
       return item.status === "ready" && config.defaultEnabled !== false;
     })
     .map((item) => item.id);
-  const enabled = (kind: ConfigResourceKind) => metadataStore.configResources.list({
+  const enabled = async (kind: ConfigResourceKind) => (await metadataStore.configResources.list({
     workspace_id: workspaceId,
     user_id: userId,
     kind
-  }).filter((item) => item.default_enabled && item.status !== "disabled");
-  const modelProfiles = enabled("model-profile");
-  const skillIds = general ? [] : enabled("skill").map((item) => item.id);
+  })).filter((item) => item.default_enabled && item.status !== "disabled");
+  const modelProfiles = await enabled("model-profile");
+  const skillIds = general ? [] : (await enabled("skill")).map((item) => item.id);
   const activeLlmProfileId = preferConnectedResourceId(modelProfiles);
   return {
     ...(datasourceIds[0] ? { activeDatasourceId: datasourceIds[0] } : {}),
     ...(activeLlmProfileId ? { activeLlmProfileId } : {}),
     ...(skillIds[0] ? { activeSkillId: skillIds[0] } : {}),
     enabledDatasourceIds: datasourceIds,
-    enabledKnowledgeIds: general ? [] : enabled("knowledge-base").map((item) => item.id),
-    enabledMcpServerIds: general ? [] : enabled("mcp-server").map((item) => item.id),
+    enabledKnowledgeIds: general ? [] : (await enabled("knowledge-base")).map((item) => item.id),
+    enabledMcpServerIds: general ? [] : (await enabled("mcp-server")).map((item) => item.id),
     enabledSkillIds: skillIds
   };
 };
 
-const resolveResourceRevisions = (
+const resolveResourceRevisions = async (
   config: EffectiveRunConfig,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): Record<string, number> => {
+): Promise<Record<string, number>> => {
   const revisions: Record<string, number> = {};
-  config.enabledDatasourceIds.forEach((id) => {
-    revisions[`datasource:${id}`] = metadataStore.dataSources.get({ user_id: userId, datasource_id: id }).revision;
-  });
-  const addResources = (kind: ConfigResourceKind, ids: string[]): void => {
-    unique(ids).forEach((id) => {
-      revisions[`${kind}:${id}`] = metadataStore.configResources.get({
+  for (const id of config.enabledDatasourceIds) {
+    revisions[`datasource:${id}`] = (await metadataStore.dataSources.get({ user_id: userId, datasource_id: id })).revision;
+  }
+  const addResources = async (kind: ConfigResourceKind, ids: string[]): Promise<void> => {
+    for (const id of unique(ids)) {
+      revisions[`${kind}:${id}`] = (await metadataStore.configResources.get({
         id,
         workspace_id: workspaceId,
         user_id: userId,
         kind
-      }).revision;
-    });
+      })).revision;
+    }
   };
-  addResources("knowledge-base", config.enabledKnowledgeIds);
-  addResources("mcp-server", config.enabledMcpServerIds);
-  addResources("skill", [
+  await addResources("knowledge-base", config.enabledKnowledgeIds);
+  await addResources("mcp-server", config.enabledMcpServerIds);
+  await addResources("skill", [
     ...config.enabledSkillIds,
     ...config.skillIds,
     ...(config.activeSkillId ? [config.activeSkillId] : [])
@@ -271,7 +271,7 @@ const resolveResourceRevisions = (
     let profileId: string | undefined = config.activeLlmProfileId;
     while (profileId && !visited.has(profileId)) {
       visited.add(profileId);
-      const profile = metadataStore.configResources.get({
+      const profile = await metadataStore.configResources.get({
         id: profileId,
         workspace_id: workspaceId,
         user_id: userId,

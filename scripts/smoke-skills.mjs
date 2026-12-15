@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,8 +20,8 @@ import { createMetadataStore } from "../packages/metadata/dist/index.js";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "open-data-foundry-skills-smoke-"));
-const metadataStore = createMetadataStore({ database_path: join(root, "metadata.sqlite") });
-const __testIdentity = createVerifiedTestIdentity(metadataStore);
+const metadataStore = await createMetadataStore({ database_path: join(root, "metadata.sqlite") });
+const __testIdentity = await createVerifiedTestIdentity(metadataStore);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -50,7 +50,7 @@ const parsed = await parseSkillPackage({
 assert.equal(parsed.name, "sql-analysis-smoke");
 assert.deepEqual(parsed.allowedTools, ["inspect_schema", "run_sql_readonly"]);
 
-const packageRef = fileAssetService.createRef({
+const packageRef = await fileAssetService.createRef({
   user_id: userId,
   workspace_id: workspaceId,
   filename: "SKILL.md",
@@ -59,7 +59,7 @@ const packageRef = fileAssetService.createRef({
   source: "skill-package",
   metadata: { kind: "skill-package" }
 });
-const resource = metadataStore.configResources.upsert({
+const resource = await metadataStore.configResources.upsert({
   id: "sql-analysis-smoke",
   workspace_id: workspaceId,
   user_id: userId,
@@ -74,7 +74,7 @@ const resource = metadataStore.configResources.upsert({
   status: "valid"
 });
 
-const selection = selectSkillsForRun({
+const selection = await selectSkillsForRun({
   metadataStore,
   runConfig: {
     enabledSkillIds: [],
@@ -140,7 +140,7 @@ allowed-tools:
 ---
 中文触发词: 报告草稿.
 `, "utf8");
-const unselectedSkillRef = fileAssetService.createRef({
+const unselectedSkillRef = await fileAssetService.createRef({
   user_id: userId,
   workspace_id: workspaceId,
   filename: "SKILL.md",
@@ -232,7 +232,7 @@ const builtinParsed = await parseSkillPackage({
   filename: "SKILL.md",
   mimeType: "text/markdown"
 });
-const builtinPackageRef = fileAssetService.createRef({
+const builtinPackageRef = await fileAssetService.createRef({
   user_id: userId,
   workspace_id: workspaceId,
   filename: "SKILL.md",
@@ -241,7 +241,7 @@ const builtinPackageRef = fileAssetService.createRef({
   source: "skill-package",
   metadata: { builtin: true, kind: "skill-package" }
 });
-const builtinResource = metadataStore.configResources.upsert({
+const builtinResource = await metadataStore.configResources.upsert({
   id: "builtin-data-analysis",
   workspace_id: workspaceId,
   user_id: userId,
@@ -260,7 +260,7 @@ const builtinResource = metadataStore.configResources.upsert({
   default_enabled: false,
   status: "valid"
 });
-const builtinSelection = selectSkillsForRun({
+const builtinSelection = await selectSkillsForRun({
   metadataStore,
   runConfig: {
     activeSkillId: "builtin-data-analysis",
@@ -311,7 +311,8 @@ const contextPackage = dispatcher.dispatch("skill", {
 });
 assert.equal(contextPackage.items.some((item) => item.sourceType === "skill-activation"), true);
 
-metadataStore.close();
+await metadataStore.close();
+rmSync(root, { recursive: true, force: true });
 console.log(
   "Skills smoke OK: package parsing, FileAsset ref, user/builtin selection, materialization, context adapter"
 );

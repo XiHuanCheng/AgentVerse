@@ -51,7 +51,7 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
     FILE_ASSET_STORAGE_ROOT: join(root, "files"), SECRET_MASTER_KEY: "agentverse-chat-test-secret"
   };
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-  const metadataStore = createMetadataStore({ database_path: join(root, "test.sqlite"), secret_master_key: env.SECRET_MASTER_KEY });
+  const metadataStore = await createMetadataStore({ database_path: join(root, "test.sqlite"), secret_master_key: env.SECRET_MASTER_KEY });
   let server;
   try {
     // A home conversation must never open DataLab's shared Mastra task memory.
@@ -127,14 +127,14 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
     }
     expect(recall).not.toHaveBeenCalled();
     expect(store).not.toHaveBeenCalled();
-    expect(metadataStore.sessionIntents.resolveForSession({ user_id: userId, session_id: thread }).protocol_id).toBe("general-task");
+    expect((await metadataStore.sessionIntents.resolveForSession({ user_id: userId, session_id: thread })).protocol_id).toBe("general-task");
     const existing = { user_id: userId, run_id: "turn2" };
-    const completed = metadataStore.runs.get(existing);
-    const history = metadataStore.runEvents.listByRun(existing);
+    const completed = await metadataStore.runs.get(existing);
+    const history = await metadataStore.runEvents.listByRun(existing);
     const rejected = await run(thread, "turn2", "new input", { activeLlmProfileId: "missing" });
     expect(rejected.some(event => event.type === "RUN_ERROR")).toBe(true);
-    expect(metadataStore.runs.get(existing)).toEqual(completed);
-    expect(metadataStore.runEvents.listByRun(existing)).toEqual(history);
+    expect(await metadataStore.runs.get(existing)).toEqual(completed);
+    expect(await metadataStore.runEvents.listByRun(existing)).toEqual(history);
     const failed = await run("failed", "bad-model", "首次发送", { sessionKind: "general", activeLlmProfileId: "missing" });
     expect(failed.some((e) => e.type === "RUN_ERROR")).toBe(true);
     expect(await request("/failed/conversation")).toMatchObject({ sessionKind: "general", messages: [{ contentText: "首次发送" }] });
@@ -164,13 +164,13 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
 
     for (const modelName of ["deepseek-ai/DeepSeek-V4.1-Flash", "other-model"]) {
       const scope = { user_id: userId, workspace_id: workspaceId };
-      metadataStore.configResources.upsert({
+      await metadataStore.configResources.upsert({
         ...scope, id: modelName, kind: "model-profile", name: modelName, status: "connected",
         payload: {
           provider: "openai-compatible", baseUrl: env.LLM_BASE_URL, modelName,
           ...(modelName === "other-model" ? {} : { fallbackProfileId: "other-model" })
         },
-        secret_ref: metadataStore.secrets.put({
+        secret_ref: await metadataStore.secrets.put({
           ...scope, owner_kind: "model-profile", owner_id: modelName, value: { apiKey: "local-only" }
         })
       });
@@ -216,19 +216,19 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
 
     // Cover the gap between claiming a run and registering its cancel handle.
     const claim = { user_id: userId, run_id: "active-fork" };
-    metadataStore.runs.create({ user_id: userId, id: claim.run_id, session_id: fork.session.id, user_input: "继续" });
+    await metadataStore.runs.create({ user_id: userId, id: claim.run_id, session_id: fork.session.id, user_input: "继续" });
     for (const status of ["queued", "running", "suspended"]) {
-      metadataStore.runs.updateStatus({ ...claim, status });
+      await metadataStore.runs.updateStatus({ ...claim, status });
       for (const target of [fork.session.id, thread]) {
         const response = await client.fetch(sessions + "/" + target, { method: "DELETE" });
         expect(response.status).toBe(409);
         expect((await response.json()).error.code).toBe("CONFLICT");
       }
-      expect(metadataStore.runs.get(claim).status).toBe(status);
+      expect((await metadataStore.runs.get(claim)).status).toBe(status);
     }
     expect((await request("/old", undefined, "DELETE")).deleted).toBe(true);
-    metadataStore.runs.updateStatus({ ...claim, status: "running" });
-    metadataStore.runs.updateStatus({ ...claim, status: "completed" });
+    await metadataStore.runs.updateStatus({ ...claim, status: "running" });
+    await metadataStore.runs.updateStatus({ ...claim, status: "completed" });
     const deleted = await request("/" + thread, undefined, "DELETE");
     expect(deleted.deletedSessionIds.sort()).toEqual([thread, fork.session.id].sort());
 
@@ -237,21 +237,21 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
     for (const workspace of [workspaceId, "other-workspace"]) {
       const id = "ops-" + workspace;
       const scope = { user_id: userId, session_id: id };
-      const before = metadataStore.sessions.create({ id, user_id: userId });
-      metadataStore.configResources.upsert({
+      const before = await metadataStore.sessions.create({ id, user_id: userId });
+      await metadataStore.configResources.upsert({
         kind: "platform-ops-demo", name: "运营报告", id, workspace_id: workspace, user_id: userId
       });
       const events = await run(id, id, "发到错误会话", { activeLlmProfileId: "not-configured" });
       expect(events.find(e => e.type === "RUN_ERROR")?.message).toContain("跨境平台运营");
-      expect(metadataStore.runs.find({ user_id: userId, run_id: id })).toBeUndefined();
-      expect(metadataStore.conversationMessages.listRecent({ ...scope, limit: 1 })).toEqual([]);
-      expect(metadataStore.sessions.get(scope)).toEqual(before);
+      expect(await metadataStore.runs.find({ user_id: userId, run_id: id })).toBeUndefined();
+      expect(await metadataStore.conversationMessages.listRecent({ ...scope, limit: 1 })).toEqual([]);
+      expect(await metadataStore.sessions.get(scope)).toEqual(before);
     }
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     await Promise.all([server, model].filter(Boolean).map((s) => new Promise((resolve) => s.close(resolve))));
-    if (!server) metadataStore.close();
+    if (!server) await metadataStore.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 4 });
   }
 }, 45_000);

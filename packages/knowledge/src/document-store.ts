@@ -17,81 +17,79 @@ export type CreateKnowledgeDocumentInput = {
 };
 
 export interface KnowledgeDocumentStore {
-  createDocumentWithChunks(input: CreateKnowledgeDocumentInput): string;
+  createDocumentWithChunks(input: CreateKnowledgeDocumentInput): Promise<string>;
   /** Hard-delete document row and FTS chunks. Callers clear embeddings separately. */
-  deleteDocument(input: { document_id: string; user_id: string }): void;
-  ensureDocumentFileAssetRefColumn(): void;
-  findChunkId(input: { document_id: string; index: number; user_id: string }): string;
-  getDocument(input: { document_id: string; user_id: string }): DocumentRecord;
-  initializeSchema(): void;
-  listChunkRows(input: { collection_id: string; user_id: string }): KnowledgeChunkRow[];
-  listChunkRowsForDocument(input: { document_id: string; user_id: string }): KnowledgeChunkRow[];
-  listDocuments(input: { collection_id: string; user_id: string }): DocumentRecord[];
-  markDocumentFailed(input: { document_id: string; user_id: string }): void;
-  markDocumentReady(input: { document_id: string; user_id: string }): void;
-  markDocumentsFailed(input: { collection_id: string; user_id: string }): void;
-  markDocumentsReady(input: { collection_id: string; user_id: string }): void;
+  deleteDocument(input: { document_id: string; user_id: string }): Promise<void>;
+  ensureDocumentFileAssetRefColumn(): Promise<void>;
+  findChunkId(input: { document_id: string; index: number; user_id: string }): Promise<string>;
+  getDocument(input: { document_id: string; user_id: string }): Promise<DocumentRecord>;
+  initializeSchema(): Promise<void>;
+  listChunkRows(input: { collection_id: string; user_id: string }): Promise<KnowledgeChunkRow[]>;
+  listChunkRowsForDocument(input: { document_id: string; user_id: string }): Promise<KnowledgeChunkRow[]>;
+  listDocuments(input: { collection_id: string; user_id: string }): Promise<DocumentRecord[]>;
+  markDocumentFailed(input: { document_id: string; user_id: string }): Promise<void>;
+  markDocumentReady(input: { document_id: string; user_id: string }): Promise<void>;
+  markDocumentsFailed(input: { collection_id: string; user_id: string }): Promise<void>;
+  markDocumentsReady(input: { collection_id: string; user_id: string }): Promise<void>;
   retrieveFullText(input: {
     collection_id: string;
     policy: KnowledgeRetrievalPolicy;
     query: string;
     user_id: string;
-  }): RetrievedChunk[];
+  }): Promise<RetrievedChunk[]>;
 }
 
 export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore {
   constructor(private readonly metadataStore: MetadataStore) {}
 
-  createDocumentWithChunks(input: CreateKnowledgeDocumentInput): string {
-    const documentId = randomUUID();
-    const now = new Date().toISOString();
-    this.metadataStore.db.prepare(`
-      INSERT INTO knowledge_documents (id, user_id, collection_id, filename, mime_type, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'indexing', ?, ?)
-    `).run(
-      documentId,
-      input.user_id,
-      input.collection_id,
-      input.filename,
-      input.mime_type ?? "text/plain",
-      now,
-      now
-    );
-    if (input.file_asset_ref_id) {
-      this.metadataStore.db.prepare(`
-        UPDATE knowledge_documents SET file_asset_ref_id = ? WHERE user_id = ? AND id = ?
-      `).run(input.file_asset_ref_id, input.user_id, documentId);
-    }
-    input.chunks.forEach((content, index) => {
-      this.metadataStore.db.prepare(`
-        INSERT INTO knowledge_chunks (
-          id, user_id, collection_id, document_id, filename, chunk_index, content
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(randomUUID(), input.user_id, input.collection_id, documentId, input.filename, index, content);
+  async createDocumentWithChunks(input: CreateKnowledgeDocumentInput): Promise<string> {
+    return this.metadataStore.db.transaction(async () => {
+      const documentId = randomUUID();
+      const now = new Date().toISOString();
+      await this.metadataStore.db.prepare(`
+        INSERT INTO knowledge_documents (id, user_id, collection_id, filename, mime_type, file_asset_ref_id, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'indexing', ?, ?)
+      `).run(
+        documentId,
+        input.user_id,
+        input.collection_id,
+        input.filename,
+        input.mime_type ?? "text/plain",
+        input.file_asset_ref_id ?? null,
+        now,
+        now
+      );
+      for (const [index, content] of input.chunks.entries()) {
+        await this.metadataStore.db.prepare(`
+          INSERT INTO knowledge_chunks (
+            id, user_id, collection_id, document_id, filename, chunk_index, content
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(randomUUID(), input.user_id, input.collection_id, documentId, input.filename, index, content);
+      }
+      return documentId;
     });
-    return documentId;
   }
 
-  deleteDocument(input: { document_id: string; user_id: string }): void {
-    this.metadataStore.db.prepare(
+  async deleteDocument(input: { document_id: string; user_id: string }): Promise<void> {
+    await this.metadataStore.db.prepare(
       "DELETE FROM knowledge_chunks WHERE user_id = ? AND document_id = ?"
     ).run(input.user_id, input.document_id);
-    this.metadataStore.db.prepare(
+    await this.metadataStore.db.prepare(
       "DELETE FROM knowledge_documents WHERE user_id = ? AND id = ?"
     ).run(input.user_id, input.document_id);
   }
 
-  ensureDocumentFileAssetRefColumn(): void {
+  async ensureDocumentFileAssetRefColumn(): Promise<void> {
     if (this.metadataStore.db.dialect === "postgres") return;
-    const hasColumn = this.metadataStore.db.prepare("PRAGMA table_info(knowledge_documents)").all()
+    const hasColumn = (await this.metadataStore.db.prepare("PRAGMA table_info(knowledge_documents)").all())
       .some((row) => isRecord(row) && row.name === "file_asset_ref_id");
     if (!hasColumn) {
-      this.metadataStore.db.exec("ALTER TABLE knowledge_documents ADD COLUMN file_asset_ref_id TEXT");
+      await this.metadataStore.db.exec("ALTER TABLE knowledge_documents ADD COLUMN file_asset_ref_id TEXT");
     }
   }
 
-  findChunkId(input: { document_id: string; index: number; user_id: string }): string {
-    const row = this.metadataStore.db.prepare(`
+  async findChunkId(input: { document_id: string; index: number; user_id: string }): Promise<string> {
+    const row = await this.metadataStore.db.prepare(`
       SELECT id FROM knowledge_chunks WHERE user_id = ? AND document_id = ? AND chunk_index = ?
     `).get(input.user_id, input.document_id, input.index);
     if (!isRecord(row)) {
@@ -100,8 +98,8 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
     return requiredString(row, "id");
   }
 
-  getDocument(input: { document_id: string; user_id: string }): DocumentRecord {
-    const row = this.metadataStore.db.prepare(
+  async getDocument(input: { document_id: string; user_id: string }): Promise<DocumentRecord> {
+    const row = await this.metadataStore.db.prepare(
       "SELECT * FROM knowledge_documents WHERE user_id = ? AND id = ?"
     ).get(input.user_id, input.document_id);
     if (!isRecord(row)) {
@@ -110,9 +108,9 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
     return mapDocument(row);
   }
 
-  initializeSchema(): void {
+  async initializeSchema(): Promise<void> {
     if (this.metadataStore.db.dialect === "postgres") return;
-    this.metadataStore.db.exec(`
+    await this.metadataStore.db.exec(`
       CREATE TABLE IF NOT EXISTS knowledge_documents (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -140,11 +138,11 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
     `);
   }
 
-  listChunkRows(input: { collection_id: string; user_id: string }): KnowledgeChunkRow[] {
-    return this.metadataStore.db.prepare(`
+  async listChunkRows(input: { collection_id: string; user_id: string }): Promise<KnowledgeChunkRow[]> {
+    return (await this.metadataStore.db.prepare(`
       SELECT id, document_id, filename, content FROM knowledge_chunks WHERE user_id = ? AND collection_id = ?
       ORDER BY document_id, chunk_index
-    `).all(input.user_id, input.collection_id).filter(isRecord).map((row) => ({
+    `).all(input.user_id, input.collection_id)).filter(isRecord).map((row) => ({
       id: requiredString(row, "id"),
       document_id: requiredString(row, "document_id"),
       filename: requiredString(row, "filename"),
@@ -152,12 +150,12 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
     }));
   }
 
-  listChunkRowsForDocument(input: { document_id: string; user_id: string }): KnowledgeChunkRow[] {
-    return this.metadataStore.db.prepare(`
+  async listChunkRowsForDocument(input: { document_id: string; user_id: string }): Promise<KnowledgeChunkRow[]> {
+    return (await this.metadataStore.db.prepare(`
       SELECT id, document_id, filename, content FROM knowledge_chunks
       WHERE user_id = ? AND document_id = ?
       ORDER BY chunk_index
-    `).all(input.user_id, input.document_id).filter(isRecord).map((row) => ({
+    `).all(input.user_id, input.document_id)).filter(isRecord).map((row) => ({
       id: requiredString(row, "id"),
       document_id: requiredString(row, "document_id"),
       filename: requiredString(row, "filename"),
@@ -165,49 +163,49 @@ export class LocalSqliteKnowledgeDocumentStore implements KnowledgeDocumentStore
     }));
   }
 
-  listDocuments(input: { collection_id: string; user_id: string }): DocumentRecord[] {
-    return this.metadataStore.db.prepare(`
+  async listDocuments(input: { collection_id: string; user_id: string }): Promise<DocumentRecord[]> {
+    return (await this.metadataStore.db.prepare(`
       SELECT * FROM knowledge_documents WHERE user_id = ? AND collection_id = ? ORDER BY created_at DESC
-    `).all(input.user_id, input.collection_id).filter(isRecord).map(mapDocument);
+    `).all(input.user_id, input.collection_id)).filter(isRecord).map(mapDocument);
   }
 
-  markDocumentFailed(input: { document_id: string; user_id: string }): void {
-    this.metadataStore.db.prepare(`
+  async markDocumentFailed(input: { document_id: string; user_id: string }): Promise<void> {
+    await this.metadataStore.db.prepare(`
       UPDATE knowledge_documents SET status = 'failed', updated_at = ? WHERE user_id = ? AND id = ?
     `).run(new Date().toISOString(), input.user_id, input.document_id);
   }
 
-  markDocumentReady(input: { document_id: string; user_id: string }): void {
-    this.metadataStore.db.prepare(`
+  async markDocumentReady(input: { document_id: string; user_id: string }): Promise<void> {
+    await this.metadataStore.db.prepare(`
       UPDATE knowledge_documents SET status = 'ready', updated_at = ? WHERE user_id = ? AND id = ?
     `).run(new Date().toISOString(), input.user_id, input.document_id);
   }
 
-  markDocumentsFailed(input: { collection_id: string; user_id: string }): void {
-    this.metadataStore.db.prepare(`
+  async markDocumentsFailed(input: { collection_id: string; user_id: string }): Promise<void> {
+    await this.metadataStore.db.prepare(`
       UPDATE knowledge_documents SET status = 'failed', updated_at = ?
       WHERE user_id = ? AND collection_id = ?
     `).run(new Date().toISOString(), input.user_id, input.collection_id);
   }
 
-  markDocumentsReady(input: { collection_id: string; user_id: string }): void {
-    this.metadataStore.db.prepare(`
+  async markDocumentsReady(input: { collection_id: string; user_id: string }): Promise<void> {
+    await this.metadataStore.db.prepare(`
       UPDATE knowledge_documents SET status = 'ready', updated_at = ?
       WHERE user_id = ? AND collection_id = ?
     `).run(new Date().toISOString(), input.user_id, input.collection_id);
   }
 
-  retrieveFullText(input: {
+  async retrieveFullText(input: {
     collection_id: string;
     policy: KnowledgeRetrievalPolicy;
     query: string;
     user_id: string;
-  }): RetrievedChunk[] {
+  }): Promise<RetrievedChunk[]> {
     const terms = tokenizeQuery(input.query);
     if (!terms) {
       return [];
     }
-    const rows = this.metadataStore.db.prepare(this.metadataStore.db.dialect === "postgres" ? `
+    const rows = await this.metadataStore.db.prepare(this.metadataStore.db.dialect === "postgres" ? `
       SELECT id, document_id, filename, content, -ts_rank(to_tsvector('simple',content), q) AS rank
       FROM knowledge_chunks, websearch_to_tsquery('simple', ?) AS q
       WHERE to_tsvector('simple',content) @@ q AND user_id = ? AND collection_id = ?

@@ -9,11 +9,11 @@ import { handleConfigApiRequest, type ConfigApiContext } from "./config-api.js";
 
 it("persists MCP classification and restricts graph requests to compatible servers", async () => {
   const root = mkdtempSync(join(tmpdir(), "datalab-mcp-category-"));
-  const metadataStore = createMetadataStore({ database_path: join(root, "test.sqlite") });
+  const metadataStore = await createMetadataStore({ database_path: join(root, "test.sqlite") });
   const fetch = vi.fn(async () => Response.json({ nodes: [], edges: [] }));
   vi.stubGlobal("fetch", fetch);
   try {
-    const identity = createVerifiedTestIdentity(metadataStore);
+    const identity = await createVerifiedTestIdentity(metadataStore);
     const request = (method: string, path: string, body?: object) => {
       const url = "/api/v1/" + path;
       const incoming = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
@@ -47,7 +47,7 @@ it("persists MCP classification and restricts graph requests to compatible serve
     expect(fetch).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
-    metadataStore.close();
+    await metadataStore.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

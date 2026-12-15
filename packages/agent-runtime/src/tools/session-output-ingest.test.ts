@@ -30,7 +30,7 @@ describe("maybeIngestSessionFileOutput", () => {
       },
       sessionDir: "/tmp/session",
       runContext,
-      emitter: { emit: (event) => emitted.push(event) },
+      emitter: { emit: (event) => { emitted.push(event); } },
       sessionOutputService: {
         upsertFromSessionFile: async (input) => {
           calls.push(input);
@@ -92,14 +92,14 @@ describe("maybeIngestSessionFileOutput", () => {
       metadata: { toolName: "write_file", status: "failed", path: "reports/summary.md" },
       sessionDir: "/tmp/session",
       runContext,
-      emitter: { emit: (event) => emitted.push(event) },
+      emitter: { emit: (event) => { emitted.push(event); } },
       sessionOutputService
     });
     await maybeIngestSessionFileOutput({
       metadata: { toolName: "edit_file", path: "analysis.py" },
       sessionDir: "/tmp/session",
       runContext,
-      emitter: { emit: (event) => emitted.push(event) },
+      emitter: { emit: (event) => { emitted.push(event); } },
       sessionOutputService
     });
 
@@ -118,7 +118,7 @@ describe("maybeIngestSessionFileOutput", () => {
       rawResult: { observation: "Wrote 3481 bytes to order_analysis_report.md" },
       sessionDir: "/tmp/session",
       runContext,
-      emitter: { emit: (event) => emitted.push(event) },
+      emitter: { emit: (event) => { emitted.push(event); } },
       sessionOutputService: {
         upsertFromSessionFile: async (input) => {
           calls.push(input);

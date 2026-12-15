@@ -39,7 +39,7 @@ if (modelProvider.kind === "mock") {
 
 const stamp = Date.now();
 const metadataPath = `storage/diagnose-tool-result/${stamp}/metadata.sqlite`;
-const store = createMetadataStore({ database_path: metadataPath });
+const store = await createMetadataStore({ database_path: metadataPath });
 const gateway = new LocalDataGateway(store);
 
 const user_id = process.env.DATAFOUNDRY_USER_ID;
@@ -51,20 +51,20 @@ const session_id = `diag-session-${stamp}`;
 const run_id = `diag-run-${stamp}`;
 const datasource_id = "api-duckdb-demo";
 
-store.dataSources.create({
+await store.dataSources.create({
   user_id,
   id: datasource_id,
   name: "API DuckDB Demo",
   type: "duckdb",
   config: { mode: "demo" },
 });
-store.sessions.create({
+await store.sessions.create({
   user_id,
   id: session_id,
   title: "diagnose tool result",
   selected_datasource_id: datasource_id,
 });
-store.runs.create({
+await store.runs.create({
   user_id,
   id: run_id,
   session_id,
@@ -147,7 +147,7 @@ const deliverEvent = (event, source = "stream") => {
   }
 };
 
-const { agent } = createDataFoundry({
+const { agent, destroyWorkspace } = await createDataFoundry({
   dataGateway: gateway,
   emitter: {
     emit: (event) => deliverEvent(event, "activity"),
@@ -228,4 +228,5 @@ if (missing.length > 0) {
   console.log("\nAll tool calls received TOOL_CALL_RESULT (including bridged events).");
 }
 
-store.close();
+await destroyWorkspace();
+await store.close();

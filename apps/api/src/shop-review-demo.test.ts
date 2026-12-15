@@ -10,7 +10,7 @@ import { handleConfigApiRequest, type ConfigApiContext, type ConfigApiResponse }
 import { RunCancelRegistry } from "./run-cancel-registry.js";
 import { SHOP_REVIEW_DEMO_KIND, type getShopReviewDemo } from "./shop-review-demo.js";
 
-type DemoState = NonNullable<ReturnType<typeof getShopReviewDemo>>;
+type DemoState = NonNullable<Awaited<ReturnType<typeof getShopReviewDemo>>>;
 const responseState = (response: ConfigApiResponse) => (response.body as { data: { state: DemoState } }).data.state;
 
 function gate() {
@@ -23,9 +23,9 @@ it("uses the configured model's actual tool calls and writes only the latest app
   const root = mkdtempSync(join(tmpdir(), "datalab-shop-review-demo-"));
   const database_path = join(root, "metadata.sqlite");
   const metadataOptions = { database_path, secret_master_key: "demo-test-master-key" };
-  let metadataStore = createMetadataStore(metadataOptions);
-  const identity = createVerifiedTestIdentity(metadataStore);
-  const otherIdentity = createVerifiedTestIdentity(metadataStore);
+  let metadataStore = await createMetadataStore(metadataOptions);
+  const identity = await createVerifiedTestIdentity(metadataStore);
+  const otherIdentity = await createVerifiedTestIdentity(metadataStore);
   const id = "shop-review-demo-thread";
   const demoPath = `/api/v1/sessions/${id}/shop-review-demo`;
   const runCancelRegistry = new RunCancelRegistry();
@@ -64,13 +64,13 @@ it("uses the configured model's actual tool calls and writes only the latest app
       usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
   });
 
-  const getRecord = () => metadataStore.configResources.find({ id, user_id: identity.userId, workspace_id: identity.workspaceId,
+  const getRecord = async () => await metadataStore.configResources.find({ id, user_id: identity.userId, workspace_id: identity.workspaceId,
     kind: SHOP_REVIEW_DEMO_KIND });
   try {
     const start = { action: "start", prompt: "帮我看看这周店铺有没有问题？" };
     expect(await request()).toMatchObject({ status: 200, body: { data: { state: null } } });
     expect(await request(start)).toMatchObject({ status: 400, body: { error: { code: "PROVIDER_CONFIG_MISSING" } } });
-    expect(getRecord()).toBeUndefined();
+    expect(await getRecord()).toBeUndefined();
 
     modelServer.listen(0, "127.0.0.1");
     await once(modelServer, "listening");
@@ -80,12 +80,12 @@ it("uses the configured model's actual tool calls and writes only the latest app
     vi.stubEnv("LLM_BASE_URL", `http://127.0.0.1:${address.port}/v1`);
     vi.stubEnv("LLM_API_KEY", "stub-model-key");
     vi.stubEnv("LLM_MODEL", "stub-tool-model");
-    metadataStore.configResources.upsert({ id: "server-default", user_id: identity.userId, workspace_id: identity.workspaceId,
+    await metadataStore.configResources.upsert({ id: "server-default", user_id: identity.userId, workspace_id: identity.workspaceId,
       kind: "model-profile", name: "Stub model", payload: {}, default_enabled: true, status: "connected" });
 
     callTools = false;
     expect(await request(start)).toMatchObject({ status: 502 });
-    expect(getRecord()).toBeUndefined();
+    expect(await getRecord()).toBeUndefined();
     expect(await request(undefined, identity, "/api/v1/sessions")).toMatchObject({ body: { data: { sessions: [] } } });
 
     callTools = true;
@@ -135,7 +135,7 @@ it("uses the configured model's actual tool calls and writes only the latest app
     pause = undefined;
     releaseModel.open();
     expect(await staleExecution).toMatchObject({ status: 409 });
-    expect(getRecord()?.payload).toMatchObject({ currentCreative: "笔记 A · 通勤包开箱" });
+    expect((await getRecord())?.payload).toMatchObject({ currentCreative: "笔记 A · 通勤包开箱" });
     expect(responseState(await request()).execution).toBeUndefined();
 
     expect(await request(command("confirm", v3))).toMatchObject({ status: 200 });
@@ -145,19 +145,19 @@ it("uses the configured model's actual tool calls and writes only the latest app
     expect(responseState(await request()).execution).toBeUndefined();
 
     callTools = true;
-    const storageRevision = getRecord()!.revision;
+    const storageRevision = (await getRecord())!.revision;
     const [first, retry] = await Promise.all([request(command("execute", v3)), request(command("execute", v3))]);
     expect(first.status).toBe(200);
     expect(first).toEqual(retry);
     const executed = responseState(first);
     expect(executed.execution).toMatchObject({ beforeCreative: "笔记 A · 通勤包开箱", afterCreative: "素材 D · 实际装载", profileName: "stub-tool-model" });
     expect(modelRequests.find(({ id: callId }) => callId === executed.execution?.toolCallId)?.tools).toEqual(["apply_demo_rectification"]);
-    expect(getRecord()?.payload.currentCreative).toBe(executed.execution?.afterCreative);
-    expect(getRecord()?.revision).toBe(storageRevision + 1);
+    expect((await getRecord())?.payload.currentCreative).toBe(executed.execution?.afterCreative);
+    expect((await getRecord())?.revision).toBe(storageRevision + 1);
     expect(await request({ ...command("save", v3), draft })).toMatchObject({ status: 409 });
 
-    metadataStore.close();
-    metadataStore = createMetadataStore(metadataOptions);
+    await metadataStore.close();
+    metadataStore = await createMetadataStore(metadataOptions);
     const requestsBeforeRetry = modelRequests.length;
     expect(await request()).toEqual(first);
     expect(await request(command("execute", v3))).toEqual(first);
@@ -165,13 +165,13 @@ it("uses the configured model's actual tool calls and writes only the latest app
 
     const selectedProfileId = "explicit-follow-up-profile";
     const selection = { user_id: identity.userId, workspace_id: identity.workspaceId, kind: "model-profile" as const };
-    const secret_ref = metadataStore.secrets.put({ ...selection, owner_kind: selection.kind, owner_id: selectedProfileId,
+    const secret_ref = await metadataStore.secrets.put({ ...selection, owner_kind: selection.kind, owner_id: selectedProfileId,
       value: { apiKey: "selected-stub-key" } });
-    metadataStore.configResources.upsert({ ...selection, id: selectedProfileId, name: "Selected profile", secret_ref,
+    await metadataStore.configResources.upsert({ ...selection, id: selectedProfileId, name: "Selected profile", secret_ref,
       payload: { provider: "openai-compatible", modelName: "selected-stub-model", baseUrl: `http://127.0.0.1:${address.port}/v1` },
       default_enabled: false, status: "connected" });
     const foreignProfileId = "foreign-follow-up-profile";
-    metadataStore.configResources.upsert({ ...selection, user_id: otherIdentity.userId, workspace_id: otherIdentity.workspaceId,
+    await metadataStore.configResources.upsert({ ...selection, user_id: otherIdentity.userId, workspace_id: otherIdentity.workspaceId,
       id: foreignProfileId, name: "Foreign profile", payload: {}, default_enabled: true, status: "connected" });
 
     const followUp = { action: "chat", messageId: "first-follow-up", text: "请再改一次素材，解释原因", modelProfileId: selectedProfileId };
@@ -198,7 +198,7 @@ it("uses the configured model's actual tool calls and writes only the latest app
     expect(modelRequests.at(-1)?.input).toContain(followUp.text);
     expect(responseState(further).turns).toHaveLength(2);
     expect(await request()).toEqual(further);
-    expect(getRecord()?.payload.currentCreative).toBe(executed.execution?.afterCreative);
+    expect((await getRecord())?.payload.currentCreative).toBe(executed.execution?.afterCreative);
 
     const firstReply = responseState(replied).turns?.[0];
     expect(firstReply?.userSentAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -214,10 +214,10 @@ it("uses the configured model's actual tool calls and writes only the latest app
     expect(await request(undefined, identity, feedbackPath)).toMatchObject({ body: { data: { feedback: [] } } });
 
     expect(await request(undefined, identity, `/api/v1/sessions/${id}`, "DELETE")).toMatchObject({ status: 200 });
-    expect(getRecord()).toBeUndefined();
+    expect(await getRecord()).toBeUndefined();
   } finally {
     vi.unstubAllEnvs();
-    metadataStore.close();
+    await metadataStore.close();
     modelServer.closeAllConnections();
     await new Promise<void>((resolve) => modelServer.close(() => resolve()));
     rmSync(root, { recursive: true, force: true });

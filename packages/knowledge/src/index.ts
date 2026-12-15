@@ -20,7 +20,6 @@ import type {
   DocumentRecord,
   EmbeddingConfig,
   KnowledgeChunkPolicy,
-  KnowledgeChunkRow,
   KnowledgeRetrievalPolicy,
   KnowledgeService,
   LocalKnowledgeServiceOptions,
@@ -57,7 +56,6 @@ export class LocalKnowledgeService implements KnowledgeService {
     this.embeddingService = options.embeddingService ?? new OpenAICompatibleEmbeddingService();
     this.vectorStore = new LocalSqliteVectorStore(metadataStore);
     this.retriever = new LocalKnowledgeRetriever(this.documentStore, this.vectorStore, this.embeddingService);
-    this.initializeSchema();
   }
 
   /** Store one text document as bounded searchable chunks. */
@@ -70,15 +68,16 @@ export class LocalKnowledgeService implements KnowledgeService {
     file_asset_ref_id?: string;
     mime_type?: string;
   }): Promise<DocumentRecord> {
+    await this.initializeSchema();
     if (!input.content.trim()) {
       throw new Error("KNOWLEDGE_DOCUMENT_EMPTY");
     }
-    const chunks = splitText(input.content, this.resolveChunkPolicy(
+    const chunks = splitText(input.content, await this.resolveChunkPolicy(
       input.user_id,
       input.collection_id,
       input.workspace_id ?? "default"
     ));
-    const documentId = this.documentStore.createDocumentWithChunks({
+    const documentId = await this.documentStore.createDocumentWithChunks({
       user_id: input.user_id,
       collection_id: input.collection_id,
       filename: input.filename,
@@ -86,31 +85,26 @@ export class LocalKnowledgeService implements KnowledgeService {
       ...(input.file_asset_ref_id ? { file_asset_ref_id: input.file_asset_ref_id } : {}),
       ...(input.mime_type ? { mime_type: input.mime_type } : {})
     });
-    const embedding = this.resolveEmbeddingConfig(input.user_id, input.collection_id, input.workspace_id ?? "default");
+    const embedding = await this.resolveEmbeddingConfig(input.user_id, input.collection_id, input.workspace_id ?? "default");
     try {
       if (embedding?.api_key) {
-        await this.indexDocumentChunks({
-          user_id: input.user_id,
-          collection_id: input.collection_id,
-          document_id: documentId,
-          filename: input.filename,
-          chunks,
-          embedding
-        });
+        const rows = await this.documentStore.listChunkRowsForDocument({ user_id: input.user_id, document_id: documentId });
+        await this.indexRows(input.user_id, input.collection_id, rows, embedding);
       }
     } catch (error) {
-      this.vectorStore.clearDocument({ user_id: input.user_id, document_id: documentId });
-      this.documentStore.markDocumentFailed({ user_id: input.user_id, document_id: documentId });
+      await this.vectorStore.clearDocument({ user_id: input.user_id, document_id: documentId });
+      await this.documentStore.markDocumentFailed({ user_id: input.user_id, document_id: documentId });
       throw error;
     }
-    this.documentStore.markDocumentReady({ user_id: input.user_id, document_id: documentId });
+    await this.documentStore.markDocumentReady({ user_id: input.user_id, document_id: documentId });
     return this.documentStore.getDocument({ user_id: input.user_id, document_id: documentId });
   }
 
   /** Retrieve the most relevant local full-text chunks with citations. */
   async retrieve(input: RetrieveKnowledgeInput): Promise<RetrievedChunk[]> {
-    const embedding = this.resolveEmbeddingConfig(input.user_id, input.collection_id, input.workspace_id ?? "default");
-    const policy = this.resolveRetrievalPolicy(input);
+    await this.initializeSchema();
+    const embedding = await this.resolveEmbeddingConfig(input.user_id, input.collection_id, input.workspace_id ?? "default");
+    const policy = await this.resolveRetrievalPolicy(input);
     return await this.retriever.retrieve({
       ...(embedding ? { embedding } : {}),
       input,
@@ -122,21 +116,24 @@ export class LocalKnowledgeService implements KnowledgeService {
    * Hard-delete one document and cascade clear chunks/FTS + embeddings.
    * MVP: hard delete (not soft `deleted` status) so list/search cannot resurface it.
    */
-  deleteDocument(input: {
+  async deleteDocument(input: {
     user_id: string;
     collection_id: string;
     document_id: string;
-  }): { deleted: boolean; id: string } {
-    const document = this.documentStore.getDocument({
-      user_id: input.user_id,
-      document_id: input.document_id
+  }): Promise<{ deleted: boolean; id: string }> {
+    await this.initializeSchema();
+    return this.metadataStore.db.transaction(async () => {
+      const document = await this.documentStore.getDocument({
+        user_id: input.user_id,
+        document_id: input.document_id
+      });
+      if (document.collection_id !== input.collection_id) {
+        throw new Error(`KNOWLEDGE_DOCUMENT_NOT_FOUND:${input.document_id}`);
+      }
+      await this.vectorStore.clearDocument({ user_id: input.user_id, document_id: input.document_id });
+      await this.documentStore.deleteDocument({ user_id: input.user_id, document_id: input.document_id });
+      return { deleted: true, id: input.document_id };
     });
-    if (document.collection_id !== input.collection_id) {
-      throw new Error(`KNOWLEDGE_DOCUMENT_NOT_FOUND:${input.document_id}`);
-    }
-    this.vectorStore.clearDocument({ user_id: input.user_id, document_id: input.document_id });
-    this.documentStore.deleteDocument({ user_id: input.user_id, document_id: input.document_id });
-    return { deleted: true, id: input.document_id };
   }
 
   /**
@@ -149,33 +146,34 @@ export class LocalKnowledgeService implements KnowledgeService {
     collection_id: string;
     document_id: string;
   }): Promise<DocumentRecord> {
-    const document = this.documentStore.getDocument({
+    await this.initializeSchema();
+    const document = await this.documentStore.getDocument({
       user_id: input.user_id,
       document_id: input.document_id
     });
     if (document.collection_id !== input.collection_id) {
       throw new Error(`KNOWLEDGE_DOCUMENT_NOT_FOUND:${input.document_id}`);
     }
-    const embedding = this.resolveEmbeddingConfig(
+    const embedding = await this.resolveEmbeddingConfig(
       input.user_id,
       input.collection_id,
       input.workspace_id ?? "default"
     );
-    this.vectorStore.clearDocument({ user_id: input.user_id, document_id: input.document_id });
+    await this.vectorStore.clearDocument({ user_id: input.user_id, document_id: input.document_id });
     try {
       if (embedding?.api_key) {
-        const rows = this.documentStore.listChunkRowsForDocument({
+        const rows = await this.documentStore.listChunkRowsForDocument({
           user_id: input.user_id,
           document_id: input.document_id
         });
         await this.indexRows(input.user_id, input.collection_id, rows, embedding);
       }
     } catch (error) {
-      this.vectorStore.clearDocument({ user_id: input.user_id, document_id: input.document_id });
-      this.documentStore.markDocumentFailed({ user_id: input.user_id, document_id: input.document_id });
+      await this.vectorStore.clearDocument({ user_id: input.user_id, document_id: input.document_id });
+      await this.documentStore.markDocumentFailed({ user_id: input.user_id, document_id: input.document_id });
       throw error;
     }
-    this.documentStore.markDocumentReady({ user_id: input.user_id, document_id: input.document_id });
+    await this.documentStore.markDocumentReady({ user_id: input.user_id, document_id: input.document_id });
     return this.documentStore.getDocument({ user_id: input.user_id, document_id: input.document_id });
   }
 
@@ -185,23 +183,24 @@ export class LocalKnowledgeService implements KnowledgeService {
     workspace_id?: string;
     collection_id: string;
   }): Promise<{ chunks: number; mode: string }> {
-    const embedding = this.resolveEmbeddingConfig(input.user_id, input.collection_id, input.workspace_id ?? "default");
-    this.vectorStore.clearCollection({ user_id: input.user_id, collection_id: input.collection_id });
+    await this.initializeSchema();
+    const embedding = await this.resolveEmbeddingConfig(input.user_id, input.collection_id, input.workspace_id ?? "default");
+    await this.vectorStore.clearCollection({ user_id: input.user_id, collection_id: input.collection_id });
     if (!embedding?.api_key) {
       // FTS-only mode still clears failed→ready so prior vector failures are not stuck forever.
-      this.documentStore.markDocumentsReady({
+      await this.documentStore.markDocumentsReady({
         user_id: input.user_id,
         collection_id: input.collection_id
       });
       return { chunks: 0, mode: "fts" };
     }
     try {
-      const rows = this.documentStore.listChunkRows({
+      const rows = await this.documentStore.listChunkRows({
         user_id: input.user_id,
         collection_id: input.collection_id
       });
       await this.indexRows(input.user_id, input.collection_id, rows, embedding);
-      this.documentStore.markDocumentsReady({
+      await this.documentStore.markDocumentsReady({
         user_id: input.user_id,
         collection_id: input.collection_id
       });
@@ -209,11 +208,11 @@ export class LocalKnowledgeService implements KnowledgeService {
     } catch (error) {
       // Align with reindexDocument: drop partial upserts and mark the collection failed so
       // status matches vector state and per-document retry remains available.
-      this.vectorStore.clearCollection({
+      await this.vectorStore.clearCollection({
         user_id: input.user_id,
         collection_id: input.collection_id
       });
-      this.documentStore.markDocumentsFailed({
+      await this.documentStore.markDocumentsFailed({
         user_id: input.user_id,
         collection_id: input.collection_id
       });
@@ -221,8 +220,8 @@ export class LocalKnowledgeService implements KnowledgeService {
     }
   }
 
-  private resolveEmbeddingConfig(userId: string, collectionId: string, workspaceId: string): EmbeddingConfig | undefined {
-    const resource = this.metadataStore.configResources.find({
+  private async resolveEmbeddingConfig(userId: string, collectionId: string, workspaceId: string): Promise<EmbeddingConfig | undefined> {
+    const resource = await this.metadataStore.configResources.find({
       id: collectionId,
       workspace_id: workspaceId,
       user_id: userId,
@@ -230,7 +229,7 @@ export class LocalKnowledgeService implements KnowledgeService {
     });
     const payload = resource?.payload ?? {};
     const secret = resource?.secret_ref
-      ? this.metadataStore.secrets.get({ ref: resource.secret_ref, workspace_id: workspaceId, user_id: userId })
+      ? await this.metadataStore.secrets.get({ ref: resource.secret_ref, workspace_id: workspaceId, user_id: userId })
       : {};
     const fallback = this.options.embedding;
     const apiKey = optionalString(secret.apiKey) ?? optionalString(secret.api_key) ?? fallback?.api_key;
@@ -243,8 +242,8 @@ export class LocalKnowledgeService implements KnowledgeService {
     return { ...(apiKey ? { api_key: apiKey } : {}), base_url: baseUrl, model, provider };
   }
 
-  private resolveRetrievalPolicy(input: RetrieveKnowledgeInput): KnowledgeRetrievalPolicy {
-    const resource = this.metadataStore.configResources.find({
+  private async resolveRetrievalPolicy(input: RetrieveKnowledgeInput): Promise<KnowledgeRetrievalPolicy> {
+    const resource = await this.metadataStore.configResources.find({
       id: input.collection_id,
       workspace_id: input.workspace_id ?? "default",
       user_id: input.user_id,
@@ -259,8 +258,8 @@ export class LocalKnowledgeService implements KnowledgeService {
     };
   }
 
-  private resolveChunkPolicy(userId: string, collectionId: string, workspaceId: string): KnowledgeChunkPolicy {
-    const resource = this.metadataStore.configResources.find({
+  private async resolveChunkPolicy(userId: string, collectionId: string, workspaceId: string): Promise<KnowledgeChunkPolicy> {
+    const resource = await this.metadataStore.configResources.find({
       id: collectionId,
       workspace_id: workspaceId,
       user_id: userId,
@@ -273,27 +272,6 @@ export class LocalKnowledgeService implements KnowledgeService {
       chunkOverlap: Math.max(0, Math.min(chunkOverlap ?? 200, 1000)),
       chunkSize: Math.max(200, Math.min(chunkSize ?? 1600, 8000))
     };
-  }
-
-  private async indexDocumentChunks(input: {
-    user_id: string;
-    collection_id: string;
-    document_id: string;
-    filename: string;
-    chunks: string[];
-    embedding: EmbeddingConfig;
-  }): Promise<void> {
-    const rows: KnowledgeChunkRow[] = input.chunks.map((content, index) => ({
-      id: this.documentStore.findChunkId({
-        user_id: input.user_id,
-        document_id: input.document_id,
-        index
-      }),
-      document_id: input.document_id,
-      filename: input.filename,
-      content
-    }));
-    await this.indexRows(input.user_id, input.collection_id, rows, input.embedding);
   }
 
   private async indexRows(
@@ -318,27 +296,24 @@ export class LocalKnowledgeService implements KnowledgeService {
           vector
         };
       });
-      this.vectorStore.upsertRows({ user_id: userId, collection_id: collectionId, rows: vectorRows });
+      await this.vectorStore.upsertRows({ user_id: userId, collection_id: collectionId, rows: vectorRows });
     }
   }
 
-  private findChunkId(userId: string, documentId: string, index: number): string {
-    return this.documentStore.findChunkId({ user_id: userId, document_id: documentId, index });
-  }
-
   /** List documents in one knowledge collection. */
-  listDocuments(input: { user_id: string; collection_id: string }): DocumentRecord[] {
+  async listDocuments(input: { user_id: string; collection_id: string }): Promise<DocumentRecord[]> {
+    await this.initializeSchema();
     return this.documentStore.listDocuments(input);
   }
 
-  private getDocument(input: { user_id: string; document_id: string }): DocumentRecord {
-    return this.documentStore.getDocument(input);
-  }
+  private schema?: Promise<void>;
 
-  private initializeSchema(): void {
-    this.documentStore.initializeSchema();
-    this.documentStore.ensureDocumentFileAssetRefColumn();
-    this.vectorStore.initializeSchema();
+  initializeSchema(): Promise<void> {
+    return this.schema ??= this.metadataStore.db.transaction(async () => {
+      await this.documentStore.initializeSchema();
+      await this.documentStore.ensureDocumentFileAssetRefColumn();
+      await this.vectorStore.initializeSchema();
+    });
   }
 }
 

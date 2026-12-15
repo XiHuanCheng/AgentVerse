@@ -35,7 +35,7 @@ process.env.EMBEDDING_API_KEY = "";
 process.env.MASTRA_STORAGE_PATH = join(root, "mastra.sqlite");
 process.env.STORAGE_ROOT_DIR = root;
 
-const metadataStore = createMetadataStore({
+const metadataStore = await createMetadataStore({
   database_path: join(root, "metadata.sqlite"),
   secret_master_key: "config-smoke-master-key"
 });
@@ -307,8 +307,8 @@ try {
 
   const conversationSessionId = "conversation-api-session";
   const conversationRunId = "conversation-api-run";
-  metadataStore.sessions.create({ user_id: userId, id: conversationSessionId, title: "conversation API" });
-  metadataStore.runs.create({
+  await metadataStore.sessions.create({ user_id: userId, id: conversationSessionId, title: "conversation API" });
+  await metadataStore.runs.create({
     user_id: userId,
     id: conversationRunId,
     session_id: conversationSessionId,
@@ -316,7 +316,7 @@ try {
     user_input: "inspect orders",
     status: "completed"
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: conversationSessionId,
     run_id: conversationRunId,
@@ -327,7 +327,7 @@ try {
     content_text: "inspect orders",
     content: { text: "inspect orders" }
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: conversationSessionId,
     run_id: conversationRunId,
@@ -338,7 +338,7 @@ try {
     content_text: "orders has 2 columns",
     content: { text: "orders has 2 columns" }
   });
-  metadataStore.conversationSummaries.create({
+  await metadataStore.conversationSummaries.create({
     user_id: userId,
     session_id: conversationSessionId,
     id: `summary:${conversationSessionId}:1-1`,
@@ -348,19 +348,19 @@ try {
     summary_text: "User asked to inspect orders."
   });
   const conversationWriter = new RunEventWriter(metadataStore.runEvents);
-  conversationWriter.write({
+  await conversationWriter.write({
     user_id: userId,
     run_id: conversationRunId,
     session_id: conversationSessionId,
     event: { type: "TOOL_CALL_START", toolCallId: "call_schema", toolCallName: "inspect_schema" }
   });
-  conversationWriter.write({
+  await conversationWriter.write({
     user_id: userId,
     run_id: conversationRunId,
     session_id: conversationSessionId,
     event: { type: "TOOL_CALL_END", toolCallId: "call_schema", toolCallName: "inspect_schema" }
   });
-  conversationWriter.write({
+  await conversationWriter.write({
     user_id: userId,
     run_id: conversationRunId,
     session_id: conversationSessionId,
@@ -424,14 +424,14 @@ try {
 
   // R-018: pending HITL without TOOL_CALL_START still synthesizes toolCalls + checkpoint.
   const hitlOnlyRunId = "conversation-hitl-only-run";
-  metadataStore.runs.create({
+  await metadataStore.runs.create({
     user_id: userId,
     id: hitlOnlyRunId,
     session_id: conversationSessionId,
     user_input: "ask the user",
     status: "suspended"
   });
-  metadataStore.interactions.request({
+  await metadataStore.interactions.request({
     id: "interaction-hitl-only",
     user_id: userId,
     session_id: conversationSessionId,
@@ -460,7 +460,7 @@ try {
   assert.equal(synthesizedHitl.toolName, "ask_user");
   assert.equal(synthesizedHitl.status, "pending");
   assert.equal(synthesizedHitl.awaitingInteraction, true);
-  const hitlCheckpoint = hitlConversation.body.data.checkpoints.find(
+  const hitlCheckpoint = await hitlConversation.body.data.checkpoints.find(
     (checkpoint) => checkpoint.runId === hitlOnlyRunId
   );
   assert.ok(hitlCheckpoint, "Expected checkpoint for HITL-only run");
@@ -469,14 +469,14 @@ try {
   const branchBaseRunId = "conversation-branch-base-run";
   const branchOriginalRunId = "conversation-branch-original-run";
   const branchPendingRunId = "conversation-branch-pending-run";
-  metadataStore.runs.create({
+  await metadataStore.runs.create({
     user_id: userId,
     id: branchBaseRunId,
     session_id: conversationSessionId,
     user_input: "summarize orders",
     status: "completed"
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: conversationSessionId,
     run_id: branchBaseRunId,
@@ -487,7 +487,7 @@ try {
     content_text: "summarize orders",
     content: { text: "summarize orders" }
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: conversationSessionId,
     run_id: branchBaseRunId,
@@ -498,14 +498,14 @@ try {
     content_text: "orders summary",
     content: { text: "orders summary" }
   });
-  metadataStore.runs.create({
+  await metadataStore.runs.create({
     user_id: userId,
     id: branchOriginalRunId,
     session_id: conversationSessionId,
     user_input: "make a chart",
     status: "completed"
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: conversationSessionId,
     run_id: branchOriginalRunId,
@@ -516,7 +516,7 @@ try {
     content_text: "make a chart",
     content: { text: "make a chart" }
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: conversationSessionId,
     run_id: branchOriginalRunId,
@@ -527,7 +527,7 @@ try {
     content_text: "original chart answer",
     content: { text: "original chart answer" }
   });
-  metadataStore.runs.create({
+  await metadataStore.runs.create({
     user_id: userId,
     id: branchPendingRunId,
     session_id: conversationSessionId,
@@ -555,7 +555,7 @@ try {
   const branchSessionId = createdBranch.body.data.session.id;
 
   const branchRunId = "conversation-branch-child-run";
-  metadataStore.runs.create({
+  await metadataStore.runs.create({
     user_id: userId,
     id: branchRunId,
     session_id: branchSessionId,
@@ -563,7 +563,7 @@ try {
     user_input: "make a table instead",
     status: "completed"
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: branchSessionId,
     run_id: branchRunId,
@@ -574,7 +574,7 @@ try {
     content_text: "make a table instead",
     content: { text: "make a table instead" }
   });
-  metadataStore.conversationMessages.append({
+  await metadataStore.conversationMessages.append({
     user_id: userId,
     session_id: branchSessionId,
     run_id: branchRunId,
@@ -872,7 +872,7 @@ try {
 
   // Light upload → promote → list(scope=workspace) path for workspace assets.
   const workspaceSessionId = "config-smoke-workspace-promote";
-  metadataStore.sessions.create({
+  await metadataStore.sessions.create({
     user_id: userId,
     id: workspaceSessionId,
     title: "config smoke workspace promote"
@@ -1077,7 +1077,7 @@ try {
   assert.equal(modelProbeRequest.authorization, "Bearer smoke-model-key");
   assert.equal(modelProbeRequest.body.model, "smoke-model");
   assert.equal(modelProbeRequest.body.messages.some((message) => message.role === "system"), true);
-  const resolvedModelRun = resolveRunConfig({
+  const resolvedModelRun = await resolveRunConfig({
     defaultDatasourceId: "dtc-growth-demo",
     metadataStore,
     runInput: {
@@ -1110,7 +1110,7 @@ try {
   assert.equal(resolvedModelRun.modelContextProfile?.outputReserve, 4096);
   assert.equal(resolvedModelRun.reasoningModel, true);
   assert.equal(resolvedModelRun.runTimeoutMs, 5000);
-  const skillBoundRun = resolveRunConfig({
+  const skillBoundRun = await resolveRunConfig({
     defaultDatasourceId: "dtc-growth-demo",
     metadataStore,
     runInput: {
@@ -1143,19 +1143,19 @@ try {
   assert.deepEqual(skillBoundRun.mcpRuntime.toolNames, ["echo"]);
   assert.equal(skillBoundRun.mcpRuntime.servers[0]?.timeoutMs, 5000);
   assert.deepEqual(skillBoundRun.mcpRuntime.servers[0]?.toolAllowlist, ["echo"]);
-  const currentMetricsDocsResource = metadataStore.configResources.get({
+  const currentMetricsDocsResource = await metadataStore.configResources.get({
     id: "metrics-docs",
     workspace_id: workspaceId,
     user_id: userId,
     kind: "knowledge-base"
   });
-  const currentMcpResource = metadataStore.configResources.get({
+  const currentMcpResource = await metadataStore.configResources.get({
     id: "smoke-mcp",
     workspace_id: workspaceId,
     user_id: userId,
     kind: "mcp-server"
   });
-  const currentModelProfileResource = metadataStore.configResources.get({
+  const currentModelProfileResource = await metadataStore.configResources.get({
     id: "smoke-openai-compatible",
     workspace_id: workspaceId,
     user_id: userId,
@@ -1174,7 +1174,7 @@ try {
     skillBoundRun.effectiveRunConfig.resourceRevisions["model-profile:smoke-openai-compatible"],
     currentModelProfileResource.revision
   );
-  const explicitResourceRun = resolveRunConfig({
+  const explicitResourceRun = await resolveRunConfig({
     defaultDatasourceId: "dtc-growth-demo",
     metadataStore,
     runInput: {
@@ -1243,7 +1243,7 @@ try {
   const failedModelProfile = await requestJson("/api/v1/model-profiles/smoke-bad-model");
   assert.equal(failedModelProfile.body.data.connectionStatus, "failed");
 
-  const effective = resolveEffectiveRunConfig({
+  const effective = await resolveEffectiveRunConfig({
     threadId: "effective-session",
     runId: "effective-run",
     parentRunId: undefined,
@@ -1283,8 +1283,8 @@ try {
   const defaults = await requestJson("/api/v1/run-defaults");
   assert.equal(defaults.body.data.enabledKnowledgeIds.includes("metrics-docs"), false);
 
-  metadataStore.sessions.create({ user_id: userId, id: "session-smoke", title: "config smoke" });
-  metadataStore.runs.create({
+  await metadataStore.sessions.create({ user_id: userId, id: "session-smoke", title: "config smoke" });
+  await metadataStore.runs.create({
     user_id: userId,
     id: "run-smoke",
     session_id: "session-smoke",
@@ -1292,7 +1292,7 @@ try {
     user_input: "config smoke",
     status: "completed"
   });
-  metadataStore.contextPackageSnapshots.create({
+  await metadataStore.contextPackageSnapshots.create({
     user_id: userId,
     session_id: "session-smoke",
     run_id: "run-smoke",
@@ -1300,7 +1300,7 @@ try {
     revision: 0,
     payload: {}
   });
-  metadataStore.protocolStates.compareAndSetWithEvents({
+  await metadataStore.protocolStates.compareAndSetWithEvents({
     user_id: userId,
     run_id: "run-smoke",
     segment_id: "segment-smoke",
@@ -1325,11 +1325,11 @@ try {
     segmentId: "segment-smoke",
     revision: 0
   }]);
-  assert.equal(metadataStore.protocolStates.pendingEvents({
+  assert.equal((await metadataStore.protocolStates.pendingEvents({
     user_id: userId,
     run_id: "run-smoke"
-  }).length, 1);
-  const artifact = metadataStore.artifacts.create({
+  })).length, 1);
+  const artifact = await metadataStore.artifacts.create({
     id: "artifact-smoke",
     user_id: userId,
     session_id: "session-smoke",
@@ -1350,12 +1350,12 @@ try {
     deleted: true,
     deletedSessionIds: ["session-smoke"]
   });
-  assert.equal(metadataStore.protocolStates.find({
+  assert.equal(await metadataStore.protocolStates.find({
     user_id: userId,
     run_id: "run-smoke",
     segment_id: "segment-smoke"
   }), undefined);
-  assert.deepEqual(metadataStore.protocolStates.pendingEvents({
+  assert.deepEqual(await metadataStore.protocolStates.pendingEvents({
     user_id: userId,
     run_id: "run-smoke"
   }), []);
@@ -1364,7 +1364,7 @@ try {
   assert.equal(builtinDelete.response.status, 200);
   assert.equal(builtinDelete.body.data.deleted, true);
 
-  metadataStore.sqlAuditLogs.create({
+  await metadataStore.sqlAuditLogs.create({
     user_id: userId,
     id: "audit-before-delete",
     datasource_id: "local-sqlite",
@@ -1375,7 +1375,7 @@ try {
   assert.equal(deletedDatasource.body.data.deleted, true);
   const datasourceList = await requestJson("/api/v1/datasources");
   assert.equal(datasourceList.body.data.some((item) => item.id === "local-sqlite"), false);
-  assert.throws(() => metadataStore.secrets.get({
+  await assert.rejects(async () => await metadataStore.secrets.get({
     ref: createdDatasource.body.data.secretRef,
     workspace_id: workspaceId,
     user_id: userId

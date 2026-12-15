@@ -34,7 +34,7 @@ type DemoCommand = z.infer<typeof commandSchema>;
 type Draft = z.infer<typeof draftSchema>;
 type Scope = { userId: string; workspaceId: string; sessionId: string };
 type DemoModel = { model: unknown; model_name: string };
-type Transaction = <T>(operation: () => T) => T;
+type Transaction = <T>(operation: () => T | Promise<T>) => T | Promise<T>;
 
 type Inspection = {
   toolCallId: string;
@@ -121,8 +121,8 @@ function publicState({
   };
 }
 
-function readDemo(metadata: MetadataStore, scope: Scope) {
-  const resource = metadata.configResources.find(resourceKey(scope));
+async function readDemo(metadata: MetadataStore, scope: Scope) {
+  const resource = await metadata.configResources.find(resourceKey(scope));
   if (!resource) return;
   const state = resource.payload as StoredDemo;
   return {
@@ -134,14 +134,14 @@ function readDemo(metadata: MetadataStore, scope: Scope) {
   };
 }
 
-export function getShopReviewDemo(metadata: MetadataStore, scope: Scope): PublicDemo | null {
-  const demo = readDemo(metadata, scope);
+export async function getShopReviewDemo(metadata: MetadataStore, scope: Scope): Promise<PublicDemo | null> {
+  const demo = await readDemo(metadata, scope);
   return demo ? publicState(demo.state) : null;
 }
 
-export function isShopReviewDemoReply(metadata: MetadataStore, scope: Scope, id: string): boolean {
+export async function isShopReviewDemoReply(metadata: MetadataStore, scope: Scope, id: string): Promise<boolean> {
   if (!id.startsWith("xhs-demo:")) return false;
-  const state = readDemo(metadata, scope)?.state;
+  const state = (await readDemo(metadata, scope))?.state;
   if (!state) return false;
   return id === replyIds.inspection(state.report.id)
     || Boolean(state.execution && id === replyIds.execution(state.report.id))
@@ -271,7 +271,7 @@ async function runModelTool<T>(input: {
   name: "inspect_demo_shop" | "apply_demo_rectification";
   description: string;
   message: string;
-  execute: (toolCallId: string) => T;
+  execute: (toolCallId: string) => T | Promise<T>;
 }): Promise<T> {
   let invocation: { result: T } | undefined;
   let operationError: unknown;
@@ -284,7 +284,7 @@ async function runModelTool<T>(input: {
         try {
           const toolCallId = context.agent?.toolCallId;
           if (!toolCallId) throw new Error("DEMO_TOOL_CALL_ID_REQUIRED");
-          const result = input.execute(toolCallId);
+          const result = await input.execute(toolCallId);
           invocation = { result };
           return result;
         } catch (error) {
@@ -316,38 +316,38 @@ export async function advanceShopReviewDemo(input: {
   metadata: MetadataStore;
   scope: Scope;
   command: DemoCommand;
-  resolveModel: (profileId?: string) => DemoModel;
+  resolveModel: (profileId?: string) => DemoModel | Promise<DemoModel>;
   transaction: Transaction;
 }): Promise<PublicDemo> {
   const { metadata, scope, command, transaction, resolveModel } = input;
   const key = resourceKey(scope);
   const sessionKey = { user_id: scope.userId, session_id: scope.sessionId };
-  const current = () => readDemo(metadata, scope);
-  const save = (state: StoredDemo, resourceRevision?: number) => {
-    metadata.configResources.upsert({ ...key, name: `${STORE_NAME} · 店铺复盘（模拟）`, payload: state,
+  const current = async () => await readDemo(metadata, scope);
+  const save = async (state: StoredDemo, resourceRevision?: number) => {
+    await metadata.configResources.upsert({ ...key, name: `${STORE_NAME} · 店铺复盘（模拟）`, payload: state,
       ...(resourceRevision === undefined ? {} : { expected_revision: resourceRevision }) });
-    metadata.sessions.touchLastMessage(sessionKey);
+    await metadata.sessions.touchLastMessage(sessionKey);
     return state;
   };
 
   if (command.action === "start") {
-    const started = current();
+    const started = await current();
     if (started) return publicState(started.state);
     const promptSentAt = new Date().toISOString();
-    const model = resolveModel(command.modelProfileId);
+    const model = await resolveModel(command.modelProfileId);
     const read = await runModelTool({ model, name: "inspect_demo_shop",
       description: "读取此会话的模拟店铺逐日数据，计算供复盘使用的异常证据。",
       message: command.prompt,
       execute: (toolCallId) => inspectDemoShop(toolCallId, model.model_name)
     });
     const draft = await draftDemoReport(model, command.prompt, read.analysis);
-    return transaction(() => {
-      const existing = current();
+    return transaction(async () => {
+      const existing = await current();
       if (existing) return publicState(existing.state);
-      if (!metadata.sessions.find(sessionKey)) {
-        metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title: `${STORE_NAME} · 店铺复盘（模拟）`, title_source: "fallback" });
+      if (!await metadata.sessions.find(sessionKey)) {
+        await metadata.sessions.create({ id: scope.sessionId, user_id: scope.userId, title: `${STORE_NAME} · 店铺复盘（模拟）`, title_source: "fallback" });
       }
-      return publicState(save({
+      return publicState(await save({
         ...read, prompt: command.prompt, promptSentAt, draft, currentCreative: INITIAL_CREATIVE,
         inspection: { ...read.inspection, repliedAt: new Date().toISOString() },
         report: {
@@ -364,27 +364,27 @@ export async function advanceShopReviewDemo(input: {
       if (turn && turn.user !== command.text) throw new ShopReviewDemoError("这条消息已存在，请重新发送。", 409);
       return turn;
     };
-    const snapshot = current();
+    const snapshot = await current();
     if (!snapshot) throw new ShopReviewDemoError("请先发送店铺诊断问题并生成报告。", 409);
     if (findTurn(snapshot.state)) return publicState(snapshot.state);
     const userSentAt = new Date().toISOString();
-    const model = resolveModel(command.modelProfileId);
+    const model = await resolveModel(command.modelProfileId);
     const assistant = await answerDemoQuestion(model, command.text, snapshot.state);
-    return transaction(() => {
-      const latest = current();
+    return transaction(async () => {
+      const latest = await current();
       if (latest && findTurn(latest.state)) return publicState(latest.state);
       if (!latest || latest.resourceRevision !== snapshot.resourceRevision || latest.state.report.id !== snapshot.state.report.id) {
         throw new ShopReviewDemoError("复盘报告或对话已更新，请核对后重新发送。", 409);
       }
-      return publicState(save({ ...latest.state, turns: [...(latest.state.turns ?? []), {
+      return publicState(await save({ ...latest.state, turns: [...(latest.state.turns ?? []), {
         id: command.messageId, user: command.text, assistant, profileName: model.model_name,
         userSentAt, assistantRepliedAt: new Date().toISOString(),
       }] }, latest.resourceRevision));
     });
   }
 
-  const versioned = () => {
-    const record = current();
+  const versioned = async () => {
+    const record = await current();
     if (!record || command.reportId !== record.state.report.id || command.revision !== record.state.report.revision) {
       throw new ShopReviewDemoError("复盘报告已变更，请刷新后核对最新版本。", 409);
     }
@@ -392,54 +392,54 @@ export async function advanceShopReviewDemo(input: {
   };
 
   if (command.action === "save") {
-    return transaction(() => {
-      const { state, resourceRevision } = versioned();
+    return transaction(async () => {
+      const { state, resourceRevision } = await versioned();
       if (state.execution) throw new ShopReviewDemoError("本次整改已执行，报告已锁定。", 409);
       const { draft } = command;
       if (draft.diagnosis === state.draft.diagnosis && draft.action === state.draft.action
         && draft.replacementCreative === state.draft.replacementCreative) return publicState(state);
       const { approvedRevision: _oldApproval, approvedAt: _oldApprovalTime, approvedBy: _oldApprover, ...editable } = state;
       const revision = state.report.revision + 1;
-      return publicState(save({ ...editable, draft,
+      return publicState(await save({ ...editable, draft,
         report: { ...state.report, revision, html: reportHtml(state.analysis, state.sources, draft, revision) }
       }, resourceRevision));
     });
   }
 
   if (command.action === "confirm") {
-    return transaction(() => {
-      const { state, resourceRevision } = versioned();
+    return transaction(async () => {
+      const { state, resourceRevision } = await versioned();
       return publicState(state.approvedRevision === command.revision
         ? state
-        : save({ ...state, approvedRevision: command.revision, approvedAt: new Date().toISOString(),
-          approvedBy: metadata.users.getById({ user_id: scope.userId }).display_name?.trim() || scope.userId
+        : await save({ ...state, approvedRevision: command.revision, approvedAt: new Date().toISOString(),
+          approvedBy: (await metadata.users.getById({ user_id: scope.userId })).display_name?.trim() || scope.userId
         }, resourceRevision));
     });
   }
 
-  const checked = () => {
-    const record = versioned();
+  const checked = async () => {
+    const record = await versioned();
     if (record.state.approvedRevision !== command.revision) {
       throw new ShopReviewDemoError("请先确认当前版本的复盘报告。", 409);
     }
     return record;
   };
-  const { state } = checked();
+  const { state } = await checked();
   if (state.execution) return publicState(state);
-  const model = resolveModel(command.modelProfileId);
+  const model = await resolveModel(command.modelProfileId);
   await runModelTool({ model, name: "apply_demo_rectification",
     description: "按已确认报告的当前版本更新模拟投流计划，并读取保存后的素材。",
     message: "用户已明确确认此会话的当前报告版本并要求执行模拟整改。请调用工具使用已确认的方案。",
-    execute: (toolCallId) => transaction(() => {
-      const { state: latest, resourceRevision } = checked();
+    execute: (toolCallId) => transaction(async () => {
+      const { state: latest, resourceRevision } = await checked();
       if (latest.execution) return latest.execution;
       const execution = { toolCallId, profileName: model.model_name, beforeCreative: latest.currentCreative,
         afterCreative: latest.draft.replacementCreative, executedAt: new Date().toISOString() };
-      save({ ...latest, currentCreative: latest.draft.replacementCreative, execution }, resourceRevision);
-      const readback = current()?.state;
+      await save({ ...latest, currentCreative: latest.draft.replacementCreative, execution }, resourceRevision);
+      const readback = (await current())?.state;
       if (!readback?.execution || readback.currentCreative !== execution.afterCreative) throw new Error("DEMO_READBACK_MISMATCH");
       return readback.execution;
     })
   });
-  return publicState(checked().state);
+  return publicState((await checked()).state);
 }

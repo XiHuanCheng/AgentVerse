@@ -22,13 +22,13 @@ export class MastraProviderPromptGuardProcessor implements Processor<"provider-p
     this.tokenCounter = options.tokenCounter ?? new PromptTokenCounter();
   }
 
-  processLLMRequest(args: ProcessLLMRequestArgs): ProcessLLMRequestResult {
+  async processLLMRequest(args: ProcessLLMRequestArgs): Promise<ProcessLLMRequestResult> {
     const profile = this.profileRegistry.resolve(this.options.modelName);
     const promptTokens = this.tokenCounter.countProviderPrompt(args.prompt, this.options.modelName);
     const inputBudget = Math.max(profile.contextWindow - profile.outputReserve - profile.safetyMargin, 0);
     const remainingTokens = inputBudget - promptTokens;
     const unavailableToolReferences = findUnavailableToolReferences(args.prompt);
-    this.options.eventSink.emitContextEvent("context.prompt-verified", {
+    await this.options.eventSink.emitContextEvent("context.prompt-verified", {
       step_number: args.stepNumber,
       model_profile_id: profile.id,
       prompt_tokens: promptTokens,

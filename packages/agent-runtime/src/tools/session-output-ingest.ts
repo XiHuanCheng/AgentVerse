@@ -99,7 +99,7 @@ const ingestSessionFilePath = async (input: {
       ...(input.toolCallId ? { tool_call_id: input.toolCallId } : {})
     });
     if (result) {
-      input.emitter.emit(createArtifactEvent(result.artifact));
+      await input.emitter.emit(createArtifactEvent(result.artifact));
     }
   } catch (error) {
     console.warn("[data-foundry] session_output_ingest_failed", error);

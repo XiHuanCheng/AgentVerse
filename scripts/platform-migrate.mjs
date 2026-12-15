@@ -6,7 +6,7 @@ import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { Client } from "pg";
-import { createMetadataStore, installPostgres, schemaName } from "@datafoundry/metadata";
+import { openSqliteSnapshot, installPostgres, schemaName } from "@datafoundry/metadata";
 
 const digest = () => createHash("sha256");
 async function sha(file) {
@@ -137,7 +137,7 @@ export async function migrate({ source, target, schema, mount, url, verify = fal
   const path = join(target, "metadata", "workbench.sqlite");
   const db = verify
     ? new DatabaseSync(path, { readOnly: true })
-    : createMetadataStore({ database_path: path }).db;
+    : openSqliteSnapshot(path);
   const pg = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
   pg.setTypeParser(20, Number);
   try {

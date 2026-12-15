@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { replayPendingProtocolEvents } from "./protocol-event-recovery.js";
 
 describe("replayPendingProtocolEvents", () => {
-  it("acknowledges a journal event only after delivery succeeds", () => {
+  it("acknowledges a journal event only after delivery succeeds", async () => {
     const event = {
       eventId: "event-1",
       type: "protocol.state.updated",
@@ -16,7 +16,7 @@ describe("replayPendingProtocolEvents", () => {
     const delivered: unknown[] = [];
     const acknowledged: unknown[] = [];
 
-    replayPendingProtocolEvents({
+    await replayPendingProtocolEvents({
       runId: "run-1",
       stateStore: {
         pendingEvents: () => [event],

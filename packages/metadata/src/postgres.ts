@@ -1,10 +1,8 @@
-import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
-import type { SQLOutputValue, SQLInputValue } from "node:sqlite";
+import { Pool, types } from "pg";
+import type { SQLInputValue } from "node:sqlite";
+import { MetadataDatabase, type Connection, type Driver, type SqlRow } from "./database.js";
 import { MetadataStore } from "./index.js";
-import { schemaName } from "./postgres-schema.js";
-
-type Row = Record<string, SQLOutputValue>;
-type Reply = { rows: Row[]; changes: number; error?: string; code?: string };
+import { installPostgres, schemaName } from "./postgres-schema.js";
 
 // Only repository-owned statement templates enter this adapter, never user SQL.
 function statement(template: string) {
@@ -21,93 +19,75 @@ function statement(template: string) {
     (_match, col, path) => "(" + col + "::jsonb #>> '{" + path.replaceAll(".", ",") + "}')"
   );
 }
-function checked(reply: Reply) {
-  if (reply.error) throw Object.assign(new Error(reply.error), { code: reply.code });
-  return reply;
-}
-
-// Keep one transaction-bound pg client in an I/O thread. New async reads use
-// messages directly. The bounded synchronous bridge is for existing SQLite-style
-// repository calls only and never retries an ambiguous commit.
-class PostgresConnection {
+class PostgresDriver implements Driver {
   readonly dialect = "postgres";
-  private readonly worker = new Worker(new URL("./postgres-worker.js", import.meta.url), { execArgv: [] });
-  private closed = false;
-
-  constructor() {
-    this.worker.on("error", () => {
-      this.closed = true;
-    });
-    this.worker.unref();
-  }
-  async request(message: object) {
-    if (this.closed) throw new Error("Metadata connection closed");
-    const { port1, port2 } = new MessageChannel();
-    const reply = await new Promise<Reply>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.terminate();
-        port1.close();
-        reject(new Error("Metadata request timed out"));
-      }, 25000);
-      port1.once("message", (data) => {
-        clearTimeout(timeout);
-        port1.close();
-        resolve(data);
-      });
-      this.worker.postMessage({ ...message, port: port2 }, [port2]);
-    });
-    return checked(reply);
-  }
-  async allAsync(sql: string, values: SQLInputValue[]) {
-    return (await this.request({ sql: statement(sql), values })).rows;
-  }
-  private sync(sql: string, values: SQLInputValue[] = [], close = false) {
-    if (this.closed) throw new Error("Metadata connection closed");
-    const { port1, port2 } = new MessageChannel();
-    const flag = new SharedArrayBuffer(4);
-    this.worker.postMessage({ sql, values, close, flag, port: port2 }, [port2]);
-    Atomics.wait(new Int32Array(flag), 0, 0, 20000);
-    const reply = receiveMessageOnPort(port1);
-    port1.close();
-    if (!reply) {
-      this.terminate();
-      throw new Error("Postgres timeout. Check transaction outcome before retrying.");
-    }
-    return checked(reply.message);
-  }
-  prepare(template: string) {
-    const sql = statement(template);
+  constructor(private readonly pool: Pool) {}
+  async acquire(): Promise<Connection> {
+    const client = await this.pool.connect();
+    let broken = false;
+    const onError = () => {
+      broken = true;
+    };
+    client.on("error", onError);
     return {
-      run: (...args: SQLInputValue[]) => this.sync(sql, args),
-      all: (...args: SQLInputValue[]) => this.sync(sql, args).rows,
-      get: (...args: SQLInputValue[]) => this.sync(sql, args).rows[0]
+      async execute(template: string, values: SQLInputValue[]) {
+        if (broken) throw new Error("Metadata connection lost");
+        const result = await client.query<SqlRow>(statement(template), values);
+        return { rows: result.rows ?? [], changes: result.rowCount ?? 0 };
+      },
+      release(discard) {
+        client.off("error", onError);
+        client.release(discard || broken);
+      }
     };
   }
-  exec(sql: string) {
-    this.sync(statement(sql));
-  }
-  terminate() {
-    this.closed = true;
-    void this.worker.terminate();
-  }
-  close() {
-    if (this.closed) return;
-    try {
-      this.sync("", [], true);
-    } finally {
-      this.terminate();
-    }
+  async close() {
+    await this.pool.end();
   }
 }
 
 export async function createPostgresMetadataStore(url: string, secretMasterKey?: string, schema?: string) {
   const name = schemaName(schema);
-  const db = new PostgresConnection();
+  const endpoint = new URL(url);
+  endpoint.searchParams.set(
+    "options",
+    (endpoint.searchParams.get("options") ?? "") + " -c search_path=" + name
+  );
+  const pool = new Pool({
+    connectionString: endpoint.href,
+    application_name: "agentverse-api",
+    max: 10,
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 15000,
+    idle_in_transaction_session_timeout: 20000,
+    types: {
+      getTypeParser(oid, format) {
+        if (oid === types.builtins.INT8 && format !== "binary")
+          return (value: string) => {
+            const n = Number(value);
+            if (!Number.isSafeInteger(n)) throw new RangeError("Unsafe metadata integer");
+            return n;
+          };
+        return types.getTypeParser(oid, format);
+      }
+    }
+  });
+  pool.on("error", () => console.warn("Discarding idle metadata connection"));
   try {
-    await db.request({ config: { url, schema: name } });
-    return new MetadataStore(db, secretMasterKey);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await installPostgres(client, name);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+    return new MetadataStore(new MetadataDatabase(new PostgresDriver(pool)), secretMasterKey);
   } catch (error) {
-    db.terminate();
+    await pool.end();
     throw error;
   }
 }

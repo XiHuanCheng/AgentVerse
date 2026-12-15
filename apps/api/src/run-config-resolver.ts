@@ -55,15 +55,15 @@ type ResolveRunConfigInput = {
 };
 
 /** Resolve one run's config, model, skill policy, MCP runtime, and enabled resources. */
-export const resolveRunConfig = (input: ResolveRunConfigInput): ResolvedRunConfig => {
-  const effectiveRunConfig = resolveEffectiveRunConfig(
+export const resolveRunConfig = async (input: ResolveRunConfigInput): Promise<ResolvedRunConfig> => {
+  const effectiveRunConfig = await resolveEffectiveRunConfig(
     input.runInput,
     input.metadataStore,
     input.userId,
     input.defaultDatasourceId,
     input.workspaceId
   );
-  const skillSelection = selectSkillsForRun({
+  const skillSelection = await selectSkillsForRun({
     metadataStore: input.metadataStore,
     runConfig: effectiveRunConfig,
     userId: input.userId,
@@ -76,13 +76,13 @@ export const resolveRunConfig = (input: ResolveRunConfigInput): ResolvedRunConfi
     explicitRunConfig: explicitRunConfigKeys(input.runInput),
     selectedSkills: skillSelection.selectedSkills
   });
-  validateEffectiveResources(effectiveRunConfig, input.metadataStore, input.userId, input.workspaceId);
+  await validateEffectiveResources(effectiveRunConfig, input.metadataStore, input.userId, input.workspaceId);
   effectiveRunConfig.resourceRevisions = {
-    ...resolveEffectiveResourceRevisions(effectiveRunConfig, input.metadataStore, input.userId, input.workspaceId),
+    ...await resolveEffectiveResourceRevisions(effectiveRunConfig, input.metadataStore, input.userId, input.workspaceId),
     ...Object.fromEntries(skillSelection.selectedSkills.map((skill) => [`skill:${skill.id}`, skill.revision]))
   };
   const image = effectiveRunConfig.sessionKind === "general" ? generalChatImage(input.runInput) : undefined;
-  const modelProvider = resolveRunModelProvider(
+  const modelProvider = await resolveRunModelProvider(
     effectiveRunConfig.activeLlmProfileId,
     input.metadataStore,
     input.userId,
@@ -93,32 +93,32 @@ export const resolveRunConfig = (input: ResolveRunConfigInput): ResolvedRunConfi
       ...(image ? { image } : {})
     } : undefined
   );
-  const modelSettings = resolveModelSettings(
+  const modelSettings = await resolveModelSettings(
     effectiveRunConfig.activeLlmProfileId,
     input.metadataStore,
     input.userId,
     input.workspaceId
   );
-  const modelContextProfile = resolveModelContextProfile(
+  const modelContextProfile = await resolveModelContextProfile(
     effectiveRunConfig.activeLlmProfileId,
     modelProvider.model_name,
     input.metadataStore,
     input.userId,
     input.workspaceId
   );
-  const reasoningModel = resolveReasoningModel(
+  const reasoningModel = await resolveReasoningModel(
     effectiveRunConfig.activeLlmProfileId,
     input.metadataStore,
     input.userId,
     input.workspaceId
   );
-  const runTimeoutMs = resolveRunTimeoutMs(
+  const runTimeoutMs = await resolveRunTimeoutMs(
     effectiveRunConfig.activeLlmProfileId,
     input.metadataStore,
     input.userId,
     input.workspaceId
   );
-  const mcpRuntime = resolveMcpRuntime(
+  const mcpRuntime = await resolveMcpRuntime(
     effectiveRunConfig.enabledMcpServerIds,
     input.metadataStore,
     input.userId,
@@ -202,29 +202,29 @@ const explicitRunConfigKeys = (runInput: RunAgentInput): ExplicitRunConfigKeys =
   };
 };
 
-const resolveEffectiveResourceRevisions = (
+const resolveEffectiveResourceRevisions = async (
   config: EffectiveRunConfig,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): Record<string, number> => {
+): Promise<Record<string, number>> => {
   const revisions: Record<string, number> = {};
-  unique(config.enabledDatasourceIds).forEach((id) => {
-    revisions[`datasource:${id}`] = metadataStore.dataSources.get({ user_id: userId, datasource_id: id }).revision;
-  });
-  const addResources = (kind: "knowledge-base" | "mcp-server" | "skill", ids: string[]): void => {
-    unique(ids).forEach((id) => {
-      revisions[`${kind}:${id}`] = metadataStore.configResources.get({
+  for (const id of unique(config.enabledDatasourceIds)) {
+    revisions[`datasource:${id}`] = (await metadataStore.dataSources.get({ user_id: userId, datasource_id: id })).revision;
+  }
+  const addResources = async (kind: "knowledge-base" | "mcp-server" | "skill", ids: string[]): Promise<void> => {
+    for (const id of unique(ids)) {
+      revisions[`${kind}:${id}`] = (await metadataStore.configResources.get({
         id,
         workspace_id: workspaceId,
         user_id: userId,
         kind
-      }).revision;
-    });
+      })).revision;
+    }
   };
-  addResources("knowledge-base", config.enabledKnowledgeIds);
-  addResources("mcp-server", config.enabledMcpServerIds);
-  addResources("skill", [
+  await addResources("knowledge-base", config.enabledKnowledgeIds);
+  await addResources("mcp-server", config.enabledMcpServerIds);
+  await addResources("skill", [
     ...config.enabledSkillIds,
     ...config.skillIds,
     ...(config.activeSkillId ? [config.activeSkillId] : [])
@@ -234,7 +234,7 @@ const resolveEffectiveResourceRevisions = (
     const visited = new Set<string>();
     while (profileId && !visited.has(profileId)) {
       visited.add(profileId);
-      const profile = metadataStore.configResources.get({
+      const profile = await metadataStore.configResources.get({
         id: profileId,
         workspace_id: workspaceId,
         user_id: userId,
@@ -247,14 +247,14 @@ const resolveEffectiveResourceRevisions = (
   return revisions;
 };
 
-const resolveRunModelProvider = (
+const resolveRunModelProvider = async (
   profileId: string | undefined,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string,
   serverModelEnv: ServerModelEnv,
   chat?: GeneralChatOptions
-): Exclude<ReturnType<typeof createModelProviderFromEnv>, { kind: "mock" }> => {
+): Promise<Exclude<ReturnType<typeof createModelProviderFromEnv>, { kind: "mock" }>> => {
   if (!profileId || profileId === "server-default") {
     const provider = createModelProviderFromEnv(serverModelEnv, chat);
     if (provider.kind === "mock") {
@@ -271,14 +271,14 @@ const resolveRunModelProvider = (
       throw new Error(`MODEL_FALLBACK_CYCLE:${currentId}`);
     }
     visited.add(currentId);
-    const profile = metadataStore.configResources.get({
+    const profile = await metadataStore.configResources.get({
       id: currentId,
       workspace_id: workspaceId,
       user_id: userId,
       kind: "model-profile"
     });
     const credentials = profile.secret_ref
-      ? metadataStore.secrets.get({ ref: profile.secret_ref, workspace_id: workspaceId, user_id: userId })
+      ? await metadataStore.secrets.get({ ref: profile.secret_ref, workspace_id: workspaceId, user_id: userId })
       : {};
     const apiKey = stringRecordValue(credentials, "apiKey") ?? stringRecordValue(credentials, "api_key");
     const provider = createModelProviderFromProfile({
@@ -318,44 +318,44 @@ const resolveRunModelProvider = (
   };
 };
 
-const validateEffectiveResources = (
+const validateEffectiveResources = async (
   config: EffectiveRunConfig,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): void => {
-  config.enabledDatasourceIds.forEach((id) => {
-    const datasource = metadataStore.dataSources.get({ user_id: userId, datasource_id: id });
+): Promise<void> => {
+  for (const id of config.enabledDatasourceIds) {
+    const datasource = await metadataStore.dataSources.get({ user_id: userId, datasource_id: id });
     if (datasource.status !== "ready") {
       throw new Error(`DATASOURCE_NOT_ENABLED:${id}`);
     }
-  });
+  }
   // R-020: non-skill resources with default_enabled=false are silently dropped (not thrown).
   // Each dropped ID is removed from its enabled set and recorded for run.config.resolved.
   const disabledByPolicy: { kind: "knowledge-base" | "mcp-server" | "model-profile"; id: string }[] = [];
-  const droppedKb = validateConfigIds(
+  const droppedKb = (await validateConfigIds(
     metadataStore,
     userId,
     workspaceId,
     "knowledge-base",
     config.enabledKnowledgeIds
-  ).dropped;
-  const droppedMcp = validateConfigIds(
+  )).dropped;
+  const droppedMcp = (await validateConfigIds(
     metadataStore,
     userId,
     workspaceId,
     "mcp-server",
     config.enabledMcpServerIds
-  ).dropped;
+  )).dropped;
   // Skills keep fail-closed semantics (status disabled/archived throws inside validateConfigIds).
-  validateConfigIds(metadataStore, userId, workspaceId, "skill", [...config.enabledSkillIds, ...config.skillIds]);
+  await validateConfigIds(metadataStore, userId, workspaceId, "skill", [...config.enabledSkillIds, ...config.skillIds]);
   if (config.activeSkillId) {
-    validateConfigIds(metadataStore, userId, workspaceId, "skill", [config.activeSkillId]);
+    await validateConfigIds(metadataStore, userId, workspaceId, "skill", [config.activeSkillId]);
   }
   if (config.activeLlmProfileId && config.activeLlmProfileId !== "server-default") {
     // An explicitly requested LLM profile that is default_enabled=false is still honored
     // (the user asked for it); we only drop from the *enabled* passive sets above.
-    validateConfigIds(metadataStore, userId, workspaceId, "model-profile", [config.activeLlmProfileId]);
+    await validateConfigIds(metadataStore, userId, workspaceId, "model-profile", [config.activeLlmProfileId]);
   }
   if (droppedKb.length > 0) {
     config.enabledKnowledgeIds = config.enabledKnowledgeIds.filter((id) => !droppedKb.includes(id));
@@ -370,16 +370,16 @@ const validateEffectiveResources = (
   }
 };
 
-const resolveModelSettings = (
+const resolveModelSettings = async (
   profileId: string | undefined,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): ResolvedRunConfig["modelSettings"] | undefined => {
+): Promise<ResolvedRunConfig["modelSettings"] | undefined> => {
   if (!profileId || profileId === "server-default") {
     return undefined;
   }
-  const profile = metadataStore.configResources.get({
+  const profile = await metadataStore.configResources.get({
     id: profileId,
     workspace_id: workspaceId,
     user_id: userId,
@@ -406,17 +406,17 @@ const resolveModelSettings = (
   };
 };
 
-const resolveModelContextProfile = (
+const resolveModelContextProfile = async (
   profileId: string | undefined,
   modelName: string,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): AgentModelContextProfile | undefined => {
+): Promise<AgentModelContextProfile | undefined> => {
   if (!profileId || profileId === "server-default") {
     return undefined;
   }
-  const profile = metadataStore.configResources.get({
+  const profile = await metadataStore.configResources.get({
     id: profileId,
     workspace_id: workspaceId,
     user_id: userId,
@@ -446,16 +446,16 @@ const resolveModelContextProfile = (
   };
 };
 
-const resolveReasoningModel = (
+const resolveReasoningModel = async (
   profileId: string | undefined,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): boolean | undefined => {
+): Promise<boolean | undefined> => {
   if (!profileId || profileId === "server-default") {
     return undefined;
   }
-  const profile = metadataStore.configResources.get({
+  const profile = await metadataStore.configResources.get({
     id: profileId,
     workspace_id: workspaceId,
     user_id: userId,
@@ -465,16 +465,16 @@ const resolveReasoningModel = (
     ?? booleanRecordValue(profile.payload, "reasoning_model");
 };
 
-const resolveRunTimeoutMs = (
+const resolveRunTimeoutMs = async (
   profileId: string | undefined,
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): number | undefined => {
+): Promise<number | undefined> => {
   if (!profileId || profileId === "server-default") {
     return undefined;
   }
-  const profile = metadataStore.configResources.get({
+  const profile = await metadataStore.configResources.get({
     id: profileId,
     workspace_id: workspaceId,
     user_id: userId,
@@ -485,12 +485,12 @@ const resolveRunTimeoutMs = (
   return timeoutMs !== undefined ? Math.max(1000, Math.min(10 * 60 * 1000, Math.floor(timeoutMs))) : undefined;
 };
 
-const resolveMcpRuntime = (
+const resolveMcpRuntime = async (
   serverIds: string[],
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string
-): McpRuntime => {
+): Promise<McpRuntime> => {
   const usedNames = new Set<string>(STATIC_AGENT_TOOL_NAMES);
   const toolNames: string[] = [];
   const toolNamesByServerId: Record<string, string[]> = {};
@@ -499,7 +499,7 @@ const resolveMcpRuntime = (
   for (const id of serverIds) {
     try {
       const startIndex = toolNames.length;
-      servers.push(buildMcpServerConfig({
+      servers.push(await buildMcpServerConfig({
         id,
         metadataStore,
         usedNames,
@@ -523,16 +523,16 @@ const resolveMcpRuntime = (
   };
 };
 
-const buildMcpServerConfig = (input: {
+const buildMcpServerConfig = async (input: {
   id: string;
   metadataStore: MetadataStore;
   usedNames: Set<string>;
   toolNames: string[];
   userId: string;
   workspaceId: string;
-}): PolicyMcpClientConfig => {
+}): Promise<PolicyMcpClientConfig> => {
   const { id, metadataStore, usedNames, toolNames, userId, workspaceId } = input;
-  const resource = metadataStore.configResources.get({
+  const resource = await metadataStore.configResources.get({
     id,
     workspace_id: workspaceId,
     user_id: userId,
@@ -577,7 +577,7 @@ const buildMcpServerConfig = (input: {
     });
   });
   const secret = resource.secret_ref
-    ? metadataStore.secrets.get({ ref: resource.secret_ref, workspace_id: workspaceId, user_id: userId })
+    ? await metadataStore.secrets.get({ ref: resource.secret_ref, workspace_id: workspaceId, user_id: userId })
     : {};
   const headers = resolveMcpHeaders(resource.payload, secret);
   const timeoutMs = numericRecordValue(resource.payload, "timeoutMs")
@@ -696,16 +696,16 @@ const unique = <T>(values: T[]): T[] => [...new Set(values)];
  * enabled set and report it as `disabled_by_policy` (R-020). Existence of the resource
  * record is still required (a missing record throws `CONFIG_RESOURCE_NOT_FOUND`).
  */
-const validateConfigIds = (
+const validateConfigIds = async (
   metadataStore: MetadataStore,
   userId: string,
   workspaceId: string,
   kind: "knowledge-base" | "mcp-server" | "model-profile" | "skill",
   ids: string[]
-): { dropped: string[] } => {
+): Promise<{ dropped: string[] }> => {
   const dropped: string[] = [];
-  ids.forEach((id) => {
-    const resource = metadataStore.configResources.get({
+  for (const id of ids) {
+    const resource = await metadataStore.configResources.get({
       id,
       workspace_id: workspaceId,
       user_id: userId,
@@ -718,7 +718,7 @@ const validateConfigIds = (
       // R-020: degrade instead of failing the whole run.
       dropped.push(id);
     }
-  });
+  }
   return { dropped };
 };
 

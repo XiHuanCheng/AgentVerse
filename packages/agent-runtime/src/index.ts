@@ -234,7 +234,7 @@ export type CreateDataFoundryInput = {
   abortSignal?: AbortSignal | undefined;
   artifactService?: ArtifactService;
   contextPackageRecorder?: ContextPackageRecorder;
-  contextPackageExists?(reference: ContextPackageRef): boolean;
+  contextPackageExists?(reference: ContextPackageRef): boolean | Promise<boolean>;
   dataGateway: DataGateway;
   emitter: AgUiEventEmitter;
   fileAssetService?: FileAssetService;
@@ -272,7 +272,7 @@ export type CreateDataFoundryInput = {
   sessionIntent?: SessionIntent;
   /** Budgeted background block (buildHelperContext) for the protocol classifier. */
   classifierContext?: string;
-  onProtocolEvent?(event: ProtocolEvent): void;
+  onProtocolEvent?(event: ProtocolEvent): void | Promise<void>;
   protocolStateStore?: ProtocolStateStore;
   resourceRevisions?: Record<string, number>;
   workspaceAttachments?: WorkspaceAttachment[];
@@ -305,8 +305,8 @@ export const createDataFoundry = async (
   sessionDir: string;
   protocol: RunProtocolBoundary;
   /** Why each tool is (not) exposed this run — for diagnostics and audit surfaces. */
-  toolPlan: ToolPlanEntry[];
-  flushProtocolEvents(): void;
+  toolPlan: Promise<ToolPlanEntry[]>;
+  flushProtocolEvents(): Promise<void>;
   destroyWorkspace(): Promise<void>;
 }> => {
   const generalChat = input.generalChat === true;
@@ -326,7 +326,7 @@ export const createDataFoundry = async (
   } else {
     // A fork incorporates visible evidence into a fresh package of its own.
     if (input.initialContextPackage) contextRunState.merge(input.initialContextPackage);
-    input.contextPackageRecorder?.record({ contextPackage: contextRunState.package });
+    await input.contextPackageRecorder?.record({ contextPackage: contextRunState.package });
   }
 
   const runDir = resolveWorkspaceDir({
@@ -558,7 +558,7 @@ export const createDataFoundry = async (
       analysisContractGrounder: input.analysisContractGrounder
         ?? createModelAnalysisContractGrounder(input.modelProvider),
       ...(input.protocolStateStore ? { stateStore: input.protocolStateStore } : {}),
-      projectContext: ({ actionName, rawResult }) => {
+      projectContext: async ({ actionName, rawResult }) => {
         if (isProtocolRuntimeAction(actionName)) {
           const currentPackage = contextRunState.package;
           return {
@@ -572,7 +572,7 @@ export const createDataFoundry = async (
         }
         const contextPackage = dispatcher.dispatch(actionName, rawResult);
         const currentPackage = contextRunState.package;
-        input.contextPackageRecorder?.record({ contextPackage: currentPackage });
+        await input.contextPackageRecorder?.record({ contextPackage: currentPackage });
         return {
           contextPackageRef: {
             packageId: currentPackage.packageId,
@@ -584,13 +584,13 @@ export const createDataFoundry = async (
       },
       runtimeOptions: {
         ...(input.contextPackageExists ? { contextPackageExists: input.contextPackageExists } : {}),
-        onEvent: (event) => {
+        onEvent: async (event) => {
           if (!protocolEventsReady) {
             deferredProtocolEvents.push(event);
             return false;
           }
-          input.onProtocolEvent?.(event);
-          input.emitter.emit(createCustomEvent(event.type, event));
+          await input.onProtocolEvent?.(event);
+          await input.emitter.emit(createCustomEvent(event.type, event));
           return true;
         }
       }
@@ -611,7 +611,7 @@ export const createDataFoundry = async (
       getSegmentId: () => protocol.segmentId
     }
   );
-  const protocolState = protocol.protocolRuntime.getState(input.runContext.run_id, protocol.segmentId);
+  const protocolState = await protocol.protocolRuntime.getState(input.runContext.run_id, protocol.segmentId);
   const analysisRequirements = protocolState.protocolId === "data-analysis"
     ? ((protocolState.domain as DataAnalysisState).requirements ?? []).filter((requirement) =>
         requirement.source === "user")
@@ -661,16 +661,16 @@ export const createDataFoundry = async (
       })
     })
   };
-  const currentToolPlan = (): ToolPlanEntry[] => {
-    const currentState = protocol.protocolRuntime.getState(input.runContext.run_id, protocol.segmentId);
+  const currentToolPlan = async (): Promise<ToolPlanEntry[]> => {
+    const currentState = await protocol.protocolRuntime.getState(input.runContext.run_id, protocol.segmentId);
     return resolveToolPlanAvailability({
       entries: agentToolPlanEntries,
       protocolId: currentState.protocolId,
       phase: currentState.phase,
-      allowedActions: protocol.protocolRuntime.allowedActions(input.runContext.run_id, protocol.segmentId)
+      allowedActions: protocol.protocolRuntime.allowedActionsForPhase(currentState.phase)
     });
   };
-  const initialToolPlan = currentToolPlan();
+  const initialToolPlan = await currentToolPlan();
   const chatModel = generalChat ? input.modelProvider.generalChatModel : undefined;
   const agent = new Agent({
     id: "data-foundry",
@@ -703,13 +703,13 @@ export const createDataFoundry = async (
     outputProcessors: mastraContextProcessors.outputProcessors,
     defaultOptions: {
       maxSteps: AGENT_MAX_STEPS,
-      prepareStep: ({ tools: stepTools, activeTools }) => {
+      prepareStep: async ({ tools: stepTools, activeTools }) => {
         const candidates = activeTools ?? Object.keys(stepTools ?? tools);
         if (!candidates.includes("analysis_requirements_commit")) return;
-        const state = protocol.protocolRuntime.getState(input.runContext.run_id, protocol.segmentId);
+        const state = await protocol.protocolRuntime.getState(input.runContext.run_id, protocol.segmentId);
         if (state.protocolId === "data-analysis"
           && ((state.domain as DataAnalysisState).evidenceBindings?.length ?? 0) > 0
-          && protocol.protocolRuntime.allowedActions(input.runContext.run_id, protocol.segmentId)
+          && protocol.protocolRuntime.allowedActionsForPhase(state.phase)
             .includes("analysis.requirements.commit")) return;
         return { activeTools: candidates.filter((name) => name !== "analysis_requirements_commit") };
       },
@@ -751,7 +751,7 @@ export const createDataFoundry = async (
     // as a backward-compatible alias. Mastra's "active"/"paused"/"done" maps to the
     // spec's "running"/"paused"/"done".
     const goalStatus = snapshot?.status === "active" ? "running" : snapshot?.status ?? "running";
-    input.emitter.emit(createCustomEvent("goal.updated", {
+    await input.emitter.emit(createCustomEvent("goal.updated", {
       objective: snapshot?.objective ?? input.goal.objective,
       goal: snapshot?.objective ?? input.goal.objective,
       status: goalStatus,
@@ -777,17 +777,16 @@ export const createDataFoundry = async (
     get toolPlan() {
       return currentToolPlan();
     },
-    flushProtocolEvents: () => {
-      protocolEventsReady = true;
+    flushProtocolEvents: async () => {
       while (deferredProtocolEvents.length > 0) {
-        const event = deferredProtocolEvents.shift();
-        if (!event) {
-          continue;
-        }
-        input.onProtocolEvent?.(event);
-        input.emitter.emit(createCustomEvent(event.type, event));
-        protocol.acknowledgeEvent(event);
+        const event = deferredProtocolEvents[0];
+        if (!event) break;
+        await input.onProtocolEvent?.(event);
+        await input.emitter.emit(createCustomEvent(event.type, event));
+        await protocol.acknowledgeEvent(event);
+        deferredProtocolEvents.shift();
       }
+      protocolEventsReady = true;
     },
     workspaceDir: runWorkspace.runDir,
     sessionDir: runWorkspace.sessionDir
@@ -1296,7 +1295,7 @@ const createFileAssetTools = (input: {
       const sourcePath = resolveWorkspaceRelativePath(input.sessionDir, toolInput.path);
       const filename = toolInput.filename ?? basename(sourcePath);
       const targetPath = resolveWorkspaceRelativePath(input.workspaceDir, filename);
-      const sourceRef = input.fileAssetService.createRefFromPath({
+      const sourceRef = (await input.fileAssetService.createRefFromPath({
         user_id: input.runContext.user_id,
         workspace_id: input.runContext.workspace_id ?? "default",
         session_id: input.runContext.session_id,
@@ -1306,15 +1305,15 @@ const createFileAssetTools = (input: {
         source: "workspace",
         path: sourcePath,
         ...(toolInput.description ? { metadata: { description: toolInput.description } } : {})
-      }).ref;
+      })).ref;
       // Materialize into the workspace root (hardlink, fall back to copy).
-      input.fileAssetService.materializeRefToPath({
+      await input.fileAssetService.materializeRefToPath({
         ref: sourceRef,
         targetPath,
         linkStrategy: "hardlink"
       });
       // Register as a cross-session workspace ref (session_id IS NULL).
-      const resolved = input.fileAssetService.promoteFileToWorkspace({
+      const resolved = await input.fileAssetService.promoteFileToWorkspace({
         user_id: input.runContext.user_id,
         workspace_id: input.runContext.workspace_id ?? "default",
         file_asset_ref_id: sourceRef.id,

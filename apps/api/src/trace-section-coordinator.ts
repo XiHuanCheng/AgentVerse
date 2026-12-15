@@ -54,14 +54,14 @@ export class TraceSectionCoordinator {
     });
   }
 
-  observe(envelope: RunEventEnvelope): void {
+  async observe(envelope: RunEventEnvelope): Promise<void> {
     const event = recordValue(envelope.event);
     if (!event) {
       return;
     }
     if (isContextCompiled(event)) {
-      const contextStepCount = this.metadataStore.checkpoints
-        .listByRun({ user_id: this.userId, run_id: envelope.run_id })
+      const contextStepCount = (await this.metadataStore.checkpoints
+        .listByRun({ user_id: this.userId, run_id: envelope.run_id }))
         .filter((checkpoint) => checkpoint.kind === "context-compiled").length;
       if (contextStepCount >= CONTEXT_STEPS_PER_SECTION_CHECK
         && contextStepCount % CONTEXT_STEPS_PER_SECTION_CHECK === 0) {
@@ -109,6 +109,11 @@ export class TraceSectionCoordinator {
           });
         }
       }
+    } catch (error) {
+      // Summaries run after delivery and may outlive the API database connection.
+      if (!(error instanceof Error && error.message === "METADATA_CLOSED")) {
+        console.warn("[trace] failed to summarize run", runId, error);
+      }
     } finally {
       this.processingRuns.delete(runId);
       if (this.pendingByRun.has(runId)) {
@@ -120,7 +125,7 @@ export class TraceSectionCoordinator {
   }
 
   private async summarizeRange(input: PendingSummary & { runId: string; sessionId: string }): Promise<number> {
-    const existingSections = this.metadataStore.traceSections.listByRun({
+    const existingSections = await this.metadataStore.traceSections.listByRun({
       user_id: this.userId,
       run_id: input.runId
     });
@@ -129,7 +134,7 @@ export class TraceSectionCoordinator {
     if (input.endEventSeq < startEventSeq) {
       return input.endEventSeq;
     }
-    const runCheckpoints = this.metadataStore.checkpoints.listByRun({
+    const runCheckpoints = await this.metadataStore.checkpoints.listByRun({
       user_id: this.userId,
       run_id: input.runId
     });
@@ -143,7 +148,7 @@ export class TraceSectionCoordinator {
     }
     const endEventSeq = nextChunkCheckpoint ? nextChunkCheckpoint.event_seq - 1 : input.endEventSeq;
     if (contextCheckpoints.length === 0 && input.forceCompletion && latestSection) {
-      this.metadataStore.traceSections.upsert({
+      await this.metadataStore.traceSections.upsert({
         id: latestSection.id,
         user_id: this.userId,
         session_id: input.sessionId,
@@ -158,13 +163,13 @@ export class TraceSectionCoordinator {
       });
       return input.endEventSeq;
     }
-    const events = this.metadataStore.runEvents.listByRun({ user_id: this.userId, run_id: input.runId })
+    const events = (await this.metadataStore.runEvents.listByRun({ user_id: this.userId, run_id: input.runId }))
       .filter((event) => event.seq >= startEventSeq && event.seq <= endEventSeq);
     if (events.length === 0) {
       return endEventSeq;
     }
 
-    const taskObjective = this.metadataStore.runs.find({ user_id: this.userId, run_id: input.runId })?.user_input;
+    const taskObjective = (await this.metadataStore.runs.find({ user_id: this.userId, run_id: input.runId }))?.user_input;
     const fallback = fallbackSummary(startEventSeq, endEventSeq, events, latestSection, taskObjective);
     let summary = fallback;
     try {
@@ -194,7 +199,7 @@ export class TraceSectionCoordinator {
       ? latestSection
       : undefined;
     if (latestSection?.status === "in-progress" && !mergeTarget) {
-      this.metadataStore.traceSections.upsert({
+      await this.metadataStore.traceSections.upsert({
         id: latestSection.id,
         user_id: this.userId,
         session_id: input.sessionId,
@@ -209,7 +214,7 @@ export class TraceSectionCoordinator {
       });
     }
     const reachedTerminalRange = input.forceCompletion && endEventSeq === input.endEventSeq;
-    this.metadataStore.traceSections.upsert({
+    await this.metadataStore.traceSections.upsert({
       id: mergeTarget?.id ?? `trace-section:${input.runId}:${startEventSeq}`,
       user_id: this.userId,
       session_id: input.sessionId,

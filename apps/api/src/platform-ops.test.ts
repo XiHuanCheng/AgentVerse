@@ -16,9 +16,9 @@ const state = (result: ConfigApiResponse) => (result.body as { data: { state: Op
 it("keeps scoped simulated actions idempotent across model calls, draft revisions, concurrent execution, refresh and deletion", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentverse-ops-"));
   const options = { database_path: join(root, "metadata.sqlite"), secret_master_key: "demo-test-master-key" };
-  let metadataStore = createMetadataStore(options);
-  const owner = createVerifiedTestIdentity(metadataStore);
-  const other = createVerifiedTestIdentity(metadataStore);
+  let metadataStore = await createMetadataStore(options);
+  const owner = await createVerifiedTestIdentity(metadataStore);
+  const other = await createVerifiedTestIdentity(metadataStore);
   const wrongWorkspace = { ...owner, workspaceId: "another-workspace" };
   const runCancelRegistry = new RunCancelRegistry();
   const calls: string[] = [];
@@ -69,7 +69,7 @@ it("keeps scoped simulated actions idempotent across model calls, draft revision
     expect(await request(amazon, start("amazon"))).toMatchObject({ status: 400, body: { error: { code: "PROVIDER_CONFIG_MISSING" } } });
     expect(await request(amazon, { ...start("amazon"), task: "temu" })).toMatchObject({ status: 400 });
     expect(await request(opsPath("av-general-test"), start("amazon"))).toMatchObject({ status: 409 });
-    metadataStore.configResources.upsert({ kind: "model-profile", id: "server-default",
+    await metadataStore.configResources.upsert({ kind: "model-profile", id: "server-default",
       user_id: owner.userId, workspace_id: owner.workspaceId, name: "Ops test", default_enabled: true, status: "connected" });
     useTools = false;
     expect(await request(amazon, start("amazon"))).toMatchObject({ status: 502 });
@@ -131,8 +131,8 @@ it("keeps scoped simulated actions idempotent across model calls, draft revision
       expect(calls).toContain(toolName);
     }
 
-    metadataStore.close();
-    metadataStore = createMetadataStore(options);
+    await metadataStore.close();
+    metadataStore = await createMetadataStore(options);
     const restored = state(await request(amazon));
     expect(restored).toMatchObject({ task: "amazon", status: "reviewed", revision: 2 });
     expect(state(await request(amazon, undefined, other))).toBeNull();
@@ -183,7 +183,7 @@ it("keeps scoped simulated actions idempotent across model calls, draft revision
   } finally {
     provider.closeAllConnections();
     provider.close();
-    metadataStore.close();
+    await metadataStore.close();
     rmSync(root, { recursive: true, force: true });
   }
 }, 45_000);

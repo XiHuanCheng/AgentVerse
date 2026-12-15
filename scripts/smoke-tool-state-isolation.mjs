@@ -7,18 +7,19 @@ import {
 } from "../packages/agent-runtime/dist/testing.js";
 import { LocalDataGateway } from "../packages/data-gateway/dist/index.js";
 import { createMetadataStore } from "../packages/metadata/dist/index.js";
-import { mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
-const stamp = Date.now();
-const storageDir = `storage/tool-state-smoke/${stamp}`;
+const storageDir = mkdtempSync(join(tmpdir(), "smoke-tool-state-isolation-"));
+process.env.SQL_RESULT_EXPORT_ROOT = join(storageDir, "exports");
 const metadataPath = `${storageDir}/metadata.sqlite`;
 const sqlitePathA = `${storageDir}/orders-a.sqlite`;
 const sqlitePathB = `${storageDir}/orders-b.sqlite`;
-const store = createMetadataStore({ database_path: metadataPath });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: metadataPath });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
@@ -39,8 +40,8 @@ try {
   await gateway.registerDataSource({
     user_id, id: datasource_b, name: "B", type: "sqlite", config: { path: sqlitePathB }
   });
-  store.sessions.create({ user_id, id: session_id, title: "tool-state smoke", selected_datasource_id: datasource_a });
-  store.runs.create({
+  await store.sessions.create({ user_id, id: session_id, title: "tool-state smoke", selected_datasource_id: datasource_a });
+  await store.runs.create({
     user_id,
     id: run_id,
     session_id,
@@ -101,6 +102,9 @@ try {
   assert(first.rows[0][0] === 50, "first query on A should see 50 rows");
   const second = await runSql.execute({ schema_id: schemaIdA, sql: "SELECT COUNT(*) AS c FROM orders" }, {});
   assert(second.rows[0][0] === 50, "reused schema_id should still authorize queries");
+  assert(registry.state.sql_execution_count === 1, "an exact cache hit should not consume a second SQL execution");
+  const distinct = await runSql.execute({ schema_id: schemaIdA, sql: "SELECT COUNT(id) AS c FROM orders" }, {});
+  assert(distinct.rows[0][0] === 50, "one schema id should authorize a different query");
   assert(
     registry.state.sql_execution_count === 2,
     "run-global SQL count should track reuse of one schema_id"
@@ -130,8 +134,8 @@ try {
   // 5. Concurrent run_sql_readonly on the same schema_id does not lose count increments
   //    and does not produce duplicate stepIds.
   const concurrent = await Promise.all(
-    Array.from({ length: 5 }, () =>
-      runSql.execute({ schema_id: schemaIdA2, sql: "SELECT 1" }, {})
+    Array.from({ length: 5 }, (_, index) =>
+      runSql.execute({ schema_id: schemaIdA2, sql: `SELECT ${index + 1} AS sequence_number` }, {})
     )
   );
   assert(concurrent.length === 5, "all concurrent queries should resolve");
@@ -141,7 +145,7 @@ try {
   );
   // Each run_sql_readonly call emits two ACTIVITY_SNAPSHOT events (running + completed) sharing
   // one step_id. Under concurrency the counter must still assign distinct sequence numbers with
-  // no gaps or collisions, so the set of sequence numbers should be exactly {1..5}.
+  // no gaps or collisions, so the set of sequence numbers should be exactly {4..8}.
   const sqlStepIds = events
     .filter((event) => event.type === "ACTIVITY_SNAPSHOT" && event.content?.tool_name === "run_sql_readonly")
     .map((event) => event.content.step_id);
@@ -159,6 +163,7 @@ try {
       + `concurrent_seq=${JSON.stringify([...sequenceNumbers].sort((a, b) => a - b))}`
   );
 } finally {
+  await store.close();
   rmSync(storageDir, { force: true, recursive: true });
 }
 

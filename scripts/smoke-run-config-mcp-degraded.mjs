@@ -12,14 +12,14 @@ import { resolveRunConfig } from "../apps/api/dist/run-config-resolver.js";
 import { createVerifiedTestIdentity } from "./lib/metadata-test-identity.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "mcp-degraded-"));
-const store = createMetadataStore({ database_path: join(root, "m.sqlite") });
-const __testIdentity = createVerifiedTestIdentity(store);
+const store = await createMetadataStore({ database_path: join(root, "m.sqlite") });
+const __testIdentity = await createVerifiedTestIdentity(store);
 const userId = __testIdentity.userId;
 const workspaceId = __testIdentity.workspaceId;
 
 
 try {
-  store.configResources.upsert({
+  await store.configResources.upsert({
     id: "mcp-valid",
     workspace_id: workspaceId,
     user_id: userId,
@@ -33,7 +33,7 @@ try {
     default_enabled: true,
     status: "ready"
   });
-  store.configResources.upsert({
+  await store.configResources.upsert({
     id: "mcp-broken",
     workspace_id: workspaceId,
     user_id: userId,
@@ -46,7 +46,7 @@ try {
     default_enabled: true,
     status: "ready"
   });
-  store.configResources.upsert({
+  await store.configResources.upsert({
     id: "skill-static-tools",
     workspace_id: workspaceId,
     user_id: userId,
@@ -64,7 +64,7 @@ try {
     default_enabled: false,
     status: "valid"
   });
-  store.dataSources.create({
+  await store.dataSources.create({
     id: "ds-1",
     user_id: userId,
     name: "ds",
@@ -74,7 +74,7 @@ try {
     revision: 1
   });
 
-  const resolved = resolveRunConfig({
+  const resolved = await resolveRunConfig({
     defaultDatasourceId: "ds-1",
     metadataStore: store,
     userId,
@@ -109,7 +109,7 @@ try {
   assert.equal(cfg.unavailableResources[0].id, "mcp-broken");
   assert.match(cfg.unavailableResources[0].reason, /MCP_TOOL_MANIFEST_REQUIRED:mcp-broken/);
 
-  store.configResources.upsert({
+  await store.configResources.upsert({
     id: "skill-bound-mcp",
     workspace_id: workspaceId,
     user_id: userId,
@@ -128,7 +128,7 @@ try {
     default_enabled: false,
     status: "valid"
   });
-  assert.throws(() => resolveRunConfig({
+  await assert.rejects(async () => await resolveRunConfig({
     defaultDatasourceId: "ds-1",
     metadataStore: store,
     userId,
@@ -153,6 +153,6 @@ try {
 
   console.log("MCP degraded smoke OK: invalid MCP dropped, run continues with valid server");
 } finally {
-  store.close();
+  await store.close();
   rmSync(root, { force: true, recursive: true });
 }

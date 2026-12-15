@@ -88,6 +88,7 @@ const DIRECT_METADATA_FIXTURE_TARGETS = [
 ];
 
 const AUTH_FOUNDATION_HARNESS_TARGETS = [
+  "platform-async.test.mjs",
   "platform-worker.test.mjs",
   "platform-compose.test.mjs",
   "platform-web.test.mjs",
@@ -442,7 +443,7 @@ async function withPasswordApi(envOverrides, run) {
     ...envOverrides
   });
 
-  const metadataStore = createMetadataStore({
+  const metadataStore = await createMetadataStore({
     database_path: join(root, "metadata.sqlite"),
     secret_master_key: "auth-foundation-secret-master-key"
   });
@@ -500,11 +501,11 @@ test("closed registration rejects register with REGISTRATION_CLOSED", async () =
     assert.equal(response.status, 403);
     const body = await response.json();
     assert.equal(body.error.code, "REGISTRATION_CLOSED");
-    assert.equal(metadataStore.users.findByEmail({ email }), undefined);
+    assert.equal(await metadataStore.users.findByEmail({ email }), undefined);
   });
 });
 
-test("open registration still allows register", async () => {
+test("open registration allows one verification even with concurrent submissions", async () => {
   await withPasswordApi({ AUTH_REGISTRATION_MODE: "open" }, async ({ baseUrl }) => {
     const email = `${randomUUID()}@example.test`;
     const response = await fetch(`${baseUrl}/api/v1/auth/register`, {
@@ -517,6 +518,14 @@ test("open registration still allows register", async () => {
       })
     });
     assert.equal(response.status, 201, await response.clone().text());
+    const { data } = await response.json();
+    const verify = () => fetch(`${baseUrl}/api/v1/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: data.verificationToken })
+    });
+    const submissions = await Promise.all([verify(), verify()]);
+    assert.deepEqual(submissions.map(item => item.status).sort(), [200, 400]);
   });
 });
 
@@ -725,7 +734,7 @@ test("login anti-enumeration and client session lifetimes", async () => {
     assert.match(tuiCookie ?? "", /Max-Age=604800/i);
 
     const sessions = metadataStore.authSessions.listByUser
-      ? metadataStore.authSessions.listByUser({ user_id: webBody.data.user.id })
+      ? await metadataStore.authSessions.listByUser({ user_id: webBody.data.user.id })
       : undefined;
     if (Array.isArray(sessions) && sessions.length > 0) {
       const matching = sessions.find((session) => session.expires_at === tuiBody.data.session.expiresAt)

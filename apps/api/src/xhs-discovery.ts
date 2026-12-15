@@ -44,20 +44,20 @@ const configurationScope = (context: DiscoveryContext) => ({
   workspace_id: context.workspaceId
 });
 
-export const getXhsDiscoveryConfig = (context: DiscoveryContext): ConfigApiResponse => {
-  const configuration = context.metadataStore.configResources.find(configurationScope(context));
+export const getXhsDiscoveryConfig = async (context: DiscoveryContext): Promise<ConfigApiResponse> => {
+  const configuration = await context.metadataStore.configResources.find(configurationScope(context));
   return success(configuration?.secret_ref ? { configured: true, provider: "qovia" } : { configured: false });
 };
 
 /** Save a replacement credential within the caller's configuration transaction. */
-export const saveXhsDiscoveryConfig = (input: Record<string, unknown>, context: DiscoveryContext): ConfigApiResponse => {
+export const saveXhsDiscoveryConfig = async (input: Record<string, unknown>, context: DiscoveryContext): Promise<ConfigApiResponse> => {
   const key = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
   if (!QOVIA_KEY_PATTERN.test(key)) {
     return failure(400, "BAD_REQUEST", "请输入有效格式的 Qovia API Key。");
   }
   const scope = configurationScope(context);
-  const current = context.metadataStore.configResources.find(scope);
-  const secretRef = context.metadataStore.secrets.put({
+  const current = await context.metadataStore.configResources.find(scope);
+  const secretRef = await context.metadataStore.secrets.put({
     user_id: scope.user_id,
     workspace_id: scope.workspace_id,
     owner_kind: scope.kind,
@@ -65,7 +65,7 @@ export const saveXhsDiscoveryConfig = (input: Record<string, unknown>, context: 
     value: { apiKey: key },
     ...(current?.secret_ref ? { secret_ref: current.secret_ref } : {})
   });
-  context.metadataStore.configResources.upsert({
+  await context.metadataStore.configResources.upsert({
     ...scope,
     name: "Qovia",
     payload: { provider: "qovia" },
@@ -85,17 +85,17 @@ export const searchXhsDiscovery = async (
     return failure(400, "BAD_REQUEST", "请输入 1 至 50 个字符的搜索关键词。");
   }
   const scope = configurationScope(context);
-  const configuration = context.metadataStore.configResources.find(scope);
+  const configuration = await context.metadataStore.configResources.find(scope);
   if (!configuration?.secret_ref) {
     return failure(400, "PROVIDER_CONFIG_MISSING", "请先配置 Qovia API Key。");
   }
   let key: unknown;
   try {
-    key = context.metadataStore.secrets.get({
+    key = (await context.metadataStore.secrets.get({
       ref: configuration.secret_ref,
       user_id: scope.user_id,
       workspace_id: scope.workspace_id
-    }).apiKey;
+    })).apiKey;
   } catch {
     return failure(503, "PROVIDER_CONFIG_MISSING", "暂时无法读取已保存的 Qovia 密钥。");
   }
