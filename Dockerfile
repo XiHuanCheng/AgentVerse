@@ -14,8 +14,11 @@ COPY packages/knowledge/package.json packages/knowledge/
 COPY packages/metadata/package.json packages/metadata/
 COPY packages/providers/package.json packages/providers/
 COPY packages/skills/package.json packages/skills/
-# Keep native database drivers that require external client libraries opt-in.
-RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=3 --maxsockets=12 \
+# A private registry can be supplied with --secret id=npmrc,src=... without
+# copying credentials into an image layer. Keep external native drivers opt-in.
+RUN --mount=type=cache,id=agentverse-npm,target=/root/.npm \
+    --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=3 --maxsockets=6 \
     && node -e "require('argon2'); require('@libsql/client').createClient({url:':memory:'}).close()" \
     && find node_modules -name '*.map' -type f -delete
 
@@ -35,7 +38,10 @@ CMD ["node", "apps/api/dist/index.js"]
 
 FROM shared AS web
 COPY apps/web apps/web
-RUN npm run build:web && chown -R node:node apps/web/.next
+# Limit parallel work and the V8 heap on memory-constrained Docker builders.
+ARG WEB_BUILD_HEAP_MB=1056
+RUN AV_LOW_MEMORY_BUILD=1 RAYON_NUM_THREADS=1 NODE_OPTIONS="--max-old-space-size=${WEB_BUILD_HEAP_MB}" \
+    node node_modules/next/dist/bin/next build apps/web && chown -R node:node apps/web/.next
 USER node
 ENV NODE_ENV=production
 EXPOSE 3000

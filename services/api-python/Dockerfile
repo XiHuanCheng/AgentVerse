@@ -4,7 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PY_API_HOST=0.0.0.0 PY_API_PORT
     PY_METADATA_DB_PATH=/var/lib/agentverse-python/metadata/py-workbench.sqlite
 WORKDIR /app/services/api-python
 COPY services/api-python/requirements-runtime.txt .
-RUN pip install --no-cache-dir -r requirements-runtime.txt \
+RUN --mount=type=secret,id=pipconf,target=/etc/pip.conf \
+    pip install --no-cache-dir --timeout=90 --disable-pip-version-check -r requirements-runtime.txt \
     && install -d -o 10001 -g 10001 /var/lib/agentverse-python
 COPY services/api-python/app ./app
 USER 10001:10001

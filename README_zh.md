@@ -25,6 +25,7 @@ cd AgentVerse
 ## 文档与反馈
 
 - [中文文档](docs/zh/index.md) · [English documentation](docs/en/index.md)
+- [Docker 部署与数据库迁移](docs/zh/architecture/platform.md) · [运行状态与审批恢复](docs/zh/architecture/runtime-lifecycle.md) · [分阶段验收](docs/zh/architecture/roadmap.md)
 - [数据源支持](docs/zh/reference/supported-datasources.md) · [系统架构](docs/zh/architecture/overview.md) · [安全说明](docs/zh/security.md)
 - [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/XiHuanCheng/AgentVerse/issues)
 

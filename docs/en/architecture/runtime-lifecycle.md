@@ -44,6 +44,6 @@ The following checks ran on Windows with Node.js 24, isolated SQLite files, a te
 
 **Multi-instance verification.** Both SQLite and PostgreSQL passed. The test starts two HTTP servers in one process with separate database connections and cancellation registries. The second server preserves the first server's run at startup and cancels it via REST. The first server closes its stream while the simulated model is still waiting. This test does not cover multiple hosts.
 
-**Pending native Windows check.** Use an isolated desktop build containing these changes. Press Alt+F4 during a run, reopen the shortcut and verify the same window, run ID, Web process and API process. Start another run that requires approval, quit from the tray and check that both services stop. Restart and confirm that the original approval can be consumed only once. The window bridge tests do not interact with the native tray.
+**Windows tray verification passed.** A native Tauri test build used an isolated application identifier, data directory and ports. Win32 window and tray messages exercised hiding, a second launch and tray restore. The window handle, run ID and Web/API processes stayed the same. Quitting from the tray with an approval pending stopped both children and released both ports. After restart the approval was consumed once. See the desktop README for `apps/desktop/verify-tray.ps1`.
 
 See the [platform roadmap](roadmap.md) and [Agent Runtime protocol](../reference/agent-runtime.md).

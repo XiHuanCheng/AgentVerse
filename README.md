@@ -228,6 +228,18 @@ npm run start
 
 打开 [本机登录页](http://127.0.0.1:3000/login)，注册并完成验证。登录后进入 [AgentVerse 首页](http://127.0.0.1:3000/) 或 [DataLab](http://127.0.0.1:3000/data-tasks)。旧的 `/data-tasks` 链接仍然可用。
 
+### Docker Compose
+
+在仓库根目录用 Node.js 24 和 Docker Compose 启动 Web、Node API、PostgreSQL、Redis 和 Python 海报 Worker。首次初始化会创建本机配置，已有 `.env` 会保留。
+
+```bash
+npm run platform:init
+docker compose up -d --build --wait
+docker compose ps
+```
+
+访问[登录页](http://127.0.0.1:3000/login)和 [API 就绪检查](http://127.0.0.1:8787/ready)。可选 FastAPI、数据库迁移、外部数据源及备份步骤见[服务端部署](docs/zh/architecture/platform.md)。运行状态、任务取消和审批恢复见[运行生命周期](docs/zh/architecture/runtime-lifecycle.md)。
+
 ### Windows 桌面端
 
 已有 DataLab 桌面版时，按原安装范围升级，保留本机工作区、凭据和登录状态。应用名称为 AgentVerse，当前用户版沿用原有安装路径。桌面包在本机使用 `48786` 和 `48787` 两个回环端口。

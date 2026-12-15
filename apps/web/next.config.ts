@@ -2,6 +2,7 @@ import path from "node:path";
 import type { NextConfig } from "next";
 
 const workspaceRoot = path.join(__dirname, "../..");
+const lowMemoryBuild = process.env.AV_LOW_MEMORY_BUILD === "1";
 
 const nextConfig: NextConfig = {
   outputFileTracingRoot: workspaceRoot,
@@ -14,6 +15,9 @@ const nextConfig: NextConfig = {
   // Production / test builds: tree-shake heavy package entrypoints.
   experimental: {
     optimizePackageImports: ["zod"],
+    ...(lowMemoryBuild
+      ? { cpus: 1, webpackMemoryOptimizations: true, webpackBuildWorker: true }
+      : {}),
   },
   // Dev uses Turbopack (see `dev` script). Declaring this key pins the
   // monorepo root and silences the "Webpack is configured while Turbopack is
@@ -26,6 +30,11 @@ const nextConfig: NextConfig = {
   // paths: rewrites cannot set SSE anti-buffering headers, and would race the
   // intentional streaming BFF.
   webpack(config, { isServer }) {
+    if (lowMemoryBuild) {
+      // A clean Docker layer never reuses webpack's filesystem cache.
+      config.cache = false;
+      config.parallelism = 2;
+    }
     if (isServer && config.output) {
       config.output.chunkFilename = "chunks/[name].js";
     }

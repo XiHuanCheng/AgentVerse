@@ -45,15 +45,21 @@ npm run platform:migrate -- --source ./frozen --target ./shared --schema av_impo
 
 ## 运行与扩容
 
-- [运行生命周期](runtime-lifecycle.md)说明重启、取消和事件回放。API 默认一个实例。新会话分页和营销仓储使用异步接口。旧仓储通过专用 I/O 线程连接 PostgreSQL，同步调用仍会阻塞 API 事件循环，原有写事务按模式串行。数据库连接中断时就绪检查失败，恢复后重启 API。多实例测试验证状态一致性，不能据此推断吞吐量或 Mastra 多机共享能力。
+- [运行生命周期](runtime-lifecycle.md)说明重启、取消和事件回放。API 默认一个实例。元数据、认证、文件引用、知识、运行记录和营销仓储均使用异步接口。PostgreSQL 使用连接池，单个元数据事务固定使用同一连接，按模式串行执行显式写事务。SQLite 通过独立线程执行查询和等待锁。数据库断开时 `/ready` 返回 503，连接恢复后可重新检查。Mastra 仍需本地存储。多实例测试覆盖状态一致性，未测跨主机吞吐量。
 - POST `/api/v1/marketing/jobs` 提交 `idempotencyKey` 与 `draft`，按用户和工作区去重。GET 同地址列出最近 50 个作业。GET `/:id` 查看状态、尝试历史和产物版本。GET `/:id/artifact` 下载图像。POST `/:id/cancel`、`/:id/retry`、`/:id/review` 分别用于取消、失败重试和按 `artifactId` 审核。写请求需登录并带 CSRF 令牌。
 - `docker compose up -d --scale worker=2 worker` 只扩海报计算。数据库领取使用行锁，租约过期可重领，旧执行者无法发布。暂停领取用 `docker compose stop worker`。核对在途任务后设置 `AV_POSTER_ENABLED=0` 并重建 API，Web 将使用本地演示。重启消费者前恢复该配置。需要追踪时设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 为收集器的完整 HTTP 路径，通过 `run.id`、`job.id` 查询。
 - `python services/worker-python/benchmark.py --jobs 12` 在本机用相同 12 个 SKU 对比逐任务启动与常驻进程。排队时间中位数从 4266 降到 1328 毫秒，结果回调首字节中位数从 4578 降到 1406 毫秒，均无失败。加 `--fail-at 6` 时两组各失败 1 项，其余产物摘要相同。该基准使用本机 HTTP 调度器，未包含生产网络和数据库延迟。目前只独立部署媒体计算。分析和索引继续在 API 内运行。
 
+## 修改仓储时
+
+调用方要等待仓储初始化、读写和关闭。需要原子提交的多次读写放进同一段 `store.db.transaction(async () => { ... })`。嵌套调用复用当前连接，内部事务失败会让外层事务回滚。事务内完成所有写入再返回，迟到的异步任务不能继续使用该事务。模型请求、邮件和耗时计算放在事务外。运行状态和事件统一通过 `RunLifecycle` 提交。
+
 ## 复验
 
-在本次 Windows 工作树中，受系统盘空间和依赖下载中断影响，Web 与 API 使用 Node 24 Linux 基础镜像挂载已编译文件，Worker 使用单独构建的镜像。实测重建 Web、API 和 Worker 后，登录会话、上传文件、海报字节和审核状态均保留。另用 `pg_dump` 和 `pg_restore` 在空库核对了图像摘要及记录数。标准 Dockerfile 的无缓存构建仍待验证。镜像默认跳过 npm 安装脚本，需要额外原生驱动的 DuckDB、ODBC 连接需单独安装并验证驱动。
+使用本地依赖源和缓存，在 A 盘独立 Linux Docker 引擎中构建了 Web、API 和可选 FastAPI 镜像。Python Worker 复用此前构建的镜像，已逐个核对 88 个输入文件的 SHA-256。用独立 Compose 项目及空卷启动这四项服务、PostgreSQL 和 Redis。容器内直接使用镜像中的应用代码。测试注册、登录、文件上传、海报渲染和审核，重建 Web、API 和 Worker 后再次核对登录会话、文件和审核结果。另用 `pg_dump` 和 `pg_restore` 在空库核对了图像摘要及记录数。镜像默认跳过 npm 安装脚本，外部 DuckDB、ODBC 连接需单独安装并验证原生驱动。
 
-仅在可丢弃的独立 Compose 环境中，把 `AV_TEST_COMPOSE` 设为 `1` 后执行 `node --test scripts/platform-compose.test.mjs`。该用例会创建真实测试账号、上传文件、渲染海报并强制重建三个应用容器。
+仅在可丢弃的独立 Compose 环境中，把 `AV_TEST_COMPOSE` 设为 `1` 后执行 `node --test scripts/platform-compose.test.mjs`。使用非默认端口时，将 `AV_TEST_WEB_PORT` 设置为该环境映射的 Web 端口。此测试会注册账号并强制重建三个应用容器。
+
+运行 `node --test scripts/platform-async.test.mjs` 检查事务回滚、跨请求隔离以及事务结束后拒绝迟到写入。测试持有独立的数据库写锁，在释放锁前检查 `/healthz`，PostgreSQL 还会检查另一条连接能否完成 `/ready`。
 
 执行 `npm run build`、`npm run build:web` 和 `npm run check:boundaries`。安装 Worker 的 `requirements.txt`，测试进程设置 `AV_TEST_POSTGRES_URL`、`AV_TEST_REDIS_URL`、`AV_TEST_WEB=1`。执行 `npm run test:platform`、`npm run test:packages`、`npm run test:web` 和 `npm run smoke:copilotkit-run`。测试数据库需要建模式权限，使用随机测试模式并在结束时清理。未配置依赖时外部集成用例会跳过。

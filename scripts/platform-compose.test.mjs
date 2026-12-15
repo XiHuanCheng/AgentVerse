@@ -15,7 +15,7 @@ test(
     timeout: 420000
   },
   async () => {
-    const baseUrl = "http://127.0.0.1:3000";
+    const baseUrl = "http://127.0.0.1:" + (process.env.AV_TEST_WEB_PORT || "3000");
     const client = createAuthenticatedTestClient({ baseUrl });
     const identity = await client.registerAndLogin();
     const form = new FormData();

@@ -2,7 +2,7 @@
 
 **This branch implements the main P1 through P7 work.** See [server deployment and migration](platform.md) and [run lifecycle](runtime-lifecycle.md). Desktop keeps native startup. The six business modules share one workbench. Rendering runs independently with durable database jobs.
 
-The baseline is `76572f2` (desktop 0.3.2). The original acceptance criteria follow. Native Windows tray operation in RT-010 and a full P3 image rebuild require separate environment checks. Coverage includes PostgreSQL, Redis, Python rendering, the Web proxy, API restart, approval recovery and cross-instance cancellation.
+The baseline is `76572f2` (desktop 0.3.2). The original acceptance criteria follow. Isolated tests covered the RT-010 native Windows tray, P3 image builds and container recreation, and P4 asynchronous repository behavior during lock waits. Coverage includes PostgreSQL, Redis, Python rendering, the Web proxy, API restart, approval recovery and cross-instance cancellation.
 
 ## Eight milestones
 
