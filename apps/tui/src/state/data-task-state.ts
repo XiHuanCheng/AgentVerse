@@ -1,8 +1,3 @@
-import {
-  clampRightPanelWidth,
-  RIGHT_PANEL_DEFAULT_WIDTH,
-} from "./workspace-layout.js";
-
 export type ArtifactKind = "chart" | "csv" | "memo" | "dashboard" | "file";
 export type DataArtifactType = "dataset" | "chart" | "sql" | "report" | "file";
 export type ChartArtifactType = "bar" | "line" | "pie";
@@ -442,6 +437,9 @@ export const DEFAULT_SKILL_ID = DATA_SKILLS[0]!.id;
 const SKILL_STORAGE_KEY = "data-tasks:skill:v1";
 const ACTIVE_LLM_STORAGE_KEY = "data-tasks:active-llm:v1";
 const RIGHT_PANEL_WIDTH_STORAGE_KEY = "data-tasks:right-panel-width:v1";
+// Legacy saved panel widths use pixels. Ink's live layout uses terminal columns.
+const RIGHT_PANEL_DEFAULT_WIDTH = 400;
+const RIGHT_PANEL_MIN_WIDTH = 320;
 
 export function loadRightPanelWidth(): number {
   if (typeof window === "undefined") return RIGHT_PANEL_DEFAULT_WIDTH;
@@ -452,7 +450,7 @@ export function loadRightPanelWidth(): number {
       raw && Number.isFinite(Number.parseFloat(raw)) && Number.parseFloat(raw) > 0
         ? Number.parseFloat(raw)
         : fallback;
-    return clampRightPanelWidth(stored);
+    return Math.max(RIGHT_PANEL_MIN_WIDTH, stored);
   } catch {
     return RIGHT_PANEL_DEFAULT_WIDTH;
   }
