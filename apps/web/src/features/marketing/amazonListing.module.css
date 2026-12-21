@@ -118,7 +118,7 @@
 @supports not (field-sizing: content) {
   .editor textarea { min-height: 60px; }
 }
-@container marketing (max-width: 860px) {
+@container (max-width: 860px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
@@ -126,7 +126,7 @@
   }
   .prices { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@container marketing (max-width: 560px) {
+@container (max-width: 560px) {
   .prices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .layout .visuals { grid-template-columns: minmax(0, 1fr); }
   .actions { width: 100%; }

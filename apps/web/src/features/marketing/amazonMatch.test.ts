@@ -33,6 +33,11 @@ it.each([
   ["Comfy accent chair with arms", "chair"],
   ["Curved bouclé sofa with soft cushions", "sofa"],
   ["Soft throw blanket for the couch", "throw"],
+  ["Soft plush area rug", "rug"],
+  ["Round woven jute rug", "jute"],
+  ["黄麻编织圆毯", "jute"],
+  ["ふわふわ シャギーラグ", "rug"],
+  ["Round plush bathroom rug", "bath"],
 ])("routes %s only to the relevant catalog product", (title, id) => {
   const { picks } = run([sample(title)]);
   expect(picks.map(p => p.product.id)).toEqual([id]);
@@ -45,7 +50,8 @@ it("keeps weak evidence in backups and never fills unsupported categories", () =
   const generic = run([sample("Non-slip, washable floor mats")]);
   expect(generic.picks.length).toBeGreaterThan(0);
   expect(generic.picks.every(p => p.group === "backup")).toBe(true);
-  for (const title of ["Non-slip mouse mat", "防滑手机壳", "Kitchen timer", "Sofa covers", "Rug pad for area rugs"]) {
+  for (const title of ["Non-slip mouse mat", "防滑手机壳", "Kitchen timer", "Sofa covers", "Rug pad for area rugs",
+    "Reusable rug grippers for round area rugs", "Carpet cleaner for plush rugs", "地毯防滑贴"]) {
     expect(run([sample(title)]).picks).toEqual([]);
   }
   expect(run([])).toEqual({ picks: [], themes: [] });
@@ -59,6 +65,19 @@ it("interprets translated search titles on a Japanese site without synthesizing 
   expect(picks).toHaveLength(1);
   expect(picks[0].matches).toEqual(["刮沙除尘"]);
   expect(picks[0].skus[0].sku).toBe("RH-ENTRY-6090");
+});
+
+it("does not prioritize a title-only match or promote unverified recurring claims", () => {
+  const rows = [sample("Coir doormat, catches dirt, non slip"), sample("Coir doormat, non slip", { asin: "B000000002" })];
+  const [pick] = run(rows).picks;
+  expect(pick.score).toBeGreaterThanOrEqual(70);
+  expect(pick.action).toBe("小批试卖");
+  expect(pick.reason).toContain("2 款提到「椰棕纤维」");
+  expect(pick.reason).toContain("上架前核实「防滑抓地」");
+  expect(pick.matches).not.toContain("防滑抓地");
+  const verified = rows.map(row => ({ ...row, title: "Coir doormat" }));
+  expect(run(verified).picks[0].action).toBe("小批试卖");
+  expect(run(verified.map(row => ({ ...row, positive: ["Catches dirt"] }))).picks[0].action).toBe("优先上架");
 });
 
 it("deduplicates each source per ASIN, keeps the signals separate and never reads ratings as reviews", () => {
@@ -100,9 +119,12 @@ it("distinguishes market demand from actual verified features, including in mixe
 
 it("prioritizes real demand over the old score, with no impact from the display locale", () => {
   const woven = [sample("Round braided jute area rug", { positive: ["Beautiful woven design"] })];
-  expect(run(woven).picks.map(p => p.product.id)).toEqual(["jute", "rug"]);
-  expect(run(woven).picks.flatMap(p => p.skus)).toHaveLength(4);
-  expect(run([sample("Soft, plush area rug")]).picks.map(p => p.product.id)).toEqual(["rug", "jute"]);
+  const plush = sample("Living room rug", { asin: "B000000002", bullets: ["Soft, plush pile"] });
+  expect(run([plush]).picks.map(p => p.product.id)).toEqual(["rug"]);
+  const mixed = run([...woven, plush]).picks;
+  expect(mixed.flatMap(p => p.skus)).toHaveLength(4);
+  expect(mixed.find(p => p.product.id === "jute")?.asins).toEqual([woven[0].asin]);
+  expect(mixed.find(p => p.product.id === "rug")?.asins).toEqual([plush.asin]);
   expect(run(woven, defaults, en).picks.map(p => [p.product.id, p.score]))
     .toEqual(run(woven).picks.map(p => [p.product.id, p.score]));
   const rich = run([sample("Soft woven warm rug, non-slip. Washable, thin, round, dries quickly, durable, absorbs dirt, ribbed jute")]);

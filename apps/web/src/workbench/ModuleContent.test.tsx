@@ -161,6 +161,23 @@ it("runs the rug campaign from strategy through approval, listing and remediatio
   expect(host.textContent).not.toContain("Ruihe · Sample data");
 });
 
+it("opens with actionable example results, discloses missing product claims and supports a one-click Listing", () => {
+  render("marketing");
+  click("AI 选品");
+  expect(host.textContent).toContain("模拟竞品");
+  expect(host.textContent).toContain("导入采集文件");
+  const first = host.querySelector("article")!;
+  expect(first.textContent).toContain("2 款同类竞品中，2 款提到「刮沙除尘」");
+  expect(first.textContent).toContain("上架前核实「厚度与开门间隙」");
+  expect(first.textContent).toContain("2 款尺寸相近");
+  expect(first.textContent).toContain("竞品标价中位数 $20.00");
+  expect(first.textContent).toContain("RH-ENTRY-4575");
+  click("采纳并制作");
+  const title = host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!;
+  expect(title.value).toContain("45 × 75 cm");
+  expect(title.value).not.toMatch(/thin|low profile/i);
+});
+
 it("previews a same-window collector batch, saves only on confirmation and keeps the chosen local SKU to Studio", () => {
   render("marketing");
   click("AI 选品");

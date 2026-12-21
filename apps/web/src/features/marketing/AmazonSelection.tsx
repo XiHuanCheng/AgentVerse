@@ -51,20 +51,25 @@ function defaultProfit(site: AmazonSite) { return site === "US" ? "3" : "300"; }
 function places(site: AmazonSite) { return site === "US" ? "0.01" : "1"; }
 
 export function AmazonSelection({ t, products, session, legacy, back }: Props) {
-  const { batch } = session;
-  const [starting, setStarting] = useState(!batch);
+  // An unsaved example lets a first-time visitor try a real decision. Only
+  // explicitly confirmed batches ever replace the last analysis in storage.
+  const batch = useMemo<AmazonBatch>(() => session.batch ?? {
+    samples: exampleSamples("US"), demo: true, limit: 10,
+    settings: { site: "US", minMargin: 15, minProfit: 3 },
+  }, [session.batch]);
+  const [starting, setStarting] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [ignored, setIgnored] = useState<string[]>([]);
-  const [site, setSite] = useState<AmazonSite>(batch?.settings.site ?? "US");
-  const [limit, setLimit] = useState<10 | 20>(batch?.limit ?? 10);
-  const [margin, setMargin] = useState(batch ? String(batch.settings.minMargin ?? "") : "15");
-  const [profit, setProfit] = useState(batch ? String(batch.settings.minProfit ?? "") : defaultProfit(site));
+  const [site, setSite] = useState(batch.settings.site);
+  const [limit, setLimit] = useState(batch.limit);
+  const [margin, setMargin] = useState(String(batch.settings.minMargin ?? ""));
+  const [profit, setProfit] = useState(String(batch.settings.minProfit ?? ""));
   const [error, setError] = useState("");
   const [group, setGroup] = useState<Group>();
   const [editing, setEditing] = useState<{ pick: AmazonPick; sku: AmazonSku }>();
   const input = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLElement>(null);
-  const analysis = useMemo(() => batch && analyzeAmazon(batch.samples, products, batch.settings, t), [batch, products, t]);
+  const analysis = useMemo(() => analyzeAmazon(batch.samples, products, batch.settings, t), [batch, products, t]);
 
   function resetSite(next: AmazonSite) {
     if (next !== site) setProfit(defaultProfit(next));
@@ -103,7 +108,7 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
   }, [editing, preview, batch, starting]);
 
   function confirm(listing: AmazonListing) {
-    if (!editing || !batch) return;
+    if (!editing) return;
     const { pick, sku } = editing;
     const destination = batch.settings.site;
     const jp = destination === "JP";
@@ -140,7 +145,7 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
     </option>)}
   </select></label>;
 
-  if (editing && batch) return <section ref={top}>
+  if (editing) return <section ref={top}>
     <AmazonListingEditor {...editing} site={batch.settings.site} t={t} onBack={() => setEditing(undefined)} onConfirm={confirm}/>
   </section>;
 
@@ -152,8 +157,9 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
       </div>
       <div className={css.inline}>
         <button type="button" className={css.secondary} onClick={legacy}>{t("多平台选品", "Other platforms")}</button>
-        {batch && !preview && <button type="button" className={css.primary} onClick={() => { setStarting(!starting); setError(""); }}>
-          <RefreshCw size={15}/>{starting ? t("返回上次分析", "Last results") : t("新建分析", "New analysis")}</button>}
+        {!preview && <button type="button" className={css.secondary} onClick={() => { setStarting(!starting); setError(""); }}>
+          <RefreshCw size={15}/>{starting ? session.batch ? t("返回上次分析", "Last results") : t("返回示例推荐", "Example results") : t("新建分析", "New analysis")}</button>}
+        {!starting && !preview && chooseFile}
       </div>
     </header>
     <input hidden ref={input} type="file" accept=".json,application/json" aria-label={t("采集 JSON", "Collector JSON")}
@@ -211,12 +217,12 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
         <label>{t("每榜上限", "Per list")}<select value={limit} onChange={e => setLimit(e.target.value === "10" ? 10 : 20)}><option value="10">Top 10</option><option value="20">Top 20</option></select></label>
         <button type="button" className={css.secondary} onClick={() => {
           setPreview(undefined); setError(""); setIgnored([]);
-          if (batch) { setSite(batch.settings.site); setProfit(String(batch.settings.minProfit ?? "")); setMargin(String(batch.settings.minMargin ?? "")); setLimit(batch.limit); }
+          setSite(batch.settings.site); setProfit(String(batch.settings.minProfit ?? "")); setMargin(String(batch.settings.minMargin ?? "")); setLimit(batch.limit);
         }}>{t("取消", "Cancel")}</button>
         <button type="submit" disabled={!selected.length} className={css.primary}><PackageSearch size={17}/>{t("确认并分析", "Analyze selection")}</button>
       </div>
     </form>}
-    {batch && analysis && !starting && !preview && <Results t={t} batch={batch} {...analysis} group={group} setGroup={setGroup} edit={(pick, sku) => setEditing({ pick, sku })}
+    {!starting && !preview && <Results t={t} batch={batch} {...analysis} group={group} setGroup={setGroup} edit={(pick, sku) => setEditing({ pick, sku })}
       revise={() => {
         setSite(batch.settings.site);
         setProfit(String(batch.settings.minProfit ?? ""));
@@ -246,19 +252,21 @@ function Results({ t, batch, themes, picks, group, setGroup, edit, revise }: {
     <div className={css.market}>
       <div className={css.row}>
         <div className={css.inline}>
-          <h3>{settings.site === "US" ? t("美国站", "US") : t("日本站", "Japan")} · {t("市场需求", "Market needs")} Top 10</h3>
-          <span className={css.tag}>{demo ? t("模拟竞品", "Example data") : t("插件导入", "Imported")} · {samples.length}</span>
+          <span className={css.tag}>{demo ? t("模拟竞品", "Example data") : t("插件导入", "Imported")} · {settings.site === "US" ? t("美国站", "US") : t("日本站", "Japan")} · {samples.length} {t("款", "items")}</span>
+          <span className={css.muted}>{t("本机测试商品 · 利润为模拟试算", "Local test catalog · Simulated profit")}</span>
         </div>
         <button type="button" className={css.link} onClick={revise}>{t("调整样本与门槛", "Edit samples & thresholds")}</button>
       </div>
-      <div className={css.themes}>{themes.map((theme, i) =>
-        <span key={theme.name}><b>{i + 1}</b> {theme.name} <small>{theme.mentions}/{samples.length}</small></span>)}
-        {!themes.length && <p>{t("暂未识别具体卖点，可补充详情页。", "No clear themes. Add product details.")}</p>}
-      </div>
       <details>
-        <summary>{t("查看依据", "Evidence")} · {t("详情卖点", "Details")} {count("bullets")} · {t("好评", "Praise")} {count("positive")} · {t("差评", "Issues")} {count("negative")} {t("款", "items")}
-          {incomplete && <em> · {t("资料不全，仅按已获取内容分析", "Partial evidence only")}</em>}
+        <summary><strong>{t("市场需求", "Market needs")} Top 10</strong>
+          {themes.length > 0 && " · " + themes.slice(0, 3).map(theme => theme.name).join(t("、", ", "))}
+          {incomplete && <em> · {t("资料不全，仅按已有内容分析", "Partial evidence only")}</em>}
         </summary>
+        <div className={css.themes}>{themes.map((theme, i) =>
+          <span key={theme.name}><b>{i + 1}</b> {theme.name} <small>{theme.mentions}/{samples.length}</small></span>)}
+          {!themes.length && <p>{t("暂未识别具体卖点，可补充详情页。", "No clear themes. Add product details.")}</p>}
+        </div>
+        <p>{t("详情卖点", "Details")} {count("bullets")} · {t("好评", "Praise")} {count("positive")} · {t("差评", "Issues")} {count("negative")} {t("款", "items")}</p>
         <p className={css.muted}>{t("同一商品每个主题只计一次。以下是有相关内容的商品数，缺失不计为负面反馈。", "Unique products per topic. Missing evidence does not imply a negative review.")}</p>
         {themes.map(theme => <details key={theme.name} className={css.themeLine}>
           <summary>{theme.name} · {t("标题与卖点", "Claims")} {theme.claims} · {t("好评", "Praise")} {theme.positive} · {t("差评", "Issues")} {theme.negative}</summary>
@@ -267,15 +275,14 @@ function Results({ t, batch, themes, picks, group, setGroup, edit, revise }: {
         <details className={css.themeLine}><summary>{t("全部竞品原文", "All source text")}</summary><Evidence samples={samples} t={t}/></details>
       </details>
     </div>
-    <div className={css.row}>
+    <div className={css.inline}>
       <h3>{t("自家商品推荐", "Catalog matches")} · Top {limit}</h3>
-      <span className={css.muted}>{t("本机测试商品 · 利润为模拟试算", "Local test catalog · Simulated profit")}</span>
-    </div>
-    <div className={css.tabs} role="group" aria-label={t("推荐分组", "Recommendation groups")}>
+      <div className={css.tabs} role="group" aria-label={t("推荐分组", "Recommendation groups")}>
       {groups.filter(g => g.id === "new" || g.id === "live" || g.items.length).map(g =>
         <button type="button" key={g.id} aria-pressed={active.id === g.id} onClick={() => setGroup(g.id)}>
           {g.label} <span>{Math.min(limit, g.items.length)}</span>
         </button>)}
+      </div>
     </div>
     <div className={css.list}>
       {active.items.slice(0, limit).map((pick, index) =>
@@ -298,9 +305,14 @@ function Recommendation({ t, pick, index, batch, edit }: {
   const sku = skus.find(s => s.sku === chosen) ?? skus[0];
   const cash = (n: number) => amazonMoney(site, n);
   const related = batch.samples.filter(s => pick.asins.includes(s.asin));
+  const reviewed = related.filter(s => s.positive.length || s.negative.length).length;
+  const evidence = !reviewed ? t("暂无评价原文", "No review text")
+    : t(`${reviewed} 款含评价原文`, `${reviewed} with review text`);
   const prices = related.flatMap(s => s.price == null ? [] : [s.price]).sort((a,b) => a - b);
   const mid = Math.floor(prices.length / 2);
-  const median = prices.length % 2 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
+  const scale = site === "US" ? 100 : 1;
+  const median = prices.length % 2 ? prices[mid]
+    : Math.round((Math.round(prices[mid - 1] * scale) + Math.round(prices[mid] * scale)) / 2) / scale;
   const paid = amazonPayPrice(sku.price, sku.discount, site);
   return <article className={css.card}>
     <div className={css.product}>
@@ -328,7 +340,9 @@ function Recommendation({ t, pick, index, batch, edit }: {
       </div>
     </div>
     <details className={css.detail}>
-      <summary><ChevronDown size={16}/>{t("查看评分与依据", "Score & evidence")} · {pick.score}/100</summary>
+      <summary><ChevronDown size={16}/>{t("查看评分与依据", "Score & evidence")} · {pick.score}/100
+        <span className={css.basis}>{evidence}{prices.length > 0 && t(" · 竞品标价中位数 ", " · Median price ") + cash(median)}</span>
+      </summary>
       {breakdown && <p>{t("用途匹配", "Use")} {breakdown.use}/45 · {t("同类样本占比", "Share")} {breakdown.share}/15 · {t("需求匹配", "Demand fit")} {breakdown.demand}/30 · {t("差异化", "Differentiation")} {breakdown.advantage}/10</p>}
       {related.length === 1 && <p>{t("只有一款同类样本，需求匹配分减半。", "Only one matching item, demand points halved.")}</p>}
       <p>{t("自家依据", "Catalog evidence")} · {product.sellingPoint}</p>

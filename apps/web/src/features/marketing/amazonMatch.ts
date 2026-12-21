@@ -122,10 +122,12 @@ export function analyzeAmazon(samples: AmazonSample[], products: Product[], sett
     const missing = skus.find(s => s.cost === undefined && s.stock > 0);
     const group = !skus[0].eligible ? missing ? "cost" : "excluded" :
       match.backup ? "backup" : listed ? "live" : "new";
-    const fit = matches.length ? t("匹配", "Matches ") + matches.join(t("、", ", "))
-      : t("用途相符，具体卖点仍待核实", "Use matches, features unverified");
-    const reason = t(asins.length + " 款同类样本，", asins.length + " related items · ") + fit
-      + (match.gap ? t("。待核实", ". Check: ") + match.gap : "");
+    const reviewed = relevant.filter(row => row.positive.length || row.negative.length).length;
+    const fit = match.support
+      ? t(`${asins.length} 款同类竞品中，${match.support} 款提到「${matches[0]}」，与本款卖点一致。`,
+        `${match.support} of ${asins.length} similar items mention ${matches[0]}, a verified catalog feature.`)
+      : t(`${asins.length} 款竞品用途相符，具体卖点仍待核实。`, `${asins.length} comparable items. Features unverified.`);
+    const reason = fit + (match.gap ? t(`上架前核实「${match.gap}」。`, ` Check ${match.gap} before listing.`) : "");
     let action: string;
     let detail = reason;
     switch (group) {
@@ -143,12 +145,11 @@ export function analyzeAmazon(samples: AmazonSample[], products: Product[], sett
         break;
       case "live":
         action = match.gap ? t("核实商品描述", "Review product details")
-          : !skus[0].listed ? t("新增规格机会", "Test a new variant")
-          : score >= 75 ? t("强化主图卖点", "Highlight benefits")
+          : score >= 75 && reviewed ? t("强化主图卖点", "Highlight benefits")
           : t("补充规格说明", "Clarify dimensions");
         break;
       case "new":
-        action = score >= 70 && asins.length >= 2 ? t("优先上架", "Prioritize launch")
+        action = score >= 70 && reviewed >= 2 && !match.gap ? t("优先上架", "Prioritize launch")
           : t("小批试卖", "Small trial");
     }
     picks.push({ product, score, breakdown: match.breakdown, group, action, reason: detail, matches, advantages, skus, asins });

@@ -15,7 +15,7 @@ const signals = {
   waterproof: ["防水", "Water resistance", /water ?(?:proof|resistant)|防水|撥水/],
   durability: ["耐用性", "Durability", /durab\w*|fray\w*|shed\w*|wears? out|fell apart|耐用|耐久|掉毛|脱落|ほつれ|丈夫|毛抜け/],
   cushion: ["缓冲减压", "Cushioning", /anti ?fatigue|cushion(?:ed|ing)|standing comfort|缓冲|减压|抗疲劳|疲れ|クッション性/],
-  soft: ["柔软触感", "Soft texture", /\b(?:soft\w*|plush|fluffy|cozy|cosy|scratchy|shaggy)\b|柔软|亲肤|绒感|ふわふわ|やわらか|柔らか|肌触り/],
+  soft: ["柔软触感", "Soft texture", /\b(?:soft\w*|plush|fluffy|cozy|cosy|scratchy|shag(?:gy)?)\b|柔软|亲肤|绒感|长绒|ふわふわ|やわらか|柔らか|肌触り|シャギー/],
   woven: ["编织纹理", "Woven texture", /braid\w*|wov\w*|weav\w*|knit\w*|编织|针织|手编|ニット|編み/],
   jute: ["黄麻材质", "Jute", /\bjute\b|黄麻|ジュート/],
   rib: ["条纹肌理", "Ribbed texture", /ribbed|striped?|条纹|リブ|ストライプ/],
@@ -71,16 +71,24 @@ const types: Partial<Record<Kind, RegExp>> = {
 };
 const accessory = /\b(?:rug pads?|rug tape|(?:bath |door ?)?mat holders?|table lamps?|(?:pillow|cushion|sofa|couch|chair)s? (?:cases?|covers?)|pillowcases?|table runners?|mouse (?:pads?|mats?)|(?:car|auto|vehicle|truck|garage|chair|office chair|yoga|gym) (?:floor )?mats?)\b|沙发套|抱枕套|垫套|汽车脚垫|车用脚垫|クッションカバー|ソファカバー|ラグパッド|車用マット/;
 const floor = /\b(?:rugs?|carpets?|(?:door|bath)?mats?|runners?)\b|垫|地毯|圆毯|マット|ラグ|カーペット/;
+const rugAccessory = /\b(?:rug|carpet) (?:grippers?|tape|cleaners?|shampoo|sweepers?|brush\w*|stain removers?)\b|地毯(?:清洁剂|清洗机|防滑贴)|カーペットクリーナー/;
 
-function identify(text: string): Kind[] {
+function identify(text: string, details = ""): Kind[] {
   const hit = (Object.keys(types) as Kind[]).map(kind => ({ kind, index: text.search(types[kind]!) }))
     .filter(hit => hit.index >= 0)
     .filter(hit => !["entry", "bath", "runner"].includes(hit.kind) || floor.test(text))
     .sort((a, b) => a.index - b.index)[0];
   const rugIndex = text.search(/\b(?:rugs?|carpets?)\b|地毯|圆毯|(?:リビング)?ラグ|カーペット/);
   if (hit && (rugIndex < 0 || hit.index <= rugIndex || ["bath", "entry", "runner"].includes(hit.kind))) return [hit.kind];
-  if (rugIndex >= 0) return ["rug", "jute"];
-  return [];
+  if (rugIndex < 0) return [];
+  // Only use material and shape to refine a rug after ruling out bath,
+  // entrance and kitchen use. Generic titles can be clarified by bullets.
+  for (const source of [text, details]) {
+    if (signals.jute[2].test(source)) return ["jute"];
+    if (signals.soft[2].test(source)) return ["rug"];
+    if (signals.round[2].test(source) || signals.woven[2].test(source)) return ["jute"];
+  }
+  return ["rug", "jute"];
 }
 
 function normalize(text: string) {
@@ -117,9 +125,10 @@ export function collectEvidence(samples: AmazonSample[]): Evidence[] {
   }
   return Array.from(grouped.values(), sample => {
     const title = normalize(sample.title);
-    const skip = accessory.test(title);
-    const exact = skip ? [] : identify(title);
-    const similar = skip || exact.length ? [] : identify(normalize(sample.bullets.join(" ")));
+    const details = normalize(sample.bullets.join(" "));
+    const skip = accessory.test(title) || rugAccessory.test(title);
+    const exact = skip ? [] : identify(title, details);
+    const similar = skip || exact.length ? [] : identify(details);
     if (!skip && !exact.length && !similar.length && /\bfloor mats?\b|地垫|フロアマット/.test(title)) {
       similar.push("entry", "bath", "runner");
     }
@@ -160,9 +169,13 @@ export function evidenceFor(productId: string, rows: Evidence[], t: Translate) {
   const demand = topics.map(key => {
     const weight = relevant.reduce((n, row) => n + (row.positive.has(key) ? 2 : row.claims.has(key) ? 1 : 0), 0);
     const complaints = relevant.filter(r => r.negative.has(key)).length;
-    return { key, weight, complaints };
+    const support = relevant.filter(row => row.positive.has(key) || row.claims.has(key)).length;
+    return { key, weight, complaints, support };
   }).filter(d => d.weight || d.complaints).sort((a, b) => b.weight + b.complaints - a.weight - a.complaints).slice(0, 10);
   const matched = demand.filter(d => d.weight > 0 && supported.includes(d.key));
+  const unverified = demand.filter(d => !supported.includes(d.key));
+  const gap = unverified.find(d => d.complaints >= 2)
+    ?? unverified.find(d => d.support >= 2 && d.support >= relevant.length / 2);
   const advantage = demand.filter(d => supported.includes(d.key) && relevant.filter(row => row.problems.has(d.key)).length >= 2);
   const total = demand.reduce((n, d) => n + d.weight, 0);
   const coverage = total ? matched.reduce((n, d) => n + d.weight, 0) / total : 0;
@@ -178,6 +191,7 @@ export function evidenceFor(productId: string, rows: Evidence[], t: Translate) {
     asins: relevant.map(r => r.asin), backup: !exact.length, breakdown,
     score: breakdown.use + breakdown.share + breakdown.demand + breakdown.advantage,
     matches: matched.map(d => name(d.key, t)), advantages: advantage.map(d => name(d.key, t)),
-    gap: demand.filter(d => !supported.includes(d.key) && d.complaints >= 2).map(d => name(d.key, t))[0],
+    support: matched[0]?.support,
+    gap: gap && name(gap.key, t),
   };
 }
