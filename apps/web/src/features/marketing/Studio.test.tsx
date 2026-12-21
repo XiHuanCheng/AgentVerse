@@ -7,7 +7,7 @@ import { present, seed } from "./service";
 import { makeDraft, variantLabel } from "./draft";
 import { imageOutput } from "./imageOutput";
 import { Studio } from "./Studio";
-import type { Draft, Translate, Workspace } from "./types";
+import type { Draft, Strategy, Translate, Workspace } from "./types";
 
 vi.mock("./studio.module.css", () => ({ default: {} }));
 vi.mock("./media.module.css", () => ({ default: {} }));
@@ -25,10 +25,11 @@ let host: HTMLDivElement;
 const submit = vi.fn();
 const rate = vi.fn();
 let current: Draft;
+let strategies: Strategy[];
 function render(draft: Draft) {
   current = draft;
   const w: Workspace = {
-    t: zh, products, assets, draft, submit, rate, setDraft: render, tasks: [], favorites: [], strategies: [], alerts: [],
+    t: zh, products, assets, draft, submit, rate, setDraft: render, tasks: [], favorites: [], strategies, alerts: [],
     create: vi.fn(), viewAsset: vi.fn(), favorite: vi.fn(), review: vi.fn(), retry: vi.fn(), redo: vi.fn(),
     accept: vi.fn(), reject: vi.fn(), publish: vi.fn(), fix: vi.fn(), resolve: vi.fn(),
   };
@@ -71,11 +72,87 @@ function approveEveryShot(count: number) {
 }
 
 beforeEach(() => {
+  strategies = [];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("React", React);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+});
+
+function amazonDraft() {
+  const listing = {
+    title: "オリジナルラグ", bullets: ["ふかふかの毛並み", "クリーム色", "長方形", "リビング用", "160 × 230 cm"],
+    description: "リビングの足元に。" + "立体的な模様が浮かびます。".repeat(36),
+    images: "白い背景で全体を写す。", video: "横から毛並みを撮影する。",
+  };
+  const plan: Strategy = {
+    id: "amazon-jp", channel: "Amazon", market: "日本", language: "ja", productId: rug.id,
+    sku: "RH-RUG-160230", spec: "160 × 230 cm", stock: 32, price: "¥9,980", offer: "优惠 10% · ¥8,982",
+    point: rug.sellingPoint, reason: "款式相符", assetIds: [], stage: "making", amazonListing: listing,
+  };
+  strategies = [plan];
+  const draft = makeDraft(rug, { kind: "copy", strategyId: plan.id, channel: plan.channel, language: plan.language,
+    spec: plan.spec, copyText: [listing.title, ...listing.bullets, listing.description].join("\n\n"),
+    prompt: [listing.title, plan.spec, plan.point].join(" · ") }, zh);
+  return { plan, listing, draft };
+}
+
+it("keeps edits per Amazon copy format and uses each confirmed visual brief in Studio", () => {
+  const { draft, plan, listing } = amazonDraft();
+  act(() => render(draft));
+  for (const text of ["亚马逊日本站", "库存 32", plan.sku, plan.spec, plan.price, plan.offer]) {
+    expect(host.textContent).toContain(text);
+  }
+  for (const label of ["关联商品", "投放平台", "目标语言"]) {
+    expect(field(label).querySelector("select")?.disabled).toBe(true);
+  }
+  const copy = () => field("本地化文案").querySelector("textarea")!;
+  expect(copy().value.length).toBeGreaterThan(500);
+  expect(copy().hasAttribute("maxlength")).toBe(false);
+  click("加购买引导");
+  const edited = draft.copyText + "\nお部屋に取り入れてみませんか。";
+  expect(current.copyText).toBe(edited);
+  click("商品标题");
+  expect(copy().value).toBe(listing.title);
+  edit(copy(), "編集したタイトル");
+  click("五点描述");
+  expect(copy().value).toBe(listing.bullets.join("\n"));
+  click("商品描述");
+  expect(copy().value).toBe(listing.description);
+  click("完整文案");
+  expect(copy().value).toBe(edited);
+  click("商品标题");
+  expect(copy().value).toBe("編集したタイトル");
+  click("图片生成");
+  expect(current).toMatchObject({ prompt: listing.images, copyText: "編集したタイトル" });
+  edit(host.querySelector<HTMLTextAreaElement>("#marketing-brief")!, "新しい背景。");
+  click("用作视频参考");
+  expect(current).toMatchObject({ kind: "video", prompt: listing.video, copyText: "編集したタイトル" });
+  click("生成分镜");
+  expect(current.shots[0].prompt).toContain(listing.video);
+  click("图片生成");
+  expect(current.prompt).toBe("新しい背景。");
+  click("恢复方案提示词");
+  expect(current.prompt).toBe(listing.images);
+  click("文案生成");
+  expect(current).toMatchObject({ variant: "title", prompt: draft.prompt, copyText: "編集したタイトル" });
+  click("生成文案");
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ strategyId: plan.id, spec: plan.spec, channel: "Amazon",
+    language: "ja", copyText: "編集したタイトル" }));
+  expect(listing.title).toBe("オリジナルラグ");
+});
+
+it("blocks mismatched Amazon drafts and restores the approved brief when reusing a linked asset", () => {
+  const { draft, listing } = amazonDraft();
+  for (const patch of [{ productId: "bath" }, { spec: "200 × 300 cm" }, { channel: "Shopify" }, { language: "en" as const }]) {
+    act(() => render({ ...draft, ...patch }));
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.querySelector("form")).toBeNull();
+  }
+  act(() => render(makeDraft(rug, { ...draft, kind: "image", spec: undefined, prompt: undefined }, zh)));
+  click("生成图片");
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ prompt: listing.images, spec: draft.spec }));
 });
 
 afterEach(() => {

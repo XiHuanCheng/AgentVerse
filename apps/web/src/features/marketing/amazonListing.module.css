@@ -1,0 +1,136 @@
+.editor {
+  --gap: clamp(14px, 1.5cqi, 22px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.head, .heading, .actions, .editor button, .item, .editor h3, .field span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.head, .heading, .actions { flex-wrap: wrap; }
+.head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  justify-content: space-between;
+  background: white;
+  padding-block: 10px;
+  margin-block: -10px;
+}
+.heading h2 { font-weight: 650; font-size: 18px; }
+.badge { font-size: 12px; color: #596573; padding: 3px 8px; border-radius: 6px; background: #f1f4f7; }
+.editor button {
+  padding: 8px 13px;
+  border-radius: 8px;
+  font-weight: 550;
+  justify-content: center;
+  line-height: 1.5;
+  transition: background .15s;
+}
+.editor svg { flex: none; }
+.editor .back { width: 32px; height: 32px; padding: 0; }
+.back, .secondary { border: 1px solid #dfe3e9; color: #515b66; }
+.back:hover, .secondary:hover { background: #f7f8fa; }
+.confirm { color: #fff; background: #cf420b; }
+.confirm:not(:disabled):hover { background: #b33706; }
+.confirm:disabled { opacity: .52; }
+.actions span, .discard { color: #b63830; }
+.discard:hover { background: #fef1ef; }
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(310px, 1fr);
+  grid-template-areas: "copy summary" "copy evidence" "visuals evidence";
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  gap: var(--gap);
+}
+.layout > section {
+  display: grid;
+  gap: 14px;
+  padding: clamp(15px, 1.6cqi, 23px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.editor h3 { font-size: 15px; font-weight: 650; }
+.editor h3 svg, .field svg { color: var(--accent); }
+.summary { grid-area: summary; }
+.item { gap: 14px; }
+.item img {
+  width: clamp(84px, 8.5cqi, 116px);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 9px;
+  background: #f5f4f1;
+}
+.item p { font-size: 12px; color: #5a6875; }
+.item .market { color: #ae3e0e; font-weight: 600; }
+.item h3 { margin: 3px 0; font-size: 16px; }
+.prices {
+  border-block: 1px solid var(--line);
+  padding-block: 13px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.prices dt, .source, .prices small { font-size: 12px; color: #626f7c; font-weight: 400; }
+.prices dd { font-size: 15px; font-weight: 600; }
+.prices div:nth-child(3) dd { color: #ba3f0b; }
+.layout .evidence { grid-area: evidence; gap: 8px; }
+.evidence p { line-height: 1.7; color: #536171; }
+.copy { grid-area: copy; }
+.layout .visuals { grid-area: visuals; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field { min-width: 0; align-self: start; }
+.field span, .points legend { margin-bottom: 7px; font-weight: 600; color: #414a56; }
+.points { display: grid; gap: 7px; min-width: 0; }
+.points label { display: flex; align-items: baseline; gap: 8px; }
+.points span { flex: none; width: 16px; text-align: center; color: var(--muted); font-size: 12px; }
+.editor textarea {
+  display: block;
+  background: white;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #dfe3e9;
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.55;
+  field-sizing: content;
+  min-height: 39px;
+  max-height: 290px;
+  resize: vertical;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 85px 20px;
+}
+.editor textarea[rows="3"] { min-height: 82px; }
+.editor textarea[aria-invalid=true] { border-color: #ce443e; }
+.editor textarea:focus { outline: none; border-color: #e47945; box-shadow: 0 0 0 3px #e8561915; }
+
+@supports not (field-sizing: content) {
+  .editor textarea { min-height: 60px; }
+}
+@container marketing (max-width: 860px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: "summary" "copy" "visuals" "evidence";
+  }
+  .prices { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container marketing (max-width: 560px) {
+  .prices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .layout .visuals { grid-template-columns: minmax(0, 1fr); }
+  .actions { width: 100%; }
+  .actions button { flex: 1; }
+  .heading h2 { font-size: 16px; }
+  .editor textarea { scroll-margin-top: 150px; }
+}

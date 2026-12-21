@@ -18,7 +18,7 @@ import css from "./marketing.module.css";
 
 export type Route =
   | { tab: "tasks"; id?: string; filter?: Status | "active" }
-  | { tab: "listings"; id?: string; filter?: Stage; step?: ListingStep; batch?: string[] }
+  | { tab: "listings"; id?: string; filter?: Stage; step?: ListingStep; batch?: string[]; amazon?: boolean }
   | { tab: "alerts"; id?: string; filter?: "active" }
   | { tab: "overview" | "studio" | "assets"; id?: string };
 
@@ -68,7 +68,7 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
     const timer = window.setTimeout(() => notify(""), 3200);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [route.tab, step, posters]);
+  useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [route.tab, step, posters, route.tab === "listings" && route.amazon]);
   useEffect(() => { submitting.current = false; }, [route]);
 
   function create(input: Partial<Draft>) {
@@ -148,6 +148,18 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
       const { productId, language, channel, point, offer, market } = strategy;
       const name = products.find(p => p.id === productId)!.name;
       const copy = strategy.assetIds.map(id => data.assets.find(asset => asset.id === id && asset.kind === "copy")).find(Boolean);
+      if (strategy.amazonListing) {
+        const listing = strategy.amazonListing;
+        if (state.draft?.strategyId === strategy.id && (!copy || state.draft.kind !== "copy")) {
+          go({ tab: "studio" });
+          return;
+        }
+        create({ strategyId: strategy.id, productId, language, channel, sellingPoint: point, spec: strategy.spec,
+          kind: copy ? "image" : "copy", copyText: copy?.copy ?? [listing.title, ...listing.bullets, listing.description].join("\n\n"),
+          amazonEdits: copy?.draft?.amazonEdits,
+          prompt: copy ? listing.images : [listing.title, point].join(" · ") });
+        return;
+      }
       if (strategy.stage === "making" && state.draft?.strategyId === strategy.id && state.draft.kind === "video") {
         go({ tab: "studio" });
         return;
@@ -231,6 +243,12 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
         {route.tab === "studio" && <Studio w={w} onPoster={draft => switchMode(true, draft)}/>}
         {route.tab === "tasks" && <Tasks w={w} taskId={route.id} filter={route.filter} close={close} />}
         {route.tab === "listings" && <ListingFlow w={w} route={route} go={go} close={close}
+          amazon={{ batch: state.amazonBatch,
+            save: amazonBatch => update(s => ({ ...s, amazonBatch })),
+            confirm: strategy => {
+              update(s => ({ ...s, amazonPlans: [strategy, ...(s.amazonPlans ?? [])] }));
+              w.accept(strategy);
+            } }}
           add={picks => {
             update(s => demo.addPicks(s, picks));
             const n = Object.keys(picks).length;

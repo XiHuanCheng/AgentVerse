@@ -2,6 +2,7 @@ import { catalog, localizedCopy, productChannels, recommendations, trafficAlert,
 import { currentBoard, generateBoard, makeDraft, readyForVideo, variantLabel } from "./draft";
 import { candidates, planFor, type Tier } from "./selection";
 import { imageOutput } from "./imageOutput";
+import type { AmazonBatch } from "./amazonTypes";
 import type { Alert, Asset, Draft, Language, Product, Strategy, Task, Translate, Vote } from "./types";
 
 type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & {
@@ -10,6 +11,8 @@ type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & {
 };
 type ListingEdit = Partial<Pick<Strategy, "stage" | "assetIds" | "channel" | "point" | "offer" | "price" | "language">> & { alertId?: string };
 export interface Demo {
+  amazonBatch?: AmazonBatch;
+  amazonPlans?: Strategy[];
   jobs: Job[];
   favorites: string[];
   changes: Record<string, ListingEdit>;
@@ -202,7 +205,8 @@ export function present(state: Demo, t: Translate) {
     const item = pool.get(id);
     return item && ["A", "B", "C"].includes(tier) ? [planFor(item, tier, t)] : [];
   });
-  const strategies = [...selected, ...recommendations(products, t)].map(s => ({ ...s, ...state.changes[s.id] }));
+  const amazonPlans = (state.amazonPlans ?? []).filter(s => products.some(p => p.id === s.productId));
+  const strategies = [...amazonPlans, ...selected, ...recommendations(products, t)].map(s => ({ ...s, ...state.changes[s.id] }));
   const alerts = warnings(t);
   // The hero product has its own deterministic seven-day simulation after publication.
   if (state.alerts["ctr-rug"]) alerts.unshift(trafficAlert("rug", t));

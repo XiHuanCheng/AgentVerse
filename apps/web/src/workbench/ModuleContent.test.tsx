@@ -9,6 +9,8 @@ vi.mock("./previews/preview.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/posters.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/marketing.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/selection.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/amazonSelection.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/amazonListing.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/creativeChat.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/videoReferences.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/studio.module.css", () => ({ default: {} }));
@@ -159,10 +161,64 @@ it("runs the rug campaign from strategy through approval, listing and remediatio
   expect(host.textContent).not.toContain("Ruihe · Sample data");
 });
 
+it("previews a same-window collector batch, saves only on confirmation and keeps the chosen local SKU to Studio", () => {
+  render("marketing");
+  click("AI 选品");
+  const payload = { version: 1, items: [{
+    site: "US", asin: "B000000011", title: "Other brand Non-slip Coir Door Mat 45 x 75 cm",
+    url: "https://www.amazon.com/dp/B000000011", capturedAt: "2026-04-21T03:04:05Z",
+    price: 120, bullets: ["Non-slip backing"], positive: ["Collects dirt"], negative: [],
+  }] };
+  const receive = (origin: string) => act(() => {
+    window.dispatchEvent(new MessageEvent("message", { source: window, origin,
+      data: { type: "datafoundry:amazon-selection", payload } }));
+  });
+  receive("https://unrelated.example");
+  expect(host.textContent).not.toContain("B000000011");
+  receive(location.origin);
+  expect(host.textContent).toContain("采集预览");
+  expect(host.textContent).toContain("B000000011");
+  click("取消");
+  expect(host.textContent).not.toContain("B000000011");
+  receive(location.origin);
+  // happy-dom flags even 3 and 15 as step mismatches for step="0.01".
+  act(() => { host.querySelector('button[type="submit"]')!.closest("form")!
+    .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(host.textContent).toContain("资料不全");
+  expect(host.textContent).toContain("弧线玄关地垫");
+  expect(host.textContent).not.toContain("浴室吸水地垫");
+  click("60 × 90 cm");
+  expect(host.textContent).toContain("$23.75");
+  click("采纳并制作");
+  expect(host.textContent).toContain("RH-ENTRY-6090");
+  const title = host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!;
+  expect(title.value).toContain("60 × 90 cm");
+  expect(title.value).not.toMatch(/other brand|non-slip/i);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(title, "My door mat 60 × 90 cm");
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  click("确认并交给创作中心");
+  expect(host.textContent).toContain("RH-ENTRY-6090");
+  expect(host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!.value).toContain("My door mat");
+  render("plane");
+  render("marketing");
+  click("商品上架");
+  click("制作上架");
+  expect(host.textContent).toContain("60 × 90 cm");
+  click("运营总览");
+  click("AI 选品");
+  expect(host.textContent).toContain("插件导入");
+  click("新建分析");
+  click("返回上次分析");
+  expect(host.textContent).toContain("弧线玄关地垫");
+});
+
 it("takes a manually tiered SKU through strategy, copy edits and persistent result feedback", () => {
   vi.useFakeTimers();
   render("marketing");
   click("AI 选品");
+  click("多平台选品");
   expect(host.querySelectorAll("article")).toHaveLength(24);
   const tier = host.querySelector<HTMLSelectElement>('select[aria-label="确认层级 RH-RUG-160230"]')!;
   act(() => { tier.value = "B"; tier.dispatchEvent(new Event("change", { bubbles: true })); });

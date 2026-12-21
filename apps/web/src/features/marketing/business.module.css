@@ -80,6 +80,11 @@
 .details .identity p, .details > p { margin-top: 4px; color: #6b7380; }
 .details h3, .incident h3 { font-size: 15px; font-weight: 600; }
 .details h4, .fields legend { font-size: 14px; color: #2a3037; font-weight: 600; }
+.listing { border-block: 1px solid #e6e8ed; padding-block: 16px; }
+.listing h4 { margin-bottom: 14px; }
+.listing dd { white-space: pre-wrap; }
+.listing ol { list-style: decimal; padding-inline-start: 20px; }
+.listing li + li { margin-top: 5px; }
 .advice { padding: 16px; background: #fff7f0; border-radius: 10px; }
 .advice h4 { gap: 7px; color: #b94713; margin-bottom: 6px; }
 .advice p { color: #634938; line-height: 1.7; }

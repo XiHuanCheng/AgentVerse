@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>亚马逊竞品采集 · DataFoundry</title>
+  <link rel="stylesheet" href="workspace.css">
+  <script type="module" src="workspace.js"></script>
+</head>
+<body>
+  <header><div class="wrap brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <path d="m12 2 9 5-9 5-9-5zM3 7v10l8 4m1-9v3m9-8v4M8 5l8 4"/>
+      <circle cx="17" cy="17" r="3.5"/><path d="m20 20 2 2"/>
+    </svg>
+    <strong>DataFoundry</strong><span>内容营销</span>
+  </div></header>
+  <main class="wrap">
+    <h1 id="title">亚马逊竞品采集</h1>
+    <p id="intro">在获准使用的搜索页、榜单、商品或评价页点击扩展图标，同站同 ASIN 将合并。数据只保存在本次浏览器会话。</p>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div id="tabs" class="tools">
+      <div class="pair">
+        <button id="US" aria-pressed="true">美国站</button>
+        <button id="JP" aria-pressed="false">日本站</button>
+      </div>
+      <button id="clear">清空当前站</button>
+    </div>
+    <section aria-label="本批竞品">
+      <div class="tools bar">
+        <label id="selection"><input type="checkbox" id="all">全选</label>
+        <span id="summary"></span>
+        <button id="detail">补充详情与评价</button>
+        <button id="stop" hidden>停止补充</button>
+      </div>
+      <div id="items"></div>
+    </section>
+    <p id="help">点击「补充详情与评价」后，插件依次打开所选商品，读取详情页上可见的卖点与评价。每批最多 20 件。缺失字段保留为空。</p>
+    <footer class="tools">
+      <strong id="count"></strong>
+      <button id="preview" class="primary">预览导入 →</button>
+      <div id="confirm" class="pair" hidden>
+        <button id="back">返回修改</button>
+        <button id="download">下载 JSON</button>
+        <button id="send" class="primary">确认发送到本机选品页</button>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

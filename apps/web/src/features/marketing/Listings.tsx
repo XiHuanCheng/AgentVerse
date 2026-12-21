@@ -54,7 +54,8 @@ function StrategyDetails({ product, strategy, w, close }: {
 }) {
   const { t } = w;
   const [edited, setEdited] = useState(strategy);
-  const editable = strategy.stage === "pending";
+  const listing = strategy.amazonListing;
+  const editable = strategy.stage === "pending" && !listing;
   const assets = strategy.assetIds.map(id => w.assets.find(a => a.id === id)).filter(a => !!a);
   return <Drawer title={t("上品策略详情", "Listing strategy")} t={t} close={close} actions={strategy.stage !== "listed" && strategy.stage !== "rejected" && <>
     {editable && <button type="button" className={css.secondary} onClick={() => {
@@ -72,6 +73,7 @@ function StrategyDetails({ product, strategy, w, close }: {
         <StageBadge stage={strategy.stage} t={t} />
       </div>
       {strategy.tier && <p>{strategy.tier} · {tierLabel(strategy.tier, t)}　{strategy.sku} · {strategy.spec}</p>}
+      {listing && <p>SKU {strategy.sku} · {strategy.spec}</p>}
       <section className={css.advice}>
         <h4><Sparkles size={15} aria-hidden />{t("AI 推荐理由", "AI rationale")}</h4>
         <p>{strategy.reason}</p>
@@ -105,6 +107,21 @@ function StrategyDetails({ product, strategy, w, close }: {
         <div><dt>{t("优惠方案", "Offer")}</dt><dd>{strategy.offer}</dd></div>
         <div className={css.full}><dt>{t("核心卖点", "Selling point")}</dt><dd>{strategy.point}</dd></div>
       </dl>}
+      {listing && <section className={css.listing}>
+        <h4>{t("已确认的 Amazon Listing", "Confirmed Amazon listing")}</h4>
+        <dl className={css.fields}>
+          <div className={css.full}><dt>{t("商品标题", "Product title")}</dt>
+            <dd lang={strategy.language}>{listing.title}</dd></div>
+          <div className={css.full}><dt>{t("五点描述", "Five bullet points")}</dt>
+            <dd lang={strategy.language}><ol>{listing.bullets.map((point, i) => <li key={i}>{point}</li>)}</ol></dd></div>
+          <div className={css.full}><dt>{t("商品描述", "Product description")}</dt>
+            <dd lang={strategy.language}>{listing.description}</dd></div>
+          <div className={css.full}><dt>{t("图片建议", "Image direction")}</dt>
+            <dd lang={strategy.language}>{listing.images}</dd></div>
+          <div className={css.full}><dt>{t("视频建议", "Video direction")}</dt>
+            <dd lang={strategy.language}>{listing.video}</dd></div>
+        </dl>
+      </section>}
       {assets.length > 0 && <section className={css.related}>
         <h4>{t("关联素材", "Linked assets")} · {assets.length}</h4>
         {assets.map(a => <button key={a.id} type="button" onClick={() => w.viewAsset(a.id)}>
@@ -167,6 +184,7 @@ export function Listings({ w, filter, strategyId, close, stages = allStages, bat
           <img src={p.imageUrl} alt="" loading="lazy" />
           <span><strong>{p.name}</strong>
             {s.tier && <small>{s.tier} · {tierLabel(s.tier, t)} · {s.spec}</small>}
+            {s.amazonListing && <small>{s.spec} · {s.sku}</small>}
             <small>{t(`库存 ${s.stock ?? p.stock} 件`, `${s.stock ?? p.stock} in stock`)}</small>
           </span>
         </button>

@@ -35,7 +35,7 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
     <section>
       <header className={css.heading}><h2><Sparkles size={18}/>{t("今日上品策略", "Today’s recommendations")}</h2>
         <div className={css.headingActions}>
-          <button className={css.pick} type="button" onClick={() => go({ tab: "listings" })}>
+          <button className={css.pick} type="button" onClick={() => go({ tab: "listings", amazon: true })}>
             <PackageSearch size={15}/>{t("AI 选品", "AI product selection")}
           </button>
           {more("listings")}

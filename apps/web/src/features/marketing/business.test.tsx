@@ -79,6 +79,26 @@ it("offers simulated publication for ready products and closes the routed drawer
   expect(w.publish).toHaveBeenCalledWith("jp");
 });
 
+it("shows the confirmed Amazon fields and exact SKU as read-only details", () => {
+  const listing = {
+    title: "クリーム色のラグ", bullets: ["毛並み", "色合い", "形", "用途", "サイズ"],
+    description: "ソファのそばに。", images: "白い背景に置く。", video: "毛並みを撮影する。",
+  };
+  const strategy = w.strategies[0];
+  Object.assign(strategy, { channel: "Amazon", stage: "making", sku: "RH-RUG-160230",
+    spec: "160 × 230 cm", stock: 32, amazonListing: listing });
+  act(() => root.render(<Listings w={w} strategyId="jp" close={close} />));
+  const dialog = host.querySelector("dialog")!;
+  expect(dialog.querySelectorAll("select, textarea, input")).toHaveLength(0);
+  for (const text of ["RH-RUG-160230", "160 × 230 cm", "库存 32 件", "已确认的 Amazon Listing",
+    listing.title, listing.description, listing.images, listing.video]) {
+    expect(dialog.textContent).toContain(text);
+  }
+  expect([...dialog.querySelectorAll("ol li")].map(node => node.textContent)).toEqual(listing.bullets);
+  act(() => dialogAction("继续制作").click());
+  expect(w.accept).toHaveBeenCalledWith(strategy);
+});
+
 it("shows the daily series, routes remediation, and excludes resolved alerts from the active filter", () => {
   w.t = (_, en) => en;
   w.alerts.push({ ...w.alerts[0], id: "fixed", status: "resolved", title: "closed incident" });

@@ -85,7 +85,8 @@ export function adjustCreative(d: Draft, p: Product, request: string, t: Transla
 
   const exact = request.match(/^(?:请|把|将|修改|调整|替换|重写|\s|set |change |the )*(?:营销|本地化|商品)?(?:文案|copy|text)\s*(?:改成|改为|换成|设为|替换为|修改为|调整为|为|to\b|[:：])\s*(.*)$/i);
   const current = draftCopy(d);
-  const benefit = localizedCopy(p.id, d.language, "points");
+  const points = d.amazonEdits?.format === "points" ? current : d.amazonEdits?.copies.points;
+  const benefit = points?.split("\n")[0] || localizedCopy(p.id, d.language, "points");
   let copy: string | undefined;
   if (exact) copy = unquote(exact[1]);
   else if (d.kind === "copy" || /文案|\bcopy\b/i.test(request)) {
@@ -100,7 +101,7 @@ export function adjustCreative(d: Draft, p: Product, request: string, t: Transla
       copy = current.includes(cta) ? current : current + "\n" + cta;
     } else if (/突出卖点|强调卖点|卖点前置|lead with benefits/i.test(request)) {
       const remainder = current === localizedCopy(p.id, d.language) || current === benefit
-        ? localizedCopy(p.id, d.language, "title")
+        ? d.amazonEdits?.copies.title || localizedCopy(p.id, d.language, "title")
         : current.replace(benefit, "").trim();
       copy = benefit + "\n" + remainder;
     } else if (/温暖|生活化|亲切|口语|warm|friendl|casual/i.test(request)) {
@@ -109,7 +110,8 @@ export function adjustCreative(d: Draft, p: Product, request: string, t: Transla
     }
   }
   if (copy !== undefined) {
-    if (!copy.trim() || copy.length > 500) return unchanged(t("文案需为 1 到 500 个字符，请调整内容。", "Use 1 to 500 characters for the copy."));
+    if (!d.amazonEdits && (!copy.trim() || copy.length > 500)) return unchanged(t("文案需为 1 到 500 个字符，请调整内容。", "Use 1 to 500 characters for the copy."));
+    if (!copy.trim()) return unchanged(t("请填写文案。", "Enter some copy."));
     if (copy === current) return unchanged(t("当前文案无需该调整，可输入“文案改为…”指定新内容。", "No change needed. Try “Copy: …” to replace the text."));
     return apply({ copyText: copy }, t("已更新文案，可在文案框继续修改。", "Updated the copy. You can continue editing it below."));
   }
@@ -141,7 +143,7 @@ export function adjustCreative(d: Draft, p: Product, request: string, t: Transla
   const update = edits.length && suggested === d.prompt
     ? makeDraft(p, { ...d, ...patch, prompt: undefined }, t).prompt
     : [d.prompt.trim(), request].filter(Boolean).join("\n");
-  if (update.length > 1500) return unchanged(t("提示词将超过 1500 字，请先精简。", "Shorten your prompt to stay within 1500 characters."));
+  if (!d.amazonEdits && update.length > 1500) return unchanged(t("提示词将超过 1500 字，请先精简。", "Shorten your prompt to stay within 1500 characters."));
   if (update === d.prompt) return unchanged(t("已使用该设置。", "This setting is already applied."));
   patch.prompt = update;
   if (edits.length) return apply(patch, t(`已应用${edits.join("、")}并更新提示词。预览使用示例素材。`,

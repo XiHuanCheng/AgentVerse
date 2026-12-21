@@ -1,6 +1,7 @@
 import type { Translate } from "../../workbench/previews/shared";
 export type { Translate };
 import type { Tier } from "./selection";
+import type { AmazonListing } from "./amazonTypes";
 export type Vote = "up" | "down";
 export type Kind = "image" | "video" | "copy";
 export type AssetKind = "product" | "scene" | "video" | "copy" | "clip";
@@ -15,6 +16,7 @@ export interface Product {
 // The original workbench's shot and storyboard fields are kept editable.
 export interface Shot { title: string; prompt: string; caption: string; seconds: number; reviewed?: boolean }
 export interface Draft {
+  amazonEdits?: { format: string; copies: Record<string, string>; prompts: Partial<Record<Kind, string>> };
   productId: string; kind: Kind; variant: string; channel: string; language: Language;
   messages?: { request: string; reply: string; vote?: Vote }[];
   spec?: string; boardId?: string; sellingPoint?: string; copyText?: string;
@@ -33,6 +35,7 @@ export interface Asset {
 }
 export type Stage = "pending" | "making" | "ready" | "listed" | "fix" | "rejected";
 export interface Strategy {
+  amazonListing?: AmazonListing;
   tier?: Tier; stock?: number; sku?: string; spec?: string;
   id: string; productId: string; market: string; channel: string; language: Language;
   reason: string; point: string; price: string; offer: string; stage: Stage; assetIds: string[];
