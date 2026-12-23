@@ -106,6 +106,8 @@ import {
 } from "./shop-review-workflow.js";
 
 import { marketingRoute } from "./modules/marketing/index.js";
+import { AmazonListingError, generateAmazonListing } from "./amazon-listing.js";
+import { AmazonModelError, createAmazonGenerator } from "./amazon-model.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const DEFAULT_WORKSPACE_ID = "default";
@@ -194,6 +196,22 @@ const routeConfigRequest = async (
   const root = segments[0] ?? "";
 
   if (root === "marketing") {
+    if (segments.length === 2 && segments[1] === "amazon-listing") {
+      if (request.method !== "POST") return methodNotAllowed();
+      try {
+        const input = await readJsonBody(request);
+        return ok(await generateAmazonListing(input, createAmazonGenerator(context, resolveProfileProvider)));
+      } catch (error) {
+        if (error instanceof AmazonModelError) return fail(error.status, error.code, error.message);
+        if (error instanceof AmazonListingError) {
+          return fail(error.status, error.status === 400 ? "BAD_REQUEST" : "PARSE_FAILED", error.message);
+        }
+        if (error instanceof Error && error.message === "REQUEST_BODY_TOO_LARGE") {
+          return fail(413, "BAD_REQUEST", "Listing 请求过大，请减少竞品或评论数量。");
+        }
+        throw error;
+      }
+    }
     return marketingRoute(request, segments.slice(1), context, readJsonBody);
   }
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { catalog } from "./data";
-import { amazonPayPrice, analyzeAmazon } from "./amazonMatch";
+import { amazonPayPrice, amazonPriceSummary, analyzeAmazon } from "./amazonMatch";
 import type { AmazonSample, AmazonSettings } from "./amazonTypes";
 import type { Translate } from "./types";
 
@@ -183,4 +183,73 @@ it("uses local price proximity if dimensions are absent, and falls back to stock
   expect(run([sample("Doormat 24 x 36 indoor")]).picks[0].skus[0].sku).toBe("RH-ENTRY-4575");
   expect(run([sample("Doormat 60 x 90 cm")], { site: "US", minProfit: 6 }).picks[0].skus[0].sku).toBe("RH-ENTRY-4575");
   expect(run([sample("Car floor mats, anti-slip floor mat for vehicle")]).picks).toHaveLength(0);
+});
+
+function variant(id: number, title: string, data: Partial<AmazonSample> = {}) {
+  return sample(title, { asin: "B00000000" + id, rating: 4.3, reviewCount: 238, ...data });
+}
+
+it("counts one style per theme, traces contributing variants and requires independent complaints", () => {
+  const rows = [
+    variant(1, "Elmsea 舒适 浴垫 快速干燥 40×60厘米", { positive: ["吸水不错"], negative: ["打滑"] }),
+    variant(2, "Elmsea 舒适 浴垫 瞬间干燥 35×50厘米", { negative: ["打滑"] }),
+    variant(3, "Elmsea 舒适 浴垫 瞬间干燥 30×40厘米", { bullets: ["柔软"] }),
+    variant(4, "Elmsea 条纹防滑浴垫 35×50厘米", { bullets: ["条纹"] }),
+  ];
+  const { themes, picks, families } = run(rows);
+  const ids = rows.map(x => x.asin);
+  expect(families).toEqual([ids.slice(0, 3), ids.slice(3)]);
+  expect(themes.find(t => t.name === "速干")).toMatchObject({ mentions: 1, claims: 1, asins: ids.slice(0, 3) });
+  expect(themes.find(t => t.name === "防滑抓地")).toMatchObject({ mentions: 2, negative: 1, asins: [ids[0], ids[1], ids[3]] });
+  expect(themes.find(t => t.name === "柔软触感")?.asins).toEqual([ids[2]]);
+  expect(picks[0]).toMatchObject({ families, asins: ids, advantages: [] });
+  expect(picks[0].reason).toContain("2 款同类竞品");
+  expect(run(rows.toReversed()).picks[0].score).toBe(picks[0].score);
+});
+
+it("does not promote sibling ASINs as independent buyers or independent demand", () => {
+  const rows = ["blue", "white", "green"].map((c, i) =>
+    variant(i + 1, "Oakmill coir doormat 60x90cm " + c, { positive: ["Catches dirt"] }));
+  const [pick] = run(rows).picks;
+  expect(pick.score).toBe(run(rows.slice(0, 1)).picks[0].score);
+  expect(pick.breakdown?.demand).toBe(15);
+  expect(pick.action).toBe("小批试卖");
+  expect(pick.skus[0].reason).toContain("1 款尺寸相近");
+});
+
+it("uses the full shared model code, not just the brand and identical ratings", () => {
+  const rows = [
+    variant(1, "Meadow Home washable kitchen mat 45x180cm sand AP-K-180"),
+    variant(2, "Meadow Home soft kitchen mat 45x180cm blue AP-K-180"),
+    variant(3, "Meadow Home soft kitchen mat 45x180cm blue AP-KK-180"),
+    variant(4, "Meadow House soft kitchen mat 45x180cm blue AP-K-180"),
+  ];
+  expect(run(rows).families).toEqual([[rows[0].asin, rows[1].asin], [rows[2].asin], [rows[3].asin]]);
+});
+
+it("keeps ambiguous titles, competing models and mismatched review pools separate", () => {
+  const rows = [
+    variant(1, "Bath Mat 40x60cm"), variant(2, "Bath Mat 50x80cm"),
+    variant(3, "Seabank Cloud bath mat 40x60cm"), variant(4, "Seabank Breeze bath mat 40x60cm"),
+    variant(5, "Seabank Cloud bath mat 50x80cm", { reviewCount: 321 }),
+    variant(6, "Seabank Cloud bath mat 35x50cm", { rating: 4.1 }),
+    variant(7, "Seabank Cloud bath mat 30x40cm", { reviewCount: undefined }),
+    variant(8, "Riverbank Cloud bath mat 40x60cm"),
+  ];
+  expect(run(rows).families).toBeUndefined();
+  expect(run(rows).picks[0].asins).toHaveLength(rows.length);
+});
+
+it("gives each style one size vote per SKU and one median price, including odd-cent pairs", () => {
+  const rows = [
+    variant(1, "Bayview coir doormat 60x90cm blue", { price: 16 }),
+    variant(2, "Bayview coir doormat 60x90cm green", { price: 19 }),
+    variant(3, "Bayview coir doormat 60x90cm white", { price: 21 }),
+    variant(4, "Blooming coir doormat 45x75cm", { price: 20.99 }),
+    variant(5, "Handmade coir doormat"),
+  ];
+  const [pick] = run(rows).picks;
+  expect(pick.skus[0].sku).toBe("RH-ENTRY-4575");
+  expect(amazonPriceSummary(rows, pick.families)).toEqual({ priced: 2, total: 3, median: 20 });
+  expect(amazonPriceSummary([])).toEqual({ priced: 0, total: 0, median: undefined });
 });

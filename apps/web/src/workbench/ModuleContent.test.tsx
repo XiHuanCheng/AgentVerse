@@ -2,6 +2,8 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { listingInput } from "../features/marketing/amazonListing";
+import { requestAmazonListing } from "../features/marketing/amazonListingClient";
 import ModuleContent from "./ModuleContent";
 
 vi.mock("./previews/preview.module.css", () => ({ default: {} }));
@@ -11,6 +13,7 @@ vi.mock("../features/marketing/marketing.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/selection.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/amazonSelection.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/amazonListing.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/amazonListingClient", () => ({ requestAmazonListing: vi.fn() }));
 vi.mock("../features/marketing/creativeChat.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/videoReferences.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/studio.module.css", () => ({ default: {} }));
@@ -25,6 +28,14 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("React", React);
   vi.stubGlobal("fetch", fetchMock);
+  vi.mocked(requestAmazonListing).mockReset().mockImplementation(async ({ mode, product }: ReturnType<typeof listingInput>) => ({
+    mode, model: mode === "fast" ? "deepseek-flash" : "gpt-5",
+    listing: {
+      title: `Door mat ${product.spec}`, bullets: ["Size", "Shape", "Pattern", "Placement", "Use"],
+      description: "An entryway mat.", images: "Show the front door.", video: "Show placement.",
+    },
+    evidence: { focus: "玄关", review: "除尘", verify: "厚度" },
+  }));
   localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
@@ -161,7 +172,18 @@ it("runs the rug campaign from strategy through approval, listing and remediatio
   expect(host.textContent).not.toContain("Ruihe · Sample data");
 });
 
-it("opens with actionable example results, discloses missing product claims and supports a one-click Listing", () => {
+async function acceptAmazonPick() {
+  expect(requestAmazonListing).not.toHaveBeenCalled();
+  click("采纳并制作");
+  expect(host.querySelector('progress[aria-label="生成中"]')).not.toBeNull();
+  await act(async () => {
+    await new Promise<void>(resolve => queueMicrotask(resolve));
+  });
+  expect(requestAmazonListing).toHaveBeenCalledTimes(1);
+  return vi.mocked(requestAmazonListing).mock.calls[0][0];
+}
+
+it("opens with actionable example results, discloses missing product claims and defaults to standard GPT", async () => {
   render("marketing");
   click("AI 选品");
   expect(host.textContent).toContain("模拟竞品");
@@ -172,13 +194,18 @@ it("opens with actionable example results, discloses missing product claims and 
   expect(first.textContent).toContain("2 款尺寸相近");
   expect(first.textContent).toContain("竞品标价中位数 $20.00");
   expect(first.textContent).toContain("RH-ENTRY-4575");
-  click("采纳并制作");
+  const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!;
+  expect(mode.value).toBe("standard");
+  expect(mode.selectedOptions[0].textContent).toBe("标准 · GPT");
+  const request = await acceptAmazonPick();
+  expect(request).toMatchObject({ mode: "standard", product: { sku: "RH-ENTRY-4575", spec: "45 × 75 cm" } });
+  expect(host.textContent).toContain("标准 · gpt-5");
   const title = host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!;
   expect(title.value).toContain("45 × 75 cm");
   expect(title.value).not.toMatch(/thin|low profile/i);
 });
 
-it("previews a same-window collector batch, saves only on confirmation and keeps the chosen local SKU to Studio", () => {
+it("previews a same-window batch, saves only on confirmation and keeps the chosen SKU from fast DeepSeek to Studio", async () => {
   render("marketing");
   click("AI 选品");
   const payload = { version: 1, items: [{
@@ -206,7 +233,15 @@ it("previews a same-window collector batch, saves only on confirmation and keeps
   expect(host.textContent).not.toContain("浴室吸水地垫");
   click("60 × 90 cm");
   expect(host.textContent).toContain("$23.75");
-  click("采纳并制作");
+  const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!;
+  act(() => { mode.value = "fast"; mode.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(mode.selectedOptions[0].textContent).toBe("快速 · DeepSeek");
+  const request = await acceptAmazonPick();
+  expect(request).toMatchObject({
+    mode: "fast", product: { sku: "RH-ENTRY-6090", spec: "60 × 90 cm" },
+    market: [{ bullets: ["Non-slip backing"], positive: ["Collects dirt"], negative: [] }],
+  });
+  expect(host.textContent).toContain("快速 · deepseek-flash");
   expect(host.textContent).toContain("RH-ENTRY-6090");
   const title = host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!;
   expect(title.value).toContain("60 × 90 cm");

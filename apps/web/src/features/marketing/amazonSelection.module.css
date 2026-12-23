@@ -34,6 +34,16 @@
 .page input[type=checkbox] { width:16px; height:16px; accent-color:var(--accent); }
 .page label { font-size:13px; color:#596472; }
 .panel { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
+.exchange,.comparison { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:10px 12px; border-radius:8px; background:#fff6ef; }
+.exchange label,.comparison div { white-space:nowrap; }
+.page .exchange input { width:105px; margin:0 4px; }
+.quote,.comparison > b { color:#ac3b09; font-weight:600; }
+.comparison small { flex-basis:100%; }
+.merged { margin:8px 0; overflow-wrap:anywhere; color:#586475; font-size:13px; line-height:1.7; }
+.merged summary { color:#ac3b09; }
+.mode { display:flex; flex-wrap:wrap; align-items:center; }
+.mode select { font-weight:550; }
+.notice { flex-basis:100%; }
 .warning { display:flex; align-items:center; gap:6px; color:#9d400e; }
 .samples,.evidence { overflow:auto; max-height:350px; }
 .sampleRow { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; padding:12px 0; border-top:1px solid var(--line); }
@@ -85,6 +95,8 @@
 }
 @container (max-width:560px) {
   .basis { width:100%; margin-left:22px; }
+  .mode { width:100%; justify-content:space-between; }
+  .comparison div { white-space:normal; }
   .product { grid-template-columns:minmax(0,1fr); }
   .panel,.card,.market { padding:14px; }
   .page h2 { font-size:18px; }

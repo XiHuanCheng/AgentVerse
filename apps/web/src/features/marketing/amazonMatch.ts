@@ -80,18 +80,46 @@ function centimeters(value: string, unit: string) {
   return Number(value) * scale;
 }
 
-function variantScore(item: AmazonSku, samples: AmazonSample[]) {
+function medianPrice(prices: number[], site: AmazonSite) {
+  if (!prices.length) return undefined;
+  const scale = units(site);
+  const sorted = prices.map(n => Math.round(n * scale)).sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return (sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)) / scale;
+}
+
+function comparableStyles(samples: AmazonSample[], families?: string[][]) {
+  const byAsin = new Map(samples.map(row => [row.asin.toUpperCase(), row]));
+  const groups = families ?? Array.from(byAsin.keys(), asin => [asin]);
+  return groups.map(group => {
+    const variants = group.map(asin => byAsin.get(asin)!).filter(Boolean);
+    const quotes = variants.flatMap(s => s.price != null && s.price > 0 ? [s.price] : []);
+    return { variants, price: variants.length ? medianPrice(quotes, variants[0].site) : undefined };
+  });
+}
+
+// Use one comparable price per style so a long line of color variants does
+// not move the category median or win an otherwise tied size recommendation.
+export function amazonPriceSummary(samples: AmazonSample[], families?: string[][]) {
+  const styles = comparableStyles(samples, families);
+  const prices = styles.flatMap(row => row.price == null ? [] : [row.price]);
+  return { median: prices.length ? medianPrice(prices, samples[0].site) : undefined, priced: prices.length, total: styles.length };
+}
+
+function variantScore(item: AmazonSku, styles: ReturnType<typeof comparableStyles>) {
   const pair = item.spec.match(/\d+/g)?.map(Number).sort((a, b) => a - b);
   let sizeMatches = 0, priceSimilarity = 0;
-  for (const { price, title } of samples) {
+  for (const { price, variants } of styles) {
     if (price && price > 0) priceSimilarity += Math.min(item.price, price) / Math.max(item.price, price);
     if (pair?.length !== 2) continue;
-    const match = title.normalize("NFKC").match(sizePattern);
-    if (!match || (!match[2] && !match[4])) continue;
-    const dims = [centimeters(match[1], match[2] || match[4]), centimeters(match[3], match[4] || match[2])];
-    if (dims.sort((a, b) => a - b).every((d, i) => Math.abs(pair[i] - d) <= pair[i] * 0.08)) sizeMatches++;
+    if (variants.some(({ title }) => {
+      const match = title.normalize("NFKC").match(sizePattern);
+      if (!match || (!match[2] && !match[4])) return false;
+      const dims = [centimeters(match[1], match[2] || match[4]), centimeters(match[3], match[4] || match[2])];
+      return dims.sort((a, b) => a - b).every((d, i) => Math.abs(pair[i] - d) <= pair[i] * 0.08);
+    })) sizeMatches++;
   }
-  // One ASIN gets at most one size vote. Price only breaks a tie.
+  // Each style can support multiple sizes, but only votes once per size.
   return { sizeMatches, priceSimilarity };
 }
 
@@ -100,13 +128,14 @@ export function analyzeAmazon(samples: AmazonSample[], products: Product[], sett
   const evidence = collectEvidence(siteRows);
   const themes = summarizeEvidence(evidence, t);
   const picks: AmazonPick[] = [];
-  const byAsin = new Map(siteRows.map(s => [s.asin.toUpperCase(), s]));
+  const families = evidence.map(row => row.members.map(member => member.asin));
   const catalog = candidates(products, t);
   for (const product of products) {
     const match = evidenceFor(product.id, evidence, t);
     if (!match) continue;
-    const { asins, score, matches, advantages } = match;
-    const relevant = asins.map(asin => byAsin.get(asin)!);
+    const { score, matches, advantages } = match;
+    const asins = match.families.flat();
+    const relevant = comparableStyles(siteRows, match.families);
     const skus = catalog.filter(item => item.productId === product.id && local[item.sku])
       .map(item => evaluate(item, settings, t))
       .map(sku => ({ sku, ...variantScore(sku, relevant) }))
@@ -122,11 +151,11 @@ export function analyzeAmazon(samples: AmazonSample[], products: Product[], sett
     const missing = skus.find(s => s.cost === undefined && s.stock > 0);
     const group = !skus[0].eligible ? missing ? "cost" : "excluded" :
       match.backup ? "backup" : listed ? "live" : "new";
-    const reviewed = relevant.filter(row => row.positive.length || row.negative.length).length;
+    const reviewed = relevant.filter(style => style.variants.some(row => row.positive.length || row.negative.length)).length;
     const fit = match.support
-      ? t(`${asins.length} 款同类竞品中，${match.support} 款提到「${matches[0]}」，与本款卖点一致。`,
-        `${match.support} of ${asins.length} similar items mention ${matches[0]}, a verified catalog feature.`)
-      : t(`${asins.length} 款竞品用途相符，具体卖点仍待核实。`, `${asins.length} comparable items. Features unverified.`);
+      ? t(`${relevant.length} 款同类竞品中，${match.support} 款提到「${matches[0]}」，与本款卖点一致。`,
+        `${match.support} of ${relevant.length} similar styles mention ${matches[0]}, a verified catalog feature.`)
+      : t(`${relevant.length} 款竞品用途相符，具体卖点仍待核实。`, `${relevant.length} comparable styles. Features unverified.`);
     const reason = fit + (match.gap ? t(`上架前核实「${match.gap}」。`, ` Check ${match.gap} before listing.`) : "");
     let action: string;
     let detail = reason;
@@ -152,8 +181,10 @@ export function analyzeAmazon(samples: AmazonSample[], products: Product[], sett
         action = score >= 70 && reviewed >= 2 && !match.gap ? t("优先上架", "Prioritize launch")
           : t("小批试卖", "Small trial");
     }
-    picks.push({ product, score, breakdown: match.breakdown, group, action, reason: detail, matches, advantages, skus, asins });
+    picks.push({ product, score, breakdown: match.breakdown, group, action, reason: detail, matches, advantages, skus, asins,
+      families: asins.length > relevant.length ? match.families : undefined });
   }
-  picks.sort((a, b) => b.score - a.score || b.asins.length - a.asins.length || a.product.id.localeCompare(b.product.id));
-  return { themes, picks };
+  const breadth = (pick: AmazonPick) => pick.families?.length ?? pick.asins.length;
+  picks.sort((a, b) => b.score - a.score || breadth(b) - breadth(a) || a.product.id.localeCompare(b.product.id));
+  return { themes, picks, families: families.some(row => row.length > 1) ? families : undefined };
 }

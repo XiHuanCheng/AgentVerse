@@ -3,7 +3,7 @@
   "minimum_chrome_version": "116",
   "name": "DataFoundry · 亚马逊选品",
   "description": "从运营打开并获准使用的美国站、日本站页面采集竞品。勾选并预览后传给本机 AI 选品。",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "permissions": ["activeTab", "scripting", "storage"],
   "optional_host_permissions": [
     "https://www.amazon.com/*",

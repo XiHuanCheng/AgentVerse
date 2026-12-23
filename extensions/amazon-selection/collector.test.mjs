@@ -16,7 +16,7 @@ function capture(path, html, host = "www.amazon.com") {
   }
 }
 
-test("US search results only carry product fields, canonical URLs and same-currency prices", () => {
+test("US search results retain original quotes and only set native prices for dollars", () => {
   const card = '<div data-component-type="s-search-result" data-asin="B001234567"><h2>Door mat</h2>' +
     '<div class="a-price"><span class="a-offscreen">$12.34</span></div>' +
     '<div data-cy="reviews-block"><span class="a-icon-alt">4.3 out of 5 stars</span>' +
@@ -28,9 +28,13 @@ test("US search results only carry product fields, canonical URLs and same-curre
   const [first, second] = items;
   assert.equal(first.url, "https://www.amazon.com/dp/B001234567");
   assert.equal(first.price, 12.34);
+  assert.equal(first.sourcePrice, 12.34);
+  assert.equal(first.currency, "USD");
   assert.equal(first.rating, 4.3);
   assert.equal(first.reviewCount, 1416);
   assert.equal(second.price, undefined);
+  assert.equal(second.sourcePrice, 980);
+  assert.equal(second.currency, "JPY");
   assert.equal(second.reviewCount, undefined);
   assert.deepEqual(second.negative, []);
   assert.ok(Number.isFinite(Date.parse(second.capturedAt)));
@@ -43,7 +47,38 @@ test("Japanese best sellers use ASIN from link, Japanese rating scale and curren
   assert.equal(items[0].site, "JP");
   assert.equal(items[0].title, "玄関マット");
   assert.equal(items[0].price, 2950);
+  assert.equal(items[0].sourcePrice, 2950);
+  assert.equal(items[0].currency, "JPY");
   assert.equal(items[0].rating, 4.6);
+});
+
+test("Japanese search and detail pages retain the displayed currency through merges", () => {
+  const search = capture("/s?k=mat", '<div data-asin="B123456789" class="s-result-item"><h2>バスマット</h2>' +
+    '<span class="a-price"><span class="a-offscreen">1,200 円</span></span></div>', "www.amazon.co.jp");
+  const detail = capture("/dp/B123456789", '<h1 id="productTitle">バスマット</h1><div id="corePrice_feature_div">' +
+    '<span class="a-price a-text-price"><span class="a-offscreen">USD 16.20</span></span>' +
+    '<span class="a-price"><span class="a-offscreen">USD&nbsp;7.90</span><span>USD7.90</span></span></div>', "www.amazon.co.jp");
+  const noPrice = capture("/dp/B123456789", '<h1 id="productTitle">バスマット</h1>', "www.amazon.co.jp");
+  const rows = [];
+  merge(rows, search.items);
+  assert.equal(rows[0].item.price, 1200);
+  merge(rows, detail.items);
+  merge(rows, noPrice.items);
+  const [result] = selection(rows).items;
+  assert.equal(result.site, "JP");
+  assert.equal(result.sourcePrice, 7.90);
+  assert.equal(result.currency, "USD");
+  assert.equal(Object.hasOwn(result, "price"), false);
+});
+
+test("unsupported, ambiguous and invalid price labels never become native prices", () => {
+  for (const value of ["CAD 11.50", "12.90", "US$ 8–12", "€ 7,90", "USD 7,90", "JPY 0", "JPY 1200 USD"]) {
+    const { items } = capture("/s?k=mat", '<div data-asin="B001234567" class="s-result-item"><h2>Door mat</h2>' +
+      '<span class="a-price"><span class="a-offscreen">' + value + '</span></span></div>');
+    assert.equal(items[0].sourcePrice, undefined, value);
+    assert.equal(items[0].currency, undefined, value);
+    assert.equal(items[0].price, undefined, value);
+  }
 });
 
 test("merge detail with ratings from review pages, drop reviewer information and neutral comments", () => {

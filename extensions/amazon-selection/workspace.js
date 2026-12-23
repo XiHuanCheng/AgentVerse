@@ -63,7 +63,9 @@ function renderRow(row) {
   link.href = item.url;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  const meta = [item.asin, item.price ? (item.site === "JP" ? "¥" : "$") + item.price : "暂无报价",
+  const amount = item.sourcePrice ?? item.price;
+  const currency = item.currency ?? (item.site === "JP" ? "JPY" : "USD");
+  const meta = [item.asin, amount ? currency + " " + amount : "暂无报价",
     item.rating ? item.rating + " 星" : "暂无评分", item.reviewCount != null ? item.reviewCount + " 个评分" : null,
     new Date(item.capturedAt).toLocaleString()].filter(Boolean);
   const badge = node("div", meta.join("　"));

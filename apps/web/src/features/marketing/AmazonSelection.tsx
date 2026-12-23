@@ -3,9 +3,10 @@ import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, ExternalLink, FileUp, 
 import { createClientId } from "../../workbench/workspace-state";
 import { AmazonListingEditor } from "./AmazonListingEditor";
 import { amazonMoney } from "./amazonListing";
-import { analyzeAmazon, amazonPayPrice } from "./amazonMatch";
+import { analyzeAmazon, amazonPayPrice, amazonPriceSummary } from "./amazonMatch";
 import { exampleSamples, importLimit, parseAmazonImport } from "./amazonImport";
-import type { AmazonBatch, AmazonListing, AmazonPick, AmazonSample, AmazonSite, AmazonSku } from "./amazonTypes";
+import { hasForeignPrice, normalizeAmazonPrices } from "./amazonPricing";
+import type { AmazonBatch, AmazonListing, AmazonPick, AmazonSample, AmazonSite, AmazonSku, ListingMode } from "./amazonTypes";
 import type { Product, Strategy, Translate } from "./types";
 import css from "./amazonSelection.module.css";
 
@@ -23,15 +24,39 @@ type Props = {
 };
 
 function Source({ sample, t }: { sample: AmazonSample; t: Translate }) {
+  const foreign = hasForeignPrice(sample);
   return <div className={css.source}>
     <span>{sample.title}</span>
     <small>{sample.url ? <a href={sample.url} target="_blank" rel="noreferrer">{sample.asin} <ExternalLink size={12}/></a> : sample.asin}
-      {sample.price !== undefined && " · " + amazonMoney(sample.site, sample.price)}
+      {foreign && <span className={css.quote}>
+        {" · "}{amazonMoney(sample.currency === "USD" ? "US" : "JP", sample.sourcePrice!)}
+        {sample.price == null ? t("（未参与比价）", " (excluded from comparison)") : " ≈ " + amazonMoney(sample.site, sample.price)}
+      </span>}
+      {!foreign && sample.price != null && " · " + amazonMoney(sample.site, sample.price)}
       {sample.rating !== undefined && " · ★ " + sample.rating}
       {sample.reviewCount !== undefined && " · " + sample.reviewCount + t(" 条评价", " reviews")}
       {sample.capturedAt && " · " + new Date(sample.capturedAt).toLocaleDateString()}
     </small>
   </div>;
+}
+
+function countStyles(samples: AmazonSample[], families: string[][] | undefined, matches: (sample: AmazonSample) => boolean) {
+  const hits = new Set(samples.filter(matches).map(sample => sample.asin));
+  return families?.filter(ids => ids.some(id => hits.has(id))).length ?? hits.size;
+}
+
+function styleCount(asins: number, styles: number, t: Translate) {
+  return (asins > styles ? asins + " ASIN → " : "") + styles + t(" 款", " styles");
+}
+
+function MergedStyles({ families, t }: { families?: string[][]; t: Translate }) {
+  const merged = families?.filter(ids => ids.length > 1);
+  if (!merged?.length) return null;
+  return <details className={css.merged}>
+    <summary>{t("查看同款归并", "View grouped variants")} · {merged.length} {t("组", "groups")}</summary>
+    <p>{t("根据标题、评分和评价数识别疑似同款。每组只计一款，原始记录保留在下方。", "Variants are estimated from titles, ratings and review counts. Each group counts once. Source records are preserved below.")}</p>
+    {merged.map(ids => <div key={ids[0]}>{ids.join(" + ")} → {t("1 款", "1 style")}</div>)}
+  </details>;
 }
 
 function Evidence({ samples, t }: { samples: AmazonSample[]; t: Translate }) {
@@ -53,10 +78,13 @@ function places(site: AmazonSite) { return site === "US" ? "0.01" : "1"; }
 export function AmazonSelection({ t, products, session, legacy, back }: Props) {
   // An unsaved example lets a first-time visitor try a real decision. Only
   // explicitly confirmed batches ever replace the last analysis in storage.
-  const batch = useMemo<AmazonBatch>(() => session.batch ?? {
+  const rawBatch = useMemo<AmazonBatch>(() => session.batch ?? {
     samples: exampleSamples("US"), demo: true, limit: 10,
     settings: { site: "US", minMargin: 15, minProfit: 3 },
   }, [session.batch]);
+  const batch = useMemo(() => ({
+    ...rawBatch, samples: normalizeAmazonPrices(rawBatch.samples, rawBatch.settings.usdJpy),
+  }), [rawBatch]);
   const [starting, setStarting] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [ignored, setIgnored] = useState<string[]>([]);
@@ -64,6 +92,8 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
   const [limit, setLimit] = useState(batch.limit);
   const [margin, setMargin] = useState(String(batch.settings.minMargin ?? ""));
   const [profit, setProfit] = useState(String(batch.settings.minProfit ?? ""));
+  const [rate, setRate] = useState("");
+  const [mode, setMode] = useState<ListingMode>("standard");
   const [error, setError] = useState("");
   const [group, setGroup] = useState<Group>();
   const [editing, setEditing] = useState<{ pick: AmazonPick; sku: AmazonSku }>();
@@ -73,6 +103,7 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
 
   function resetSite(next: AmazonSite) {
     if (next !== site) setProfit(defaultProfit(next));
+    setRate("");
     setSite(next);
     setIgnored([]);
   }
@@ -127,8 +158,11 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
 
   const available = preview?.samples.filter(s => s.site === site) ?? [];
   const selected = available.filter(s => !ignored.includes(s.asin));
+  const foreignCount = selected.filter(hasForeignPrice).length;
+  const usdJpy = foreignCount && Number.isFinite(Number(rate)) && Number(rate) > 0 ? Number(rate) : undefined;
   const demo = () => {
     setPreview({ samples: exampleSamples(site), rejected: 0, merged: 0, demo: true });
+    setRate("");
     setIgnored([]);
     setError("");
   };
@@ -146,7 +180,8 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
   </select></label>;
 
   if (editing) return <section ref={top}>
-    <AmazonListingEditor {...editing} site={batch.settings.site} t={t} onBack={() => setEditing(undefined)} onConfirm={confirm}/>
+    <AmazonListingEditor {...editing} site={batch.settings.site} samples={batch.samples} mode={mode}
+      t={t} onBack={() => setEditing(undefined)} onConfirm={confirm}/>
   </section>;
 
   return <section ref={top} className={css.page} data-amazon-selection-receiver="v1">
@@ -185,12 +220,12 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
             {t("预览示例", "Preview examples")}<ArrowRight size={15}/></button></div>
         </aside>
       </div>
-      <p className={css.muted}>{t("竞品仅作为需求依据。价格、成本和库存均来自本机测试商品，数据保存在当前浏览器。", "Competitors are evidence only. Offers and stock use local test data. Saved in this browser.")}</p>
+      <p className={css.muted}>{t("本品售价、成本和库存使用本机测试数据。选品在浏览器内完成，采纳后由所选模型生成 Listing。", "Your prices, costs and stock use local test data. Matching runs in this browser. Your chosen model writes the listing when you accept a pick.")}</p>
     </>}
     {preview && <form className={css.panel} onSubmit={e => {
       e.preventDefault();
       if (!selected.length) return;
-      session.save({ samples: selected, demo: preview.demo, limit, settings: { site,
+      session.save({ samples: selected, demo: preview.demo, limit, settings: { site, usdJpy,
         minProfit: profit ? Number(profit) : undefined, minMargin: margin ? Number(margin) : undefined } });
       setStarting(false);
       setPreview(undefined);
@@ -203,9 +238,15 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
       </div>
       <p className={css.muted}>{t("仅分析当前站点勾选项。利润门槛为本机试算，留空可关闭。", "Only selected items in this market are analyzed. Leave a local profit floor blank to disable it.")}</p>
       {(preview.rejected > 0 || preview.merged > 0) && <p className={css.warning}>{t("合并重复项 ", "Merged ")}{preview.merged} · {t("忽略无效项 ", "Skipped invalid ")}{preview.rejected}</p>}
+      {foreignCount > 0 && <div className={css.exchange}>
+        <label>1 USD = <input type="number" aria-label={t("美元兑日元汇率", "USD to JPY exchange rate")}
+          inputMode="decimal" min="0.000001" step="any" placeholder={t("手动填写", "Enter rate")}
+          value={rate} onChange={e => setRate(e.target.value)}/> JPY</label>
+        <small>{foreignCount} {t("条外币报价。留空时仅排除外币价格，保留卖点与评价。", "foreign quotes. Leave blank to skip their prices but keep features and reviews.")}</small>
+      </div>}
       <label className={css.check}><input type="checkbox" checked={!ignored.length} onChange={e => setIgnored(e.target.checked ? [] : available.map(row => row.asin))}/>
         {t("全选", "Select all")}</label>
-      <div className={css.samples}>{available.map(row => <div key={row.asin} className={css.sampleRow}>
+      <div className={css.samples}>{normalizeAmazonPrices(available, usdJpy).map(row => <div key={row.asin} className={css.sampleRow}>
         <input type="checkbox" aria-label={row.asin} checked={!ignored.includes(row.asin)}
           onChange={e => setIgnored(e.target.checked ? ignored.filter(a => a !== row.asin) : [...ignored, row.asin])}/>
         <Source sample={row} t={t}/>
@@ -222,20 +263,23 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
         <button type="submit" disabled={!selected.length} className={css.primary}><PackageSearch size={17}/>{t("确认并分析", "Analyze selection")}</button>
       </div>
     </form>}
-    {!starting && !preview && <Results t={t} batch={batch} {...analysis} group={group} setGroup={setGroup} edit={(pick, sku) => setEditing({ pick, sku })}
+    {!starting && !preview && <Results t={t} batch={batch} {...analysis} group={group} setGroup={setGroup}
+      mode={mode} setMode={setMode} edit={(pick, sku) => setEditing({ pick, sku })}
       revise={() => {
         setSite(batch.settings.site);
         setProfit(String(batch.settings.minProfit ?? ""));
         setMargin(String(batch.settings.minMargin ?? ""));
         setLimit(batch.limit);
         setIgnored([]);
-        setPreview({ samples: batch.samples, demo: batch.demo, merged: 0, rejected: 0 });
+        setRate(String(rawBatch.settings.usdJpy ?? ""));
+        setPreview({ samples: rawBatch.samples, demo: rawBatch.demo, merged: 0, rejected: 0 });
       }}/>}
   </section>;
 }
 
-function Results({ t, batch, themes, picks, group, setGroup, edit, revise }: {
+function Results({ t, batch, themes, picks, families, group, setGroup, mode, setMode, edit, revise }: {
   t: Translate; batch: AmazonBatch; group?: Group; setGroup(value: Group): void;
+  mode: ListingMode; setMode(value: ListingMode): void;
   edit(pick: AmazonPick, sku: AmazonSku): void; revise(): void;
 } & ReturnType<typeof analyzeAmazon>) {
   const { samples, settings, demo, limit } = batch;
@@ -246,28 +290,36 @@ function Results({ t, batch, themes, picks, group, setGroup, edit, revise }: {
   ];
   const groups = tabs.map(([id, label]) => ({ id, label, items: picks.filter(p => p.group === id) }));
   const active = groups.find(g => g.id === group) ?? groups.find(g => g.items.length) ?? groups[0];
-  const count = (key: "positive" | "negative" | "bullets") => samples.filter(s => s[key].length > 0).length;
-  const incomplete = count("bullets") < samples.length || count("positive") < samples.length || count("negative") < samples.length;
+  const styles = families?.length ?? samples.length;
+  const count = (key: "positive" | "negative" | "bullets") => countStyles(samples, families, row => row[key].length > 0);
+  const incomplete = count("bullets") < styles || count("positive") < styles || count("negative") < styles;
+  const foreignCount = samples.filter(hasForeignPrice).length;
   return <>
     <div className={css.market}>
       <div className={css.row}>
         <div className={css.inline}>
-          <span className={css.tag}>{demo ? t("模拟竞品", "Example data") : t("插件导入", "Imported")} · {settings.site === "US" ? t("美国站", "US") : t("日本站", "Japan")} · {samples.length} {t("款", "items")}</span>
+          <span className={css.tag}>{demo ? t("模拟竞品", "Example data") : t("插件导入", "Imported")} · {settings.site === "US" ? t("美国站", "US") : t("日本站", "Japan")} · {styleCount(samples.length, styles, t)}</span>
           <span className={css.muted}>{t("本机测试商品 · 利润为模拟试算", "Local test catalog · Simulated profit")}</span>
         </div>
         <button type="button" className={css.link} onClick={revise}>{t("调整样本与门槛", "Edit samples & thresholds")}</button>
       </div>
+      {foreignCount > 0 && <small>
+        {settings.usdJpy ? t("手动汇率 ", "Manual rate ") + "1 USD = " + settings.usdJpy + " JPY"
+          : foreignCount + t(" 条外币报价未参与比价，可在「调整样本与门槛」填写汇率", " foreign prices excluded. Set a rate in Edit samples & thresholds")}
+        {" · "}{t("竞品比价仅供参考，不影响本品利润", "Comparison only. Does not affect your profit.")}
+      </small>}
       <details>
         <summary><strong>{t("市场需求", "Market needs")} Top 10</strong>
           {themes.length > 0 && " · " + themes.slice(0, 3).map(theme => theme.name).join(t("、", ", "))}
           {incomplete && <em> · {t("资料不全，仅按已有内容分析", "Partial evidence only")}</em>}
         </summary>
         <div className={css.themes}>{themes.map((theme, i) =>
-          <span key={theme.name}><b>{i + 1}</b> {theme.name} <small>{theme.mentions}/{samples.length}</small></span>)}
+          <span key={theme.name}><b>{i + 1}</b> {theme.name} <small>{theme.mentions}/{styles}</small></span>)}
           {!themes.length && <p>{t("暂未识别具体卖点，可补充详情页。", "No clear themes. Add product details.")}</p>}
         </div>
         <p>{t("详情卖点", "Details")} {count("bullets")} · {t("好评", "Praise")} {count("positive")} · {t("差评", "Issues")} {count("negative")} {t("款", "items")}</p>
-        <p className={css.muted}>{t("同一商品每个主题只计一次。以下是有相关内容的商品数，缺失不计为负面反馈。", "Unique products per topic. Missing evidence does not imply a negative review.")}</p>
+        <p className={css.muted}>{t("同一款式每个主题只计一次。缺失评价不计为负面反馈。", "Each style counts once per topic. Missing evidence does not imply a negative review.")}</p>
+        <MergedStyles families={families} t={t}/>
         {themes.map(theme => <details key={theme.name} className={css.themeLine}>
           <summary>{theme.name} · {t("标题与卖点", "Claims")} {theme.claims} · {t("好评", "Praise")} {theme.positive} · {t("差评", "Issues")} {theme.negative}</summary>
           <Evidence samples={samples.filter(s => theme.asins.includes(s.asin))} t={t}/>
@@ -275,7 +327,7 @@ function Results({ t, batch, themes, picks, group, setGroup, edit, revise }: {
         <details className={css.themeLine}><summary>{t("全部竞品原文", "All source text")}</summary><Evidence samples={samples} t={t}/></details>
       </details>
     </div>
-    <div className={css.inline}>
+    <div className={css.row}>
       <h3>{t("自家商品推荐", "Catalog matches")} · Top {limit}</h3>
       <div className={css.tabs} role="group" aria-label={t("推荐分组", "Recommendation groups")}>
       {groups.filter(g => g.id === "new" || g.id === "live" || g.items.length).map(g =>
@@ -283,6 +335,13 @@ function Results({ t, batch, themes, picks, group, setGroup, edit, revise }: {
           {g.label} <span>{Math.min(limit, g.items.length)}</span>
         </button>)}
       </div>
+      <label className={css.mode}>{t("Listing 生成模式", "Listing mode")}
+        <select aria-label={t("Listing 生成模式", "Listing mode")} value={mode} onChange={e => setMode(e.target.value as ListingMode)}>
+          <option value="standard">{t("标准 · GPT", "Standard · GPT")}</option>
+          <option value="fast">{t("快速 · DeepSeek", "Fast · DeepSeek")}</option>
+        </select>
+      </label>
+      <small className={css.notice}>{t("采纳时将本品资料、相关竞品卖点与评价摘录发给所选模型，不发送成本或库存。", "Accepting a pick sends product details, relevant competitor features and review excerpts to the selected model. Cost and stock stay private.")}</small>
     </div>
     <div className={css.list}>
       {active.items.slice(0, limit).map((pick, index) =>
@@ -305,15 +364,14 @@ function Recommendation({ t, pick, index, batch, edit }: {
   const sku = skus.find(s => s.sku === chosen) ?? skus[0];
   const cash = (n: number) => amazonMoney(site, n);
   const related = batch.samples.filter(s => pick.asins.includes(s.asin));
-  const reviewed = related.filter(s => s.positive.length || s.negative.length).length;
+  const reviewed = countStyles(related, pick.families, row => row.positive.length + row.negative.length > 0);
   const evidence = !reviewed ? t("暂无评价原文", "No review text")
     : t(`${reviewed} 款含评价原文`, `${reviewed} with review text`);
-  const prices = related.flatMap(s => s.price == null ? [] : [s.price]).sort((a,b) => a - b);
-  const mid = Math.floor(prices.length / 2);
-  const scale = site === "US" ? 100 : 1;
-  const median = prices.length % 2 ? prices[mid]
-    : Math.round((Math.round(prices[mid - 1] * scale) + Math.round(prices[mid] * scale)) / 2) / scale;
+  const { median, priced, total } = amazonPriceSummary(related, pick.families);
   const paid = amazonPayPrice(sku.price, sku.discount, site);
+  const delta = median ? Math.round((paid - median) / median * 1000) / 10 : undefined;
+  const difference = delta == null ? "" : delta === 0 ? t("到手价持平", "Same offer price")
+    : (delta > 0 ? t("到手价高 ", "Offer higher by ") : t("到手价低 ", "Offer lower by ")) + Math.abs(delta).toFixed(1) + "%";
   return <article className={css.card}>
     <div className={css.product}>
       <div className={css.image}><img src={product.imageUrl} alt={product.name}/><b>#{index + 1}</b></div>
@@ -341,15 +399,24 @@ function Recommendation({ t, pick, index, batch, edit }: {
     </div>
     <details className={css.detail}>
       <summary><ChevronDown size={16}/>{t("查看评分与依据", "Score & evidence")} · {pick.score}/100
-        <span className={css.basis}>{evidence}{prices.length > 0 && t(" · 竞品标价中位数 ", " · Median price ") + cash(median)}</span>
+        <span className={css.basis}>
+          {pick.families && styleCount(related.length, total, t) + " · "}{evidence}
+          {median != null && t(" · 竞品标价中位数 ", " · Median price ") + cash(median) + " · " + difference}
+        </span>
       </summary>
       {breakdown && <p>{t("用途匹配", "Use")} {breakdown.use}/45 · {t("同类样本占比", "Share")} {breakdown.share}/15 · {t("需求匹配", "Demand fit")} {breakdown.demand}/30 · {t("差异化", "Differentiation")} {breakdown.advantage}/10</p>}
-      {related.length === 1 && <p>{t("只有一款同类样本，需求匹配分减半。", "Only one matching item, demand points halved.")}</p>}
+      {total === 1 && <p>{t("只有一款同类样本，需求匹配分减半。", "Only one matching item, demand points halved.")}</p>}
       <p>{t("自家依据", "Catalog evidence")} · {product.sellingPoint}</p>
-      {prices.length > 0 && <p>{t("同类竞品标价中位数", "Median comparable price")} {cash(median)}
-        {" · "}{t("有报价的样本 ", "Priced samples ")}{prices.length}/{related.length}</p>}
+      {median != null && <div className={css.comparison}>
+        <div>{t("本品到手价", "Your offer")} <b>{cash(paid)}</b></div>
+        <div>{t("竞品标价中位数", "Median price")} <b>{cash(median)}</b> ({priced}/{total} {t("款可比", "styles priced")})</div>
+        <b>{difference}</b>
+        <small>{pick.families && t("同款先取中位价，再按款比较。", "One median price per style. ")}
+          {t("比价仅供参考，不影响本品利润。", "Comparison only. Does not affect your profit.")}</small>
+      </div>}
       {pick.advantages.length > 0 && <p>{t("差异化优势", "Differentiators")} · {pick.advantages.join(" / ")}</p>}
       {sku.cost !== undefined && <p>{t("折后价", "Offer")} {cash(paid)} − {t("模拟成本", "Cost")} {cash(sku.cost)} = {cash(sku.profit!)}</p>}
+      <MergedStyles families={pick.families} t={t}/>
       <Evidence samples={related} t={t}/>
     </details>
   </article>;

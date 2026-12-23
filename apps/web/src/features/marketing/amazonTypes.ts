@@ -11,6 +11,8 @@ export interface AmazonSample {
   url: string;
   capturedAt: string;
   price?: number;
+  sourcePrice?: number;
+  currency?: "USD" | "JPY";
   rating?: number;
   reviewCount?: number;
   bullets: string[];
@@ -22,6 +24,7 @@ export interface AmazonSettings {
   site: AmazonSite;
   minMargin?: number;
   minProfit?: number;
+  usdJpy?: number;
 }
 
 export interface AmazonTheme {
@@ -48,6 +51,7 @@ export interface AmazonSku {
 }
 
 export interface AmazonPick {
+  families?: string[][];
   breakdown?: { use: number; share: number; demand: number; advantage: number };
   product: Product;
   score: number;
@@ -61,6 +65,7 @@ export interface AmazonPick {
 }
 
 export interface AmazonAnalysis {
+  families?: string[][];
   themes: AmazonTheme[];
   picks: AmazonPick[];
 }
@@ -71,6 +76,15 @@ export interface AmazonListing {
   description: string;
   images: string;
   video: string;
+}
+
+export type ListingMode = "fast" | "standard";
+export interface GeneratedListing {
+  mode: ListingMode;
+  model: string;
+  listing: AmazonListing;
+  evidence: { focus: string; review: string; verify: string };
+  sources?: { positive?: string; negative?: string };
 }
 
 export interface AmazonBatch {

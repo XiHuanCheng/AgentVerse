@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, FileText, Images, NotebookText, Video } from "lucide-react";
-import type { AmazonListing, AmazonPick, AmazonSite, AmazonSku } from "./amazonTypes";
-import { amazonMoney, makeAmazonListing } from "./amazonListing";
+import type { AmazonListing, AmazonPick, AmazonSample, AmazonSite, AmazonSku, GeneratedListing, ListingMode } from "./amazonTypes";
+import { amazonMoney, listingInput, reviewSource } from "./amazonListing";
+import { requestAmazonListing } from "./amazonListingClient";
 import { amazonPayPrice } from "./amazonMatch";
 import type { Translate } from "./types";
 import css from "./amazonListing.module.css";
@@ -10,6 +11,8 @@ type Props = {
   pick: AmazonPick;
   sku: AmazonSku;
   site: AmazonSite;
+  mode: ListingMode;
+  samples: AmazonSample[];
   t: Translate;
   onBack(): void;
   onConfirm(listing: AmazonListing): void;
@@ -17,9 +20,8 @@ type Props = {
 
 export function AmazonListingEditor(props: Props) {
   const { pick, site, sku, t, onBack } = props;
-  const draft = makeAmazonListing(pick.product.id, sku.spec, site);
   const current = pick.skus.find(item => item.sku === sku.sku && item.spec === sku.spec);
-  if (!draft || !current?.eligible || !sku.eligible) {
+  if (!current?.eligible || !sku.eligible) {
     return <section className={css.editor}>
       <p role="alert">{t("当前规格无法生成上架方案，请返回核对商品和规格。",
         "This variant is unavailable. Go back and check the product and variant.")}</p>
@@ -27,11 +29,58 @@ export function AmazonListingEditor(props: Props) {
     </section>;
   }
   // A different site or variant must never inherit the previous editor's copy.
-  const identity = JSON.stringify([site, pick.product.id, current.sku, current.spec]);
-  return <ListingForm key={identity} {...props} sku={current} initial={draft} />;
+  const identity = JSON.stringify([site, pick.product.id, current.sku, current.spec, props.mode]);
+  return <GenerateDraft key={identity} {...props} sku={current} />;
 }
 
-function ListingForm({ pick, sku, site, t, onBack, onConfirm, initial }: Props & { initial: AmazonListing }) {
+function GenerateDraft(props: Props) {
+  const { pick, sku, samples, site, mode, t, onBack } = props;
+  const [input] = useState(() => listingInput(pick, sku, samples, site, mode, t("zh", "en") === "zh" ? "zh" : "en"));
+  const [attempt, retry] = useState(0);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<GeneratedListing>();
+  const count = (key: "bullets" | "positive" | "negative") =>
+    input.market.reduce((total, row) => total + row[key].length, 0);
+  const scope = t(`本次参考 ${input.market.length} 款竞品 · 卖点 ${count("bullets")} · 好评 ${count("positive")} · 差评 ${count("negative")}`,
+    `${input.market.length} styles · ${count("bullets")} claims · ${count("positive")} positive · ${count("negative")} negative`);
+  useEffect(() => {
+    const request = new AbortController();
+    let active = true;
+    const timer = setTimeout(() => request.abort(), 125_000);
+    // Defer past React's development-only effect cleanup to avoid duplicate paid requests.
+    queueMicrotask(async () => {
+      if (!active) return;
+      try {
+        const next = await requestAmazonListing(input, request.signal);
+        if (active) setResult(next);
+      } catch (cause) {
+        if (active) setError(!request.signal.aborted && cause instanceof Error ? cause.message : "timeout");
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+    return () => { active = false; clearTimeout(timer); request.abort(); };
+  }, [input, attempt]);
+
+  if (result) return <ListingForm {...props} result={result} scope={scope} />;
+  const provider = mode === "fast" ? "DeepSeek" : "GPT";
+  return <section className={css.editor}>
+    <div className={css.pending} aria-busy={!error}>
+      <h3><FileText size={18} />{pick.product.name} · {sku.spec} · {provider}</h3>
+      <p>{scope}</p>
+      {error ? <p role="alert">{error === "timeout" ? t("生成超时，请重试。", "Request timed out. Please retry.") : error}</p>
+        : <><progress aria-label={t("生成中", "Generating")} />
+          <p role="status">{t("正在比对买家反馈和本品资料，撰写 Listing…", "Comparing reviews with product facts and drafting your listing…")}</p></>}
+      <div className={css.actions}>
+        <button type="button" className={css.secondary} onClick={onBack}>{t("返回选品", "Back to selection")}</button>
+        {error && <button type="button" className={css.confirm} onClick={() => { setError(""); retry(n => n + 1); }}>{t("重新生成", "Retry")}</button>}
+      </div>
+    </div>
+  </section>;
+}
+
+function ListingForm({ pick, sku, site, samples, t, onBack, onConfirm, result, scope }: Props & { result: GeneratedListing; scope: string }) {
+  const initial = result.listing;
   const [draft, setDraft] = useState(initial);
   const [leaving, setLeaving] = useState(false);
   const jp = site === "JP";
@@ -66,6 +115,7 @@ function ListingForm({ pick, sku, site, t, onBack, onConfirm, initial }: Props &
           onClick={() => changed ? setLeaving(true) : onBack()}><ArrowLeft size={17} /></button>
         <h2>{t("Amazon Listing 上架方案", "Amazon listing plan")}</h2>
         <span className={css.badge}>{jp ? t("日文", "Japanese") : t("英文", "English")}</span>
+        <span className={css.model}>{result.mode === "fast" ? t("快速", "Fast") : t("标准", "Standard")} · {result.model}</span>
       </div>
       {leaving ? <div className={css.actions}>
         <button type="button" className={css.secondary} onClick={() => setLeaving(false)}>{t("继续编辑", "Keep editing")}</button>
@@ -117,7 +167,24 @@ function ListingForm({ pick, sku, site, t, onBack, onConfirm, initial }: Props &
         {field("video", t("视频建议", "Video direction"), 3)}
       </section>
       <section className={css.evidence}>
-        <h3><NotebookText size={16} />{t("选品依据", "Selection evidence")}</h3>
+        <h3><NotebookText size={16} />{t("文案生成依据", "Why this draft")}</h3>
+        <p className={css.scope}>{scope}</p>
+        <p><strong>{t("卖点取舍", "Positioning")}</strong> {result.evidence.focus}</p>
+        <p><strong>{t("买家反馈", "Buyer feedback")}</strong> {result.evidence.review}</p>
+        {(result.sources?.positive || result.sources?.negative) && <details className={css.quotes}>
+          <summary>{t("核对引用的评价原文", "Check original review excerpts")}</summary>
+          {(["positive", "negative"] as const).map(key => {
+            const quote = result.sources?.[key];
+            if (!quote) return null;
+            const source = reviewSource(samples, pick, site, key, quote);
+            return <blockquote key={key}>
+              <strong>{key === "positive" ? t("好评", "Positive") : t("差评", "Negative")}</strong>{source}
+              <p>{quote}</p>
+            </blockquote>;
+          })}
+        </details>}
+        <p className={css.verify}><strong>{t("上架前核实", "Verify before publishing")}</strong> {result.evidence.verify}</p>
+        <h3>{t("选品依据", "Selection evidence")}</h3>
         <p>{pick.reason}</p>
         {sku.reason && sku.reason !== pick.reason && <p>{sku.reason}</p>}
       </section>

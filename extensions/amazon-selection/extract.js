@@ -32,16 +32,20 @@
     return Math.round(Number(part[1]) * multiplier);
   }
 
-  function price(root) {
-    const selector = '.a-price:not(.a-text-price) .a-offscreen, .p13n-sc-price, #priceblock_ourprice, #price_inside_buybox';
+  function quote(root) {
+    const selector = '.a-price:not(.a-text-price), .p13n-sc-price, #priceblock_ourprice, #price_inside_buybox';
     for (const el of root.querySelectorAll(selector)) {
-      const text = clean(el.textContent).normalize("NFKC").replace(/,/g, "");
+      const text = (value(el, ".a-offscreen") || clean(el.textContent)).normalize("NFKC");
       if (!text) continue;
-      // Amazon can display foreign prices based on shipping preferences.
-      const match = site === "JP" ? text.match(/^(?:JP¥|¥|JPY)\s*([\d.]+)|^([\d.]+)\s*円/i)
-        : text.match(/^(?:US\$|\$|USD)\s*([\d.]+)/i);
-      const n = Number(match?.[1] || match?.[2]);
-      return n > 0 && Number.isFinite(n) ? n : undefined;
+      // Delivery preferences can change the display currency. Never infer
+      // a currency from the domain, or mistake a price range for one quote.
+      const match = text.match(/^(US\$|USD\s*\$?|\$|JP¥|JPY\s*¥?|¥)?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*(円|JPY|USD)?$/i);
+      if (!match || !!match[1] === !!match[3]) return;
+      const currency = /^(?:US|\$)/i.test(match[1] || match[3]) ? "USD" : "JPY";
+      const sourcePrice = Number(match[2].replace(/,/g, ""));
+      if (!(sourcePrice > 0) || !Number.isFinite(sourcePrice)) return;
+      const native = currency === (site === "JP" ? "JPY" : "USD");
+      return { sourcePrice, currency, ...(native ? { price: sourcePrice } : {}) };
     }
   }
 
@@ -55,7 +59,7 @@
       : value(root, '[data-cy="reviews-block"] .s-underline-text, a[href*="customerReviews"] .a-size-base, .a-icon-row .a-size-small, .a-icon-row .a-size-base, .s-underline-text');
     const fields = {
       site, asin, title: clean(title).slice(0, 420), url: prefix + "/dp/" + asin, capturedAt,
-      price: cost ? price(cost) : undefined, rating: stars(scoreText), reviewCount: count(countText),
+      ...(cost && quote(cost)), rating: stars(scoreText), reviewCount: count(countText),
       bullets: [], positive: [], negative: []
     };
     // Chrome's tab bridge may coerce undefined values to null.

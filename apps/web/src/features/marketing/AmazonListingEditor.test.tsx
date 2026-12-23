@@ -3,13 +3,15 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AmazonListingEditor } from "./AmazonListingEditor";
-import { amazonMoney, makeAmazonListing } from "./amazonListing";
+import { amazonMoney, listingInput, reviewSource } from "./amazonListing";
+import { requestAmazonListing } from "./amazonListingClient";
 import type { AmazonListing, AmazonPick, AmazonSite, AmazonSku } from "./amazonTypes";
 import { catalog } from "./data";
-import { candidates } from "./selection";
 import type { Translate } from "./types";
 
 vi.mock("./amazonListing.module.css", () => ({ default: {} }));
+vi.mock("./amazonListingClient", () => ({ requestAmazonListing: vi.fn() }));
+const generate = vi.mocked(requestAmazonListing);
 
 const zh: Translate = text => text;
 const en: Translate = (_, text) => text;
@@ -34,6 +36,14 @@ let confirm: ReturnType<typeof vi.fn<(listing: AmazonListing) => void>>;
 let back: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(() => {
+  generate.mockReset().mockImplementation(async input => ({
+    mode: input.mode, model: "gpt-test",
+    listing: {
+      title: (input.site === "JP" ? "玄関マット " : "Entry mat ") + input.product.spec,
+      bullets: ["First", "Second", "Third", "Fourth", "Fifth"], description: "Entryway", images: "Photo", video: "Clip",
+    },
+    evidence: { focus: "Market positioning", review: "Review analysis", verify: "Check height" },
+  }));
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div");
@@ -49,9 +59,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(sku = small, site: AmazonSite = "US", t = zh, source = pick) {
-  act(() => root.render(<AmazonListingEditor pick={source} sku={sku} site={site}
-    t={t} onBack={back} onConfirm={confirm} />));
+async function render(sku = small, site: AmazonSite = "US", t = zh, source = pick) {
+  await act(async () => root.render(<React.StrictMode><AmazonListingEditor pick={source} sku={sku} site={site}
+    samples={[]} mode="standard" t={t} onBack={back} onConfirm={confirm} /></React.StrictMode>));
 }
 
 function button(label: string) {
@@ -68,23 +78,47 @@ function edit(index: number, text: string) {
   });
 }
 
-it("provides five localized bullets and variant-specific media directions for every demo SKU", () => {
-  for (const { productId, spec } of candidates(products, zh)) {
-    for (const site of ["US", "JP"] as const) {
-      const draft = makeAmazonListing(productId, spec, site)!;
-      expect(draft.bullets).toHaveLength(5);
-      expect(new Set(draft.bullets).size).toBe(5);
-      for (const text of [draft.title, draft.images, draft.video, draft.bullets.join(" ")]) {
-        expect(text).toContain(spec);
-        expect(text).toMatch(site === "JP" ? /[ぁ-ヿ]/u : /[A-Za-z]{3}/);
-      }
-    }
-  }
-  expect(makeAmazonListing("B123456789", large.spec, "US")).toBeUndefined();
+it("sends only relevant, bounded evidence per style and local product facts", () => {
+  const sample = { asin: "B123456789", site: "US" as const, price: 123, url: "https://example.org", capturedAt: "",
+    title: "Door mat", bullets: ["Soft"], positive: ["Size works"], negative: ["Slides buyer@example.com"] };
+  const selection = { ...pick, asins: [...pick.asins, "B123456780"], families: [["B123456789", "B123456780"]] };
+  const input = listingInput(selection, small, [
+    sample, { ...sample, asin: "B123456780", positive: ["Nice fit"] },
+    { ...sample, asin: "B555555555", negative: ["Unrelated"] }, { ...sample, site: "JP", title: "Wrong site" },
+  ], "US", "fast", "zh");
+  expect(input.market).toEqual([{ title: "Door mat", bullets: ["Soft"], positive: ["Size works", "Nice fit"], negative: ["Slides"] }]);
+  expect(input.product.sku).toBe(small.sku);
+  expect(reviewSource([sample], selection, "US", "negative", "Slides")).toBe("B123456789");
+  expect(reviewSource([sample], selection, "JP", "negative", "Slides")).toBeUndefined();
+  expect(reviewSource([sample], selection, "US", "positive", "Slides")).toBeUndefined();
+  expect(JSON.stringify(input)).not.toMatch(/cost|stock|https|price|B123456789|waterproof|machine washable|example.com/);
 });
 
-it("keeps competitor evidence out of the editable plan and requires explicit confirmation", () => {
-  render(large);
+it("exposes generation failures without substituting a template and retries only on request", async () => {
+  generate.mockRejectedValueOnce(new Error("GPT 未配置"));
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("GPT 未配置");
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(generate).toHaveBeenCalledTimes(1);
+  await act(async () => button("重新生成").click());
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain("gpt-test");
+  expect(host.textContent).toContain("Check height");
+});
+
+it("cancels a pending request on a SKU change without submitting a stale draft", async () => {
+  generate.mockImplementationOnce(() => new Promise(() => {}));
+  await render();
+  expect(host.querySelector("progress")).toBeTruthy();
+  expect(host.querySelector("textarea")).toBeNull();
+  await render(large);
+  expect(generate.mock.calls[0][1].aborted).toBe(true);
+  expect(host.querySelector("textarea")?.value).toContain(large.spec);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("keeps competitor evidence out of the editable plan and requires explicit confirmation", async () => {
+  await render(large);
   expect(host.textContent).toContain(pick.reason);
   expect(host.textContent).toContain(large.sku);
   expect(host.textContent).toContain("库存 94");
@@ -106,16 +140,17 @@ it("keeps competitor evidence out of the editable plan and requires explicit con
   expect(JSON.stringify(output)).not.toMatch(/B123456789|waterproof|machine washable|45 × 75/);
 });
 
-it("preserves manual edits across UI languages, but resets them on SKU or site changes", () => {
-  render();
+it("preserves manual edits across UI languages, but resets them on SKU or site changes", async () => {
+  await render();
   edit(0, "Edited title");
-  render(small, "US", en);
+  await render(small, "US", en);
+  expect(generate).toHaveBeenCalledTimes(1);
   expect(host.querySelector("textarea")?.value).toBe("Edited title");
-  render(large, "US", en);
+  await render(large, "US", en);
   expect(host.querySelector("textarea")?.value).toContain(large.spec);
   edit(0, "American title");
   const jp = { ...large, price: 3480, cost: 2330, discount: 10, profit: 802, margin: 25.6 };
-  render(jp, "JP", en, { ...pick, skus: [jp] });
+  await render(jp, "JP", en, { ...pick, skus: [jp] });
   expect(host.textContent).toContain("Amazon Japan");
   expect(host.textContent).toContain("¥3,132");
   expect(host.querySelectorAll("textarea[lang=ja]")).toHaveLength(9);
@@ -124,8 +159,8 @@ it("preserves manual edits across UI languages, but resets them on SKU or site c
   expect(confirm.mock.calls[0][0].title).not.toContain("American title");
 });
 
-it("protects edited text on back, and refuses unavailable or unrelated variants", () => {
-  render();
+it("protects edited text on back, and refuses unavailable or unrelated variants", async () => {
+  await render();
   edit(0, "Check the title");
   act(() => button("返回选品").click());
   expect(back).not.toHaveBeenCalled();
@@ -135,7 +170,7 @@ it("protects edited text on back, and refuses unavailable or unrelated variants"
   act(() => button("放弃修改并返回").click());
   expect(back).toHaveBeenCalledOnce();
   for (const sku of [{ ...small, eligible: false }, { ...small, sku: "B123456789" }]) {
-    render(sku);
+    await render(sku);
     expect(host.querySelector('[role="alert"]')).toBeTruthy();
     expect(host.querySelector("textarea")).toBeNull();
   }

@@ -7,7 +7,7 @@ type Signal = [zh: string, en: string, pattern: RegExp];
 const signals = {
   grip: ["防滑抓地", "Grip", /\b(?:non ?skid|non ?slip|anti ?slip|grip(?:py)?|slip\w*|skid\w*|slides?|sliding|stays? in place)\b|防滑|打滑|滑り|すべり|滑る|ずれ|ズレ/],
   absorb: ["吸水", "Absorbency", /\b(?:absorb\w*|soak\w*|puddle\w*|soggy)\b|吸水|吸湿|积水|水滴|水を吸/],
-  dry: ["速干", "Drying speed", /quick dry|dries|drying|to dry|damp|速干|快干|速乾|乾き|乾く|乾か/],
+  dry: ["速干", "Drying speed", /quick dry|dries|drying|to dry|damp|速干|快干|瞬间干燥|速乾|乾き|乾く|乾か/],
   dirt: ["刮沙除尘", "Dirt capture", /\b(?:dirt|dust|mud(?:dy)?|scrap(?:e|ing)\w*|debris|sand|grit)\b|[防除刮拦阻集挡去吸][尘沙砂泥]|灰尘|泥沙|泥土|泥落|砂落|靴の砂|ホコリ|泥除/],
   coir: ["椰棕纤维", "Coir", /coir|coconut fib|椰棕|椰丝|ヤシ|コイヤ/],
   thin: ["厚度与开门间隙", "Thickness & clearance", /low (?:profile|pile)|ultra ?thin|(?:under|catches on) (?:the )?door|door (?:catches|clearance)|\b(?:thin|thick\w*)\b|厚|超薄|卡门|挡门|薄型|薄手|ドア(?:が|に引)/],
@@ -97,7 +97,7 @@ function normalize(text: string) {
 
 type Source = "claims" | "positive" | "negative";
 interface Evidence {
-  asin: string;
+  members: { asin: string; topics: Set<Topic> }[];
   exact: Kind[];
   similar: Kind[];
   claims: Set<Topic>;
@@ -109,6 +109,28 @@ const topics = Object.keys(signals) as Topic[];
 function detect(lines: string[]) {
   const data = normalize(lines.join(" "));
   return new Set(topics.filter(key => signals[key][2].test(data)));
+}
+
+// The collector has no authoritative parent ASIN. Match only when the same
+// rating pool corroborates a branded title with the same use and model/stem.
+// In particular, sharing a brand, stars or a category alone is insufficient.
+const size = /\d+(?:\.\d+)?\s*(?:mm|cm|厘米|毫米|センチ|インチ|inches|in|ft|")?\s*[×✕x*]\s*\d+(?:\.\d+)?\s*(?:mm|cm|厘米|毫米|センチ|インチ|inches|in|ft|")?/giu;
+const color = /\b(?:black|white|grey|gray|blue|green|red|pink|beige|brown|yellow|ivory|navy)\b|(?:深|浅)?(?:黑|白|灰|蓝|绿|红|粉|米|棕|黄|象牙)色|ブラック|ホワイト|ブルー|グレー/gu;
+function familyKey(sample: AmazonSample, kinds: Kind[]) {
+  const { asin, site, rating, reviewCount } = sample;
+  if (kinds.length !== 1 || !rating || !reviewCount || reviewCount < 10) return asin;
+  const title = sample.title.normalize("NFKC").toLowerCase().trim();
+  const brand = title.match(/^\[?(\p{L}[\p{L}\d]+)/u)?.[1];
+  if (!brand || floor.test(brand) || detect([brand]).size
+    || /^(bath|bathroom|door|kitchen|entrance|floor|area|non|anti|quick|home|large|small)$/.test(brand)) return asin;
+  const stem = title.replace(size, " ").replace(color, " ");
+  if (stem === title) return asin;
+  // Keep model suffixes distinct, even within a shared review pool. Only
+  // structured manufacturer codes may override different feature wording.
+  const model = title.match(/\b[a-z]{2,}-[a-z\d]+-\d{3,}$/)?.[0];
+  const identity = model ? title.split(/\s+/).slice(0, 2).join(" ") + " " + model
+    : stem.replace(/(?:瞬间|快速)干燥/g, "速干").replace(/[\s,，()]+/g, " ").trim();
+  return JSON.stringify([site, kinds[0], brand, rating, reviewCount, identity]);
 }
 
 export function collectEvidence(samples: AmazonSample[]): Evidence[] {
@@ -123,7 +145,8 @@ export function collectEvidence(samples: AmazonSample[]): Evidence[] {
       negative: existing.negative.concat(sample.negative),
     });
   }
-  return Array.from(grouped.values(), sample => {
+  const families = new Map<string, Evidence>();
+  for (const sample of grouped.values()) {
     const title = normalize(sample.title);
     const details = normalize(sample.bullets.join(" "));
     const skip = accessory.test(title) || rugAccessory.test(title);
@@ -132,14 +155,25 @@ export function collectEvidence(samples: AmazonSample[]): Evidence[] {
     if (!skip && !exact.length && !similar.length && /\bfloor mats?\b|地垫|フロアマット/.test(title)) {
       similar.push("entry", "bath", "runner");
     }
+    const claims = detect([title, ...sample.bullets]);
+    const positive = detect(sample.positive);
     const negative = detect(sample.negative);
     const reviews = sample.negative.map(normalize);
     const problems = new Set([...negative].filter(k => reviews.some(line => unmet[k]?.test(line))));
-    return {
-      asin: sample.asin, exact, similar,
-      claims: detect([title, ...sample.bullets]), positive: detect(sample.positive), negative, problems,
-    };
-  });
+    const member = { asin: sample.asin, topics: new Set([...claims, ...positive, ...negative]) };
+    const key = familyKey(sample, exact);
+    const family = families.get(key);
+    if (!family) {
+      families.set(key, { members: [member], exact, similar, claims, positive, negative, problems });
+    } else {
+      family.members.push(member);
+      for (const topic of claims) family.claims.add(topic);
+      for (const topic of positive) family.positive.add(topic);
+      for (const topic of negative) family.negative.add(topic);
+      for (const topic of problems) family.problems.add(topic);
+    }
+  }
+  return [...families.values()];
 }
 
 function name(topic: Topic, t: Translate) {
@@ -149,9 +183,10 @@ function name(topic: Topic, t: Translate) {
 
 export function summarizeEvidence(rows: Evidence[], t: Translate): AmazonTheme[] {
   return topics.map(topic => {
-    const asins = rows.filter(r => r.claims.has(topic) || r.positive.has(topic) || r.negative.has(topic)).map(r => r.asin);
+    const relevant = rows.filter(r => r.claims.has(topic) || r.positive.has(topic) || r.negative.has(topic));
+    const asins = relevant.flatMap(r => r.members.filter(s => s.topics.has(topic)).map(s => s.asin));
     const count = (source: Source) => rows.filter(r => r[source].has(topic)).length;
-    return { name: name(topic, t), mentions: asins.length, asins,
+    return { name: name(topic, t), mentions: relevant.length, asins,
       claims: count("claims"), positive: count("positive"), negative: count("negative") };
   }).filter(theme => theme.mentions)
     .sort((a, b) => b.mentions - a.mentions || b.positive + b.negative - a.positive - a.negative).slice(0, 10);
@@ -164,7 +199,7 @@ export function evidenceFor(productId: string, rows: Evidence[], t: Translate) {
   if (!relevant.length) return;
 
   // Recompute on the matching use case; unrelated reviews in a mixed import
-  // must not become evidence for this product. One vote per ASIN and topic.
+  // must not become evidence for this product. One vote per style and topic.
   const supported: Topic[] = verified[kind];
   const demand = topics.map(key => {
     const weight = relevant.reduce((n, row) => n + (row.positive.has(key) ? 2 : row.claims.has(key) ? 1 : 0), 0);
@@ -188,7 +223,7 @@ export function evidenceFor(productId: string, rows: Evidence[], t: Translate) {
     demand: Math.round(30 * coverage * corroboration), advantage: Math.min(10, advantage.length * 5),
   };
   return {
-    asins: relevant.map(r => r.asin), backup: !exact.length, breakdown,
+    families: relevant.map(r => r.members.map(m => m.asin)), backup: !exact.length, breakdown,
     score: breakdown.use + breakdown.share + breakdown.demand + breakdown.advantage,
     matches: matched.map(d => name(d.key, t)), advantages: advantage.map(d => name(d.key, t)),
     support: matched[0]?.support,

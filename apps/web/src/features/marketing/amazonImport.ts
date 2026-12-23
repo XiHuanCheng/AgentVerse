@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeAmazonPrices } from "./amazonPricing";
 import type { AmazonSample, AmazonSite } from "./amazonTypes";
 
 const lines = z.array(z.string().trim().max(3000)).max(50).default([]);
@@ -8,11 +9,13 @@ const item = z.object({
   title: z.string().trim().min(1).max(1200),
   url: z.string().max(2048),
   capturedAt: z.string().max(40).refine(s => Number.isFinite(Date.parse(s))),
-  price: z.number().positive().optional(),
+  price: z.number().finite().positive().optional(),
+  sourcePrice: z.number().finite().positive().optional(),
+  currency: z.enum(["USD", "JPY"]).optional(),
   rating: z.number().min(0).max(5).optional(),
   reviewCount: z.number().int().nonnegative().optional(),
   bullets: lines, positive: lines, negative: lines,
-});
+}).refine(row => (row.sourcePrice === undefined) === (row.currency === undefined));
 
 export const importLimit = 2 * 1024 * 1024;
 export function productUrl(site: AmazonSite, asin: string) {
@@ -37,6 +40,7 @@ function combine(a: string[], b: string[]) {
 export function parseAmazonImport(input: unknown) {
   const payload = z.object({ version: z.literal(1), items: z.array(z.unknown()).min(1).max(100) }).parse(input);
   const map = new Map<string, AmazonSample>();
+  const quotes = new Map<string, AmazonSample>();
   let rejected = 0;
   for (const value of payload.items) {
     const parsed = item.safeParse(value);
@@ -49,9 +53,15 @@ export function parseAmazonImport(input: unknown) {
     const existing = map.get(key);
     const first = existing && Date.parse(existing.capturedAt) > Date.parse(row.capturedAt) ? existing : row;
     const second = first === row ? existing : row;
+    // Price recency is independent of the latest (potentially unpriced) review page.
+    const previous = quotes.get(key);
+    if ((row.sourcePrice != null || row.price != null)
+      && (!previous || Date.parse(row.capturedAt) >= Date.parse(previous.capturedAt))) quotes.set(key, row);
+    const quote = quotes.get(key);
     map.set(key, {
       ...first, url: productUrl(row.site, row.asin),
-      price: first.price ?? second?.price, rating: first.rating ?? second?.rating,
+      price: quote?.price, sourcePrice: quote?.sourcePrice, currency: quote?.currency,
+      rating: first.rating ?? second?.rating,
       reviewCount: first.reviewCount ?? second?.reviewCount,
       bullets: combine(first.bullets, second?.bullets ?? []),
       positive: combine(first.positive, second?.positive ?? []),
@@ -59,7 +69,7 @@ export function parseAmazonImport(input: unknown) {
     });
   }
   if (!map.size) throw new Error("NO_AMAZON_SAMPLES");
-  return { samples: [...map.values()], rejected, merged: payload.items.length - map.size - rejected };
+  return { samples: normalizeAmazonPrices([...map.values()]), rejected, merged: payload.items.length - map.size - rejected };
 }
 
 // Samples deliberately have no navigable URLs or real product identifiers.
