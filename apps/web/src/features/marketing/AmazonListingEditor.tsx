@@ -46,7 +46,7 @@ function GenerateDraft(props: Props) {
   useEffect(() => {
     const request = new AbortController();
     let active = true;
-    const timer = setTimeout(() => request.abort(), 125_000);
+    const timer = setTimeout(() => request.abort(), mode === "standard" ? 185_000 : 125_000);
     // Defer past React's development-only effect cleanup to avoid duplicate paid requests.
     queueMicrotask(async () => {
       if (!active) return;
@@ -60,7 +60,7 @@ function GenerateDraft(props: Props) {
       }
     });
     return () => { active = false; clearTimeout(timer); request.abort(); };
-  }, [input, attempt]);
+  }, [input, attempt, mode]);
 
   if (result) return <ListingForm {...props} result={result} scope={scope} />;
   const provider = mode === "fast" ? "DeepSeek" : "GPT";

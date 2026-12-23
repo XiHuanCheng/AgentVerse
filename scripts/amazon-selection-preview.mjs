@@ -46,7 +46,7 @@ async function localGPT(instruction, data) {
       "-c", 'web_search="disabled"', "-c", "developer_instructions=" + JSON.stringify(instruction), "--json", "-"];
     const stdout = await new Promise((resolve, reject) => {
       const child = execFile(process.platform === "win32" ? "codex.exe" : "codex", args,
-        { cwd, env: clean, windowsHide: true, timeout: 55_000, maxBuffer: 512 * 1024 },
+        { cwd, env: clean, windowsHide: true, timeout: 85_000, maxBuffer: 512 * 1024 },
         (error, output) => error ? reject(error) : resolve(output));
       child.stdin.on("error", reject);
       child.stdin.end(JSON.stringify(data));
@@ -55,7 +55,8 @@ async function localGPT(instruction, data) {
     const message = events.findLast(event => event.type === "item.completed" && event.item.type === "agent_message");
     if (!message || !events.some(event => event.type === "turn.completed")) throw new Error("Missing answer");
     return { model: gpt, text: message.item.text };
-  } catch {
+  } catch (error) {
+    if (error?.killed) throw new AmazonModelError(504, "INTERNAL_ERROR", "本机 GPT 生成超时，请稍后重试。");
     throw new AmazonModelError(502, "INTERNAL_ERROR", "本机 GPT 调用失败，请确认 Codex 已登录、模型可用后重试。");
   } finally {
     await rm(cwd, { recursive: true, force: true });

@@ -38,6 +38,8 @@ it("uses the deployment Flash model in fast mode and the active connected GPT in
   await expect(run("standard")).resolves.toEqual({ text: "{}", model: "openai/gpt-5.1" });
   expect(list).toHaveBeenCalledWith(scope);
   expect(resolve.mock.calls.map(([item]) => item.id)).toEqual(["server-default", "active"]);
+  expect(doGenerate).toHaveBeenNthCalledWith(1, expect.objectContaining({ temperature: 0.2 }));
+  expect(doGenerate).toHaveBeenNthCalledWith(2, expect.not.objectContaining({ temperature: expect.anything() }));
   expect(doGenerate).toHaveBeenCalledWith(expect.objectContaining({
     prompt: [
       { role: "system", content: "Return JSON" },

@@ -21,6 +21,19 @@ const draft = { listing, evidence, sources: { positive: "Catches splashes", nega
 const reply = (text: string) => ({ text, model: "test-model" });
 const generator = () => vi.fn<Parameters<typeof generateAmazonListing>[1]>();
 
+it("preserves model-authored shot lists as editable text without bypassing validation", async () => {
+  const media = { ...listing, images: ["Picture one", "Picture two"], video: ["Opening", "Close-up"] };
+  const generate = generator().mockResolvedValue(reply(JSON.stringify({ ...draft, listing: media })));
+  await expect(generateAmazonListing(input, generate)).resolves.toMatchObject({
+    listing: { images: "Picture one\nPicture two", video: "Opening\nClose-up" },
+  });
+  expect(generate).toHaveBeenCalledTimes(1);
+  for (const images of [["waterproof"], ["x".repeat(500), "y".repeat(500)], [], [{ shot: "unstructured" }]]) {
+    const invalid = generator().mockResolvedValue(reply(JSON.stringify({ ...draft, listing: { ...media, images } })));
+    await expect(generateAmazonListing(input, invalid)).rejects.toMatchObject({ status: 502 });
+  }
+});
+
 it("keeps market excerpts in the data channel and passes only trimmed, allowlisted fields", async () => {
   const generate = generator().mockResolvedValue(reply(JSON.stringify({ ...draft, model: "spoofed", reasoning: "hidden" })));
   const result = await generateAmazonListing({
@@ -145,6 +158,10 @@ it("requires localized titles and separates the language of shopper copy from op
   await expect(generateAmazonListing(data, generate)).resolves.toMatchObject({ listing: jp });
   expect(generate.mock.calls[1]![1]).toContain("日文标题必须含假名");
   const mixed = { ...draft, listing: jp, evidence: { ...evidence, review: "購入者の声を反映しています。" } };
+  const notesOnly = generator().mockResolvedValueOnce(reply(JSON.stringify(mixed)))
+    .mockResolvedValueOnce(reply(JSON.stringify({ ...draft, listing: { ...jp, title: "Wrong SKU" }, sources: {} })));
+  await expect(generateAmazonListing(data, notesOnly)).resolves.toMatchObject({ listing: jp, evidence, sources: draft.sources });
+  expect(notesOnly.mock.calls[1]![2]).toEqual({ product, listing: jp, sources: draft.sources });
   await expect(generateAmazonListing(data, generator().mockResolvedValue(reply(JSON.stringify(mixed)))))
     .rejects.toMatchObject({ status: 502 });
 });

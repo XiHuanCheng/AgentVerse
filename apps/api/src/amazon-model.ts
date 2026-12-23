@@ -74,6 +74,7 @@ export async function generateAmazonText(
         { role: "user", content: [{ type: "text", text: JSON.stringify(data) }] }
       ],
       responseFormat: { type: "json" },
+      ...(mode === "fast" ? { temperature: 0.2 } : {}),
       maxOutputTokens: 4_096,
       abortSignal: signal
     });
