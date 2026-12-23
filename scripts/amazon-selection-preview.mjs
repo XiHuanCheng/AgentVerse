@@ -33,7 +33,7 @@ files.set("/", '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta na
   '<style>html,body,#app{height:100%;margin:0;font-family:"Microsoft YaHei",sans-serif}</style>' +
   '<div id="app"></div><script src="/entry.js"></script></html>');
 
-async function localGPT(instruction, data) {
+async function localGPT(instruction, data, deadline) {
   if (!gpt) throw new AmazonModelError(503, "PROVIDER_CONFIG_MISSING", "本机预览未指定 --gpt-model。");
   // Only the CLI handles the user's login. Do not inherit model keys, repository files or tools.
   const cwd = await mkdtemp(join(tmpdir(), "df-listing-"));
@@ -44,9 +44,11 @@ async function localGPT(instruction, data) {
       "--no-subagents", "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "apps",
       "--disable", "plugins", "--disable", "unified_exec", "--model", gpt, "-c", 'model_reasoning_effort="low"',
       "-c", 'web_search="disabled"', "-c", "developer_instructions=" + JSON.stringify(instruction), "--json", "-"];
+    const timeout = Math.ceil(deadline - performance.now());
+    if (timeout <= 0) throw new AmazonModelError(504, "INTERNAL_ERROR", "本机 GPT 生成超时，请稍后重试。");
     const stdout = await new Promise((resolve, reject) => {
       const child = execFile(process.platform === "win32" ? "codex.exe" : "codex", args,
-        { cwd, env: clean, windowsHide: true, timeout: 85_000, maxBuffer: 512 * 1024 },
+        { cwd, env: clean, windowsHide: true, timeout, maxBuffer: 512 * 1024 },
         (error, output) => error ? reject(error) : resolve(output));
       child.stdin.on("error", reject);
       child.stdin.end(JSON.stringify(data));
@@ -56,6 +58,7 @@ async function localGPT(instruction, data) {
     if (!message || !events.some(event => event.type === "turn.completed")) throw new Error("Missing answer");
     return { model: gpt, text: message.item.text };
   } catch (error) {
+    if (error instanceof AmazonModelError) throw error;
     if (error?.killed) throw new AmazonModelError(504, "INTERNAL_ERROR", "本机 GPT 生成超时，请稍后重试。");
     throw new AmazonModelError(502, "INTERNAL_ERROR", "本机 GPT 调用失败，请确认 Codex 已登录、模型可用后重试。");
   } finally {
@@ -63,8 +66,8 @@ async function localGPT(instruction, data) {
   }
 }
 
-async function generate(mode, instruction, data) {
-  if (mode === "standard") return localGPT(instruction, data);
+async function generate(mode, instruction, data, deadline) {
+  if (mode === "standard") return localGPT(instruction, data, deadline);
   if (!fast?.model) throw new AmazonModelError(503, "PROVIDER_CONFIG_MISSING", "本机未配置 DeepSeek Flash。");
   return generateAmazonText({ model: fast.generalChatModel ?? fast.model, model_name: fast.model_name }, mode, instruction, data);
 }
@@ -104,7 +107,11 @@ createServer(async (req, res) => {
       if (bytes > 160 * 1024) return fail(413, "资料过长");
       chunks.push(chunk);
     }
-    const result = await generateAmazonListing(JSON.parse(Buffer.concat(chunks).toString()), generate);
+    // A cold CLI connection may need several reconnects. Share one budget across
+    // generation and any repair, leaving 10s before the editor's 185s deadline.
+    const deadline = performance.now() + 175_000;
+    const result = await generateAmazonListing(JSON.parse(Buffer.concat(chunks).toString()),
+      (mode, instruction, data) => generate(mode, instruction, data, deadline));
     end(200, "application/json", JSON.stringify({ success: true, data: result }));
   } catch (error) {
     if (error instanceof AmazonModelError || error instanceof AmazonListingError) fail(error.status, error.message, error.code);
