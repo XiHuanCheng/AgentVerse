@@ -15,7 +15,7 @@ export type Context = {
 };
 
 export const count = (n: number) => n.toLocaleString("en-US");
-export const money = (n: number, decimals = 0) => "$" + n.toLocaleString("en-US", {
+export const money = (n: number, decimals = 0) => (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", {
   minimumFractionDigits: decimals, maximumFractionDigits: decimals,
 });
 
@@ -23,8 +23,10 @@ export function Identity({ row, t }: { row: Creator; t: Translate }) {
   const i = creators.findIndex(c => c.id === row.id);
   return <span className={css.identity}>
     <span className={css.avatar} aria-hidden style={{
-      backgroundImage: "url(/marketing/creators/avatars.webp)", backgroundSize: "400% 200%",
-      backgroundPosition: ((i % 4) * 100 / 3) + "% " + (i < 4 ? 0 : 100) + "%",
+      backgroundImage: i < 8 ? "url(/marketing/creators/avatars.webp)" : "url(/marketing/creators/roster.webp)",
+      backgroundSize: i < 8 ? "400% 200%" : "600% 400%",
+      backgroundPosition: i < 8 ? ((i % 4) * 100 / 3) + "% " + (i < 4 ? 0 : 100) + "%"
+        : ((i - 8) % 6) * 20 + "% " + (Math.floor((i - 8) / 6) * 100 / 3) + "%",
     }} />
     <span><strong>{row.name}</strong><small>{t(row.topic, row.topicEn)}</small></span>
   </span>;

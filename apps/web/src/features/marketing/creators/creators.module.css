@@ -119,9 +119,9 @@
 .details[open] summary::after { content: "−"; }
 .details textarea { margin-top: 12px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); padding: 18px 0; row-gap: 12px; }
-.stats > div { padding: 0 16px; border-right: 1px solid #edeef0; }
+.stats > div { padding: 0 10px; border-right: 1px solid #edeef0; }
 .stats > div:last-child { border: 0; }
-.stats strong { font-size: clamp(17px,2cqw,25px); font-weight: 600; letter-spacing: -.02em; }
+.stats strong { font-size: 17px; white-space: nowrap; font-weight: 600; letter-spacing: -.02em; }
 .bar { display: grid; grid-template-columns: 52px 1fr 60px; align-items: center; gap: 8px; }
 .bar .track { height: 12px; }
 .bar b { text-align: right; }

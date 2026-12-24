@@ -1,0 +1,41 @@
+.terms {
+  display: grid;
+  grid-template-columns: .9fr 1fr 1.15fr 1.1fr;
+  align-items: start;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 11px 14px;
+  background: #f7f8fa;
+  border-radius: 10px;
+}
+.terms b, .input { display: inline-flex; align-items: center; font-size: 15px; min-height: 28px; font-weight: 600; }
+.terms s { font-size: 12px; color: var(--soft); margin-right: 5px; }
+.terms small { line-height: 1.35; margin-bottom: 4px; }
+.input { gap: 3px; padding: 0 7px; border: 1px solid #d6d9dd; border-radius: 6px; background: white; font-size: 13px; }
+.input input { width: 54px; font-size: 14px; font-weight: 600; }
+.input:focus-within, .input:has(input[aria-invalid="true"]) { border-color: var(--accent); box-shadow: 0 0 0 2px var(--wash); }
+.links, .tracking { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; font-size: 12px; }
+.tracking { margin-top: 12px; color: #555e67; }
+.tracking span, .link { display: inline-flex; align-items: center; gap: 5px; }
+.link { color: var(--accent); font-weight: 500; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.history { margin-left: auto; min-width: 0; }
+.history summary { cursor: pointer; color: var(--soft); }
+.history[open] { flex-basis: 100%; }
+.history p { background: #f7f8fa; padding: 10px 14px; border-radius: 8px; }
+.product { display: flex; align-items: center; gap: 14px; padding: 12px; background: #f7f8fa; border-radius: 10px; }
+.product img { object-fit: cover; width: 28%; height: 86px; border-radius: 7px; }
+.product small { padding: 3px 0; }
+.side { row-gap: 12px; }
+.summary { display: grid; gap: 7px; padding-top: 13px; border-top: 1px solid var(--line); }
+.summary div { display: flex; gap: 8px; align-items: center; justify-content: space-between; color: var(--soft); }
+.summary div:not(:last-child) b { color: var(--text); font-weight: 600; }
+.summary div:nth-last-child(2) { font-size: 12px; padding-left: 12px; }
+.summary div:nth-last-child(2) b { color: var(--soft); font-weight: 400; }
+.summary div:last-child { padding-top: 6px; border-top: 1px dashed var(--line); color: var(--text); font-weight: 600; }
+.summary div:last-child b { font-size: 19px; }
+@container (max-width: 640px) {
+  .terms { grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+  .history { margin-left: 0; }
+  .links, .tracking { column-gap: 12px; }
+}

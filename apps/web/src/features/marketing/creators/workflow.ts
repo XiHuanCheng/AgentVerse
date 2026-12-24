@@ -14,6 +14,7 @@ const campaign = z.object({
   stage: z.enum(["pick", "invite", "reply", "ship", "transit", "due", "delivered", "review"]),
   ids: z.array(creatorId).max(3).refine(ids => new Set(ids).size === ids.length),
   drafts: z.record(creatorId, message.extend({ brief: z.string() })),
+  rates: z.record(creatorId, z.number().min(0).max(30)).optional(),
   reminder: message.optional(),
   review: z.string().optional(), missing: creatorId.optional(),
   last: z.object({
@@ -37,7 +38,7 @@ export function configure(current: Campaign, budget: number, goal: Goal, item: I
   const base = item === current.item ? current : initial();
   const prior = base.last?.goal === goal ? base.last.prior : undefined;
   const ids = recommend(budget, goal, undefined, prior, item);
-  return { ...base, budget, goal, item, assetId, ids, stage: "pick", drafts: {}, reminder: undefined, review: undefined, missing: undefined };
+  return { ...base, budget, goal, item, assetId, ids, stage: "pick", drafts: {}, rates: undefined, reminder: undefined, review: undefined, missing: undefined };
 }
 
 export function restore(key: string): Campaign {

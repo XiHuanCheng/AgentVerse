@@ -122,6 +122,19 @@ it("grounds reviews in cost efficiency rather than the raw order count, includin
   expect(leaders).toEqual(["Mia", null]);
 });
 
+it("preserves losses and post metrics for review and validates percentage inputs", async () => {
+  const { request, fetch, reply } = setup();
+  const post = { ...creator, orders: 20, views: 200000, clicks: 1800, likes: 11792, returns: 2,
+    returnRate: 10, conversion: 1.11, strength: 49, profit: -616.75, commission: 194.38, totalCost: 2236.57, fee: 1200 };
+  reply({ text: "Mia 流量可观，但未能覆盖成本。建议先下调报价。" });
+  await expect(request({ ...input, task: "review", creators: [post] })).resolves.toMatchObject({ status: 200 });
+  const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+  expect(JSON.parse(body.messages[1].content).creators).toEqual([post]);
+  await expect(request({ ...input, task: "review", creators: [{ ...post, returnRate: 105 }] }))
+    .resolves.toMatchObject({ status: 400 });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it("rejects ungrounded numbers, wrong language, missing translations and invalid model JSON", async () => {
   const { request, reply } = setup();
   for (const result of [

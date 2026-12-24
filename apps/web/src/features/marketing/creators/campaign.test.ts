@@ -4,7 +4,9 @@ import { creators, performance, rankCreators, recommend, summarize } from "./cam
 describe("creator discovery", () => {
   it("explains the match with historical evidence and flags a large non-US audience", () => {
     const ranked = rankCreators(2000, "orders");
-    expect(new Set(ranked.map(c => c.id)).size).toBe(8);
+    expect(new Set(ranked.map(c => c.id)).size).toBe(32);
+    expect(new Set(ranked.map(c => c.handle)).size).toBe(32);
+    expect(new Set(ranked.map(c => c.name)).size).toBe(32);
     expect(ranked.slice(0, 3).map(c => c.id)).toEqual(["alex", "jamie", "maya"]);
     expect(ranked[0].why).toContain("4.8%");
     expect(ranked[0].whyEn).toContain("88%");
@@ -82,6 +84,8 @@ describe("seven-day review", () => {
     for (const row of creators) {
       const post = performance(row.id, row.fee, 2);
       expect(post).toEqual(performance(row.id, row.fee, 2));
+      expect(post.views).toBeGreaterThan(0);
+      expect(post.clicks).toBeGreaterThan(0);
       expect(post.orders).toBeLessThanOrEqual(post.clicks);
       expect(post.clicks).toBeLessThanOrEqual(post.views);
     }

@@ -78,7 +78,7 @@ it("excludes fees and outcomes of outstanding cuts from both the dashboard and A
   vi.mocked(assist).mockResolvedValueOnce({ text: "仅统计 Alex Parker" });
   await act(async () => button("AI 解读结果").click());
   expect(vi.mocked(assist).mock.calls[0][0].creators).toEqual([
-    expect.objectContaining({ name: "Alex Parker", fee: 1200, orders: 20 }),
+    expect.objectContaining({ name: "Alex Parker", fee: 1200, orders: 20, profit: -616.75, returns: 2, conversion: 1.11 }),
   ]);
   expect(host.textContent).toContain("仅统计 Alex Parker");
 });

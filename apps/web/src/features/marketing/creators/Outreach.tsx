@@ -1,9 +1,11 @@
 import { useReducer, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ClipboardList, Mail, PackageCheck, Send, Truck } from "lucide-react";
+import { Contract, CreatorPack, estimate, ForecastTotals } from "./Fulfillment";
 import { recommend } from "./campaign";
 import { Assistant, Budget, Identity, money, type Context, type Profile } from "./shared";
 import { followUp, type Message } from "./workflow";
 import css from "./creators.module.css";
+import ui from "./outreach.module.css";
 
 function Editor({ ctx, row, remind }: { ctx: Context; row: Profile; remind: boolean }) {
   const { state, t, save, asset } = ctx;
@@ -38,12 +40,13 @@ function Editor({ ctx, row, remind }: { ctx: Context; row: Profile; remind: bool
             save({ ...state, drafts: { ...state.drafts, [row.id]: { ...draft, brief: e.target.value } } });
           }} />
       </details>}
+      {!remind && <div><CreatorPack ctx={ctx} row={row} /></div>}
     </div>
   </section>;
 }
 
 export function Outreach({ ctx }: { ctx: Context }) {
-  const { selected, t, state, save, asset } = ctx;
+  const { selected, t, state, save } = ctx;
   const { stage, ids, budget } = state;
   const [active, select] = useState(ids[0]);
   const row = selected.find(c => c.id === active) ?? selected[0];
@@ -51,22 +54,17 @@ export function Outreach({ ctx }: { ctx: Context }) {
   const invite = stage === "invite";
   const reply = stage === "reply";
   const due = stage === "due";
-  const fees = Object.fromEntries(selected.map(c => [c.id, invite ? c.fee : c.counter ?? c.fee]));
+  const estimates = selected.map(c => estimate(ctx, c));
+  const fees = Object.fromEntries(estimates.map(({ row, fee }) => [row.id, fee]));
+  const [rateErrors, mark] = useState<Record<string, boolean>>({});
+  const invalid = ids.some(id => rateErrors[id]);
   const spend = selected.reduce((sum, c) => sum + fees[c.id], 0);
   const adjusted = recommend(budget, state.goal, fees, state.last?.goal === state.goal ? state.last.prior : undefined, state.item);
   const valid = selected.every(c => {
     const draft = state.drafts[c.id];
     return draft.text.trim() && draft.brief.trim();
   });
-  const back = () => save({ ...state, stage: "pick", drafts: {} });
-  const waiting = (c: Profile) => due && c.id === late.id;
-  const label = (c: Profile) => {
-    if (reply) return c.counter ? t("达人加价", "Counteroffer") : t("接受邀约", "Accepted");
-    if (stage === "ship") return t("待寄样", "Ready to ship");
-    if (stage === "transit") return t("运输中", "In transit");
-    if (waiting(c)) return t("已签收 · 待交片", "Received · Awaiting cut");
-    return t("已交片", "Submitted");
-  };
+  const back = () => save({ ...state, stage: "pick", drafts: {}, rates: undefined });
   const action = () => {
     if (invite) return <button className={css.primary} disabled={!valid} onClick={() => save({ ...state, stage: "reply" })}>
       <Send size={16} />{t("模拟发送邀约", "Simulate outreach")} · {ids.length}</button>;
@@ -76,10 +74,12 @@ export function Outreach({ ctx }: { ctx: Context }) {
         {t("仅保留 ", "Keep ")}{adjusted.map(id => selected.find(c => c.id === id)!.name.split(" ")[0]).join(" + ")}
       </button>}
     </>;
-    if (reply) return <button className={css.primary} onClick={() => save({ ...state, stage: "ship" })}>
+    if (reply) return <button className={css.primary} disabled={invalid} onClick={() => save({
+      ...state, stage: "ship", rates: Object.fromEntries(estimates.map(({ row, rate }) => [row.id, rate])),
+    })}>
       <Check size={17} />{t("确认合作", "Confirm fees")} · {money(spend)}</button>;
     if (stage === "ship") return <button className={css.primary} onClick={() => save({ ...state, stage: "transit" })}>
-      <Truck size={17} />{t("模拟寄样", "Simulate shipping")}</button>;
+      <Truck size={17} />{t("模拟寄样并发送资料包", "Ship samples & send kits")}</button>;
     if (stage === "transit") return <button className={css.primary} onClick={() => save({ ...state, stage: "due" })}>
       <PackageCheck size={17} />{t("模拟签收与交片", "Simulate receipt & drafts")}</button>;
     if (due) return <>
@@ -103,42 +103,32 @@ export function Outreach({ ctx }: { ctx: Context }) {
         <Editor ctx={ctx} row={row} key={row.id} remind={false} />
       </> : <section className={css.panel}>
         <div className={css.heading}>
-          <h2>{reply ? t("达人回复", "Creator replies") : t("寄样与交片", "Samples & submissions")}</h2>
-          <small>{reply ? t("模拟收件箱", "Mock inbox") : t("每人 1 条视频 · 15 秒", "One 15s post each")}</small>
+          <h2>{reply ? t("达人回复与签约", "Replies & terms") : t("寄样与交片", "Samples & submissions")}</h2>
+          <small>{reply ? t("佣金按扣退款后销售额计算", "Commission on sales after refunds") : t("每人 1 件样品 · 1 条视频", "1 sample & 1 post per creator")}</small>
         </div>
         <div className={css.pad}>
-          {selected.map(c => <div key={c.id} className={css.pick}>
-            <div className={css.between}>
-              <Identity row={c} t={t} />
-              <b className={(reply && c.counter) || waiting(c) ? css.warning : css.success}>{label(c)}</b>
-            </div>
-            {reply ? <p lang="en">{c.counter ?
-              "Thanks for reaching out! I can do one sponsored TikTok for " + money(c.counter) + ". Would that fit your budget?" :
-              "Love this idea! Happy to do one TikTok for " + money(c.fee) + ". Please send the sample and brief."}</p> :
-              <p>{t(c.angle, c.angleEn)}</p>}
-            <details className={css.details}><summary>{t("邀约与拍摄单", "Invitation & brief")} · {asset.title}</summary>
-              <p lang="en">{state.drafts[c.id].text}</p>
-              <p lang="en">{state.drafts[c.id].brief}</p>
-              {c.id === late.id && state.reminder && !due && <p lang="en">{state.reminder.text}</p>}
-            </details>
-          </div>)}
+          {estimates.map(terms => <Contract key={terms.row.id} ctx={ctx} terms={terms}
+            follow={due && terms.row.id === late.id}
+            validRate={ok => mark(errors => ({ ...errors, [terms.row.id]: !ok }))} />)}
         </div>
       </section>}
       {due && <Editor ctx={ctx} row={late} remind />}
     </div>
     <aside className={css.side}>
       <div className={css.heading}><h2>{invite ? t("建联 Agent", "Outreach agent") : t("投放策略 Agent", "Campaign agent")}</h2>
-        <small>{invite ? t("待审核", "To review") : t("按回复报价", "Quoted fees")}</small></div>
-      <div className={css.pad}>
+        <small>{invite ? t("待审核", "To review") : reply ? t("签约前可调佣金", "Adjust rates") : t("费率已锁定", "Rates locked")}</small></div>
+      <div className={css.pad + " " + ui.side}>
         <Budget total={spend} limit={budget} t={t} />
-        {selected.map(c => <div key={c.id} className={css.fee}>
-          {c.name}<span>{!invite && c.counter && <s>{money(c.fee)}</s>} <b>{money(fees[c.id])}</b></span>
+        {invite && selected.map(c => <div key={c.id} className={css.fee}>
+          {c.name}<b>{money(fees[c.id])}</b>
         </div>)}
-        <p>{invite ? t("按达人近期视频和商品场景起草。将附上所选图片和拍摄单。", "Based on recent videos and product use. Includes the image and shot list.") :
-          reply ? t("核对每位达人的最新报价，确认后锁定本轮合作费。", "Review final fees before locking this plan.") :
+        {!invite && <ForecastTotals ctx={ctx} estimates={estimates} />}
+        <p>{invite ? t("邀约附所选图片和拍摄单，收到回复后可调整佣金并试算收益。", "Includes the reference and shot list. Adjust rates and review profit after replies.") :
+          reply ? t("预算仅限制固定合作费。签约后锁定报价与佣金率。", "Budget covers flat fees only. Signing locks fees and rates.") :
           due ? late.name + t(" 已签收样品，仍未交片。可先审核下方催交草稿。", " received the sample. Review the reminder before following up.") :
           stage === "delivered" ? t("已收齐模拟交片。验收后查看发布 7 天内的订单回传。", "All drafts received. Approve to see seven-day results.") :
-          t("按已确认的合作名单模拟样品物流。", "Track simulated sample deliveries.")}
+          stage === "ship" ? t("寄样时一并发送商品资料、英文话术、拍摄单和 5 条匹配短视频。", "Ship each sample with product details, a voiceover, shot list and five video references.") :
+          t("样品运输中，资料包已发送。签收后查看达人交片进度。", "Samples in transit. Kits sent. Check submissions after delivery.")}
         </p>
         {!valid && invite && <p className={css.warning}>{t("请补全所有邀约和拍摄单。", "Complete every message and shot list.")}</p>}
         {action()}

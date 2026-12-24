@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Images, RotateCcw } from "lucide-react";
+import { Check, ChevronRight, Images, RotateCcw, ChartColumn } from "lucide-react";
 import { Drawer, Preview } from "../MediaPreview";
 import type { Translate } from "../types";
 import { rankCreators } from "./campaign";
@@ -42,6 +42,7 @@ export function CreatorWorkspace({ scopeKey, locale }: { scopeKey: string; local
   const t = useMemo<Translate>(() => (zh, en) => locale === "en" ? en : zh, [locale]);
   const catalog = useMemo(() => library(scopeKey, t), [scopeKey, t]);
   const [state, set] = useState<Campaign>(() => restore(key));
+  const [example, showExample] = useState(false);
   const [unsaved, mark] = useState(false);
   const [drawer, open] = useState<"product" | "reset">();
   const root = useRef<HTMLDivElement>(null);
@@ -51,7 +52,7 @@ export function CreatorWorkspace({ scopeKey, locale }: { scopeKey: string; local
   const ranked = rankCreators(budget, goal, item);
   const selected = state.ids.map(id => ranked.find(c => c.id === id)!);
   const ctx = { locale, state, t, offer, asset, selected, save: set };
-  const step = stage === "pick" ? 0 : stage === "review" ? 2 : 1;
+  const step = example || stage === "review" ? 2 : stage === "pick" ? 0 : 1;
   const close = () => open(undefined);
 
   useEffect(() => {
@@ -62,7 +63,7 @@ export function CreatorWorkspace({ scopeKey, locale }: { scopeKey: string; local
       mark(true);
     }
   }, [key, state]);
-  useEffect(() => { if (root.current) root.current.scrollTop = 0; }, [stage]);
+  useEffect(() => { if (root.current) root.current.scrollTop = 0; }, [stage, example]);
 
   return <div className={css.root} ref={root}>
     <div className={css.canvas}>
@@ -73,11 +74,14 @@ export function CreatorWorkspace({ scopeKey, locale }: { scopeKey: string; local
           </li>)}</ol>
         <div className={css.row}>
           <span className={css.badge}>{t("模拟数据", "Simulation")}</span>
-          <button className={css.link} onClick={() => open("reset")}><RotateCcw size={14} />{t("重置", "Reset")}</button>
+          {stage === "pick" && !example && <button className={css.ai} onClick={() => showExample(true)}>
+            <ChartColumn size={15} />{t("查看复盘示例", "Example report")}
+          </button>}
+          {!example && <button className={css.link} onClick={() => open("reset")}><RotateCcw size={14} />{t("重置", "Reset")}</button>}
         </div>
       </div>
       {unsaved && <p className={css.warning} role="status">{t("浏览器存储不可用，进度仅保留至本次页面关闭。", "Storage unavailable. Progress will be lost when you leave.")}</p>}
-      <section className={css.banner}>
+      {!example && <section className={css.banner}>
         <button className={css.hero} onClick={() => open("product")}>
           <img alt={asset.title} src={asset.url} />
           <span>
@@ -93,15 +97,15 @@ export function CreatorWorkspace({ scopeKey, locale }: { scopeKey: string; local
                 {g === "orders" ? t("成交优先", "Orders") : t("曝光优先", "Reach")}
               </button>)}</div> : <b>{goal === "orders" ? t("成交优先", "Orders") : t("曝光优先", "Reach")}</b>}
           </div>
-          <label><small>{t("合作预算", "Budget")} (USD)</small>
+          <label><small>{t("固定费预算", "Fixed fees")} (USD)</small>
             {step === 0 ? <span className={css.input}>$<input type="number" min="0" max="999999" inputMode="numeric" value={budget || ""}
               placeholder="0" aria-label={t("合作预算", "Budget")}
               onChange={e => set(configure(state, Math.min(999999, Math.max(0, Math.floor(Number(e.target.value) || 0))), goal, item, asset.id))} /></span>
               : <b>{money(budget)}</b>}
           </label>
         </div>
-      </section>
-      {step === 0 ? <Discovery ctx={ctx} ranked={ranked} /> : step === 1 ? <Outreach ctx={ctx} key={stage + locale} /> : <Report ctx={ctx} key={locale} />}
+      </section>}
+      {example ? <Report ctx={ctx} example onBack={() => showExample(false)} /> : step === 0 ? <Discovery ctx={ctx} ranked={ranked} /> : step === 1 ? <Outreach ctx={ctx} key={stage + locale} /> : <Report ctx={ctx} key={locale} />}
       <footer>{t("演示环境 · 达人、回复和业绩均为虚构，不发送消息、不实际发布或扣费。", "Demo only · Fictional creators and results. No messages, posts or charges.")}</footer>
     </div>
     {drawer === "product" && <ProductDrawer ctx={ctx} catalog={catalog} close={close} />}

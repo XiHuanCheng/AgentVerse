@@ -8,6 +8,7 @@ type ChatModel = ReturnType<ReturnType<typeof createOpenAI>["chat"]>;
 const line = (max: number) => z.string().trim().min(1).max(max);
 const count = z.number().int().nonnegative().optional();
 const money = z.number().nonnegative().max(1_000_000);
+const percentage = z.number().min(0).max(100).optional();
 const requestSchema = z.object({
   task: z.enum(["invite", "remind", "review"]),
   locale: z.enum(["zh-CN", "en"]),
@@ -18,7 +19,9 @@ const requestSchema = z.object({
   goal: z.enum(["orders", "reach"]),
   creators: z.array(z.object({
     name: line(80), topic: line(160), video: line(360), angle: line(360).optional(), fee: money,
-    views: count, clicks: count, orders: count
+    views: count, clicks: count, orders: count, likes: count, returns: count,
+    conversion: percentage, returnRate: percentage, strength: percentage,
+    profit: z.number().min(-1_000_000).max(1_000_000).optional(), commission: money.optional(), totalCost: money.optional()
   })).min(1).max(30)
 }).refine(({ task, creators, goal }) => task === "review"
   ? creators.every(row => row.fee > 0 && (goal === "orders" ? row.orders : row.views) !== undefined)
@@ -53,6 +56,7 @@ function instructions(input: Input) {
       '返回 {"text":"简短复盘"}。用' + (input.locale === "en" ? "英文" : "简体中文") + "写两到三句话。",
       "按每美元" + (input.goal === "orders" ? "订单量 orders / fee" : "播放量 views / fee") + "比较效率，结合指标给出具体的下一轮建议。",
       "leader 是按上述口径选出的达人，请点名解释。若为 null，说明目标结果均为零，不能推荐加投。",
+      "若给出 profit，请说明预估盈亏，结合点击下单率 conversion、退货率 returnRate、佣金 commission 和内容营销力 strength 说明改善方向。固定费效率高不等于盈利。亏损时建议先调整合作条件，不能建议直接加投。",
       "有多人时比较差异，只有一人时勿假设其他达人。显示为零的指标与缺失指标要区分。不要推断因果或承诺收益。",
       "数字由页面展示，只做定性比较，不要输出数字或计算新指标。"
     ].join("\n");

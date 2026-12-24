@@ -17,6 +17,14 @@ export type AssistInput = {
     views?: number;
     clicks?: number;
     orders?: number;
+    likes?: number;
+    returns?: number;
+    conversion?: number;
+    returnRate?: number;
+    strength?: number;
+    profit?: number;
+    commission?: number;
+    totalCost?: number;
   }>;
 };
 

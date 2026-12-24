@@ -1,0 +1,76 @@
+.switcher, .attribution, .post, .score, .next, .insight, .detail {
+  display: flex; align-items: center; gap: 10px;
+}
+.switcher, .attribution { flex-wrap: wrap; }
+.switcher { gap: 10px 16px; }
+.switcher > small { margin-left: auto; }
+.totals, .next {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.totals {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding-block: 13px; row-gap: 12px;
+}
+.totals > div { padding-inline: clamp(12px, 1.6cqw, 22px); }
+.totals > div + div { border-left: 1px solid #eceef0; }
+.totals strong { display: block; font-size: clamp(17px, 2.1cqw, 25px); line-height: 1.52; letter-spacing: -.025em; font-weight: 650; }
+.positive { color: var(--green); }
+.negative { color: #bc3f36; }
+.rules { background: #f8f9fb; padding: 12px 18px; border-bottom: 1px solid #eceef0; }
+.rules p + p { margin-top: 5px; }
+.posts { border-collapse: collapse; white-space: nowrap; width: 100%; text-align: right; }
+.posts :is(th, td) { padding: 8px clamp(5px, .9cqw, 11px); }
+.posts :is(th, td):first-child { text-align: left; padding-left: 18px; }
+.posts :is(th, td):last-child { padding-right: 14px; }
+.posts th { font-size: 12px; font-weight: 500; background: #f9fafb; color: var(--soft); }
+.posts tbody tr { position: relative; border-top: 1px solid #eef0f2; transition: background .15s; }
+.posts tbody tr:hover, .posts tbody tr:focus-within { background: #fff8f3; }
+.posts td > svg { display: inline; vertical-align: middle; margin-left: 5px; color: var(--soft); }
+.posts td > b { font-weight: 650; font-size: 14px; }
+.post { text-align: left; }
+.post::after { content: ""; position: absolute; inset: 0; }
+.post small { text-overflow: ellipsis; overflow: hidden; max-width: clamp(124px, 14cqw, 198px); }
+.cover { display: block; overflow: hidden; position: relative; width: 34px; height: 45px; flex: none; border-radius: 6px; background: #eee; }
+.score { justify-content: flex-end; gap: 7px; font-weight: 550; }
+.score i { display: block; width: 36px; height: 6px; border-radius: 4px; background: #e9ebee; }
+.score i span { display: block; height: 100%; border-radius: inherit; background: #e77743; }
+.attribution { font-size: 12px; color: var(--soft); gap: 6px 18px; }
+.attribution > span:first-child { margin-right: auto; }
+.attribution b { color: var(--text); }
+.renewal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(325px, .8fr); gap: 15px; align-items: start; }
+.insight, .next, .detail { align-items: stretch; flex-direction: column; }
+.insight, .next { padding: 15px 18px; }
+.insight > h2 { color: var(--green); }
+.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 14px; background: #f7f8f9; border-radius: 10px; margin: 0; }
+.metrics dt { font-size: 12px; color: var(--soft); }
+.metrics dd { font-weight: 600; font-size: 15px; margin: 0; }
+@container (max-width: 1020px) {
+  .posts :is(th, td) { padding-inline: 5px; }
+  .posts :is(th, td):first-child { padding-left: 12px; }
+}
+@container (max-width: 815px) {
+  .totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .totals > div:nth-child(4) { border-left: 0; }
+  .renewal { grid-template-columns: 1fr; }
+  .switcher > small { margin-left: 0; }
+}
+@container (max-width: 720px) {
+  .posts, .posts tbody { display: block; }
+  .posts thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .posts tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px 12px; gap: 8px; }
+  .posts tbody td, .posts tbody td:first-child, .posts tbody td:last-child { text-align: left; padding: 0; }
+  .posts td:first-child { grid-column: 1 / -1; }
+  .posts td[data-label]::before { content: attr(data-label); display: block; color: var(--soft); font-size: 12px; }
+  .posts td > small, .posts td > svg { display: none; }
+  .post small { max-width: 68cqw; }
+  .score { justify-content: flex-start; }
+}
+@container (max-width: 475px) {
+  .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .totals > div:nth-child(even) { border-left: 1px solid #eceef0; }
+  .totals > div:nth-child(odd) { border-left: 0; }
+  .next { padding: 12px; }
+  .metrics { grid-template-columns: repeat(2, 1fr); }
+}

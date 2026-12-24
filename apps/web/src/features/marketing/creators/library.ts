@@ -2,6 +2,7 @@ import { generateBoard, makeDraft } from "../draft";
 import { loadDemo, present, storageKey } from "../service";
 import type { Asset, Product, Translate } from "../types";
 import type { Creator } from "./campaign";
+import { pricing } from "./economics";
 
 export type Item = "wagon" | "throw";
 type Offer = { product: Product; price: number; assets: Asset[] };
@@ -20,7 +21,7 @@ function wagonOffer(t: Translate): Offer {
     url, poster: url, prompt: title, copy: "",
   });
   return {
-    product, price: 89.99,
+    product, price: pricing.wagon.price,
     assets: [
       scene("wagon-camp", t("户外露营", "Campsite"), camp),
       scene("wagon-soccer", t("家庭球赛", "Soccer sidelines"), soccer),
@@ -39,7 +40,7 @@ export function library(scopeKey: string, t: Translate): Record<Item, Offer> {
     if (asset.draft?.variant !== "poster" && !photos.has(asset.url)) photos.set(asset.url, asset);
   }
   const references = [...photos.values()].sort((a, b) => Number(b.kind === "scene") - Number(a.kind === "scene"));
-  return { wagon: wagonOffer(t), throw: { product, price: 39.99, assets: references } };
+  return { wagon: wagonOffer(t), throw: { product, price: pricing.throw.price, assets: references } };
 }
 
 // Use the studio's five-shot timing and copy distribution. These are English
