@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import { modules, resolveView } from "./navigation";
 
 describe("AgentVerse desktop navigation", () => {
-  it.each(["", "#", "#unknown", "#toString", "#/login", "#datalab-extra"])(
+  it.each(["", "#", "#unknown", "#toString", "#/login", "#datalab-extra", "#marketing-creators-extra"])(
     "retains the appropriate landing page for an unrecognized fragment %j", hash => {
       expect(resolveView("/", hash)).toBe("home");
       expect(resolveView("/data-tasks", hash)).toBe("datalab");
     },
   );
+
+  it.each(["/", "/data-tasks"])("resolves the nested creator workspace on %s", path => {
+    expect(resolveView(path, "#marketing-creators")).toBe("marketing-creators");
+  });
 
   it("offers one general chat plus five distinct module destinations from both entrypoints", () => {
     const ids = ["home", "plane", "guide", "marketing", "bizpilot", "datalab"];

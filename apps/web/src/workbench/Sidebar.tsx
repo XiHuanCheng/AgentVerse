@@ -7,6 +7,7 @@ import { useLocale } from "../i18n/locale-context";
 import type { ChatSession } from "./workspace-state";
 import { DataHistoryFolder } from "./DataHistoryFolder";
 import { modules, type View } from "./navigation";
+import { MarketingMenu } from "./MarketingMenu";
 
 type Nav = {
   view: View;
@@ -54,6 +55,7 @@ export function ModuleLinks({ dataSearch, dataFilter, filtered, children }: {
     {expanded && <nav className="av-nav-list" aria-label={en ? "Workspace" : "工作台"}>
       <button onClick={nav.newChat}><SquarePen/>{en ? "New chat" : "新对话"}</button>
       {modules.map(({ id, icon: Icon, name, en: title }) =>
+        id === "marketing" ? <MarketingMenu key={id} en={en} view={nav.view} go={nav.go}/> :
         <button key={id} data-module={id} aria-current={nav.view === id ? "page" : undefined}
           aria-expanded={id === "datalab" ? inData && dataOpen : undefined}
           aria-controls={id === "datalab" && children ? branchId : undefined}

@@ -7,6 +7,8 @@ import { createErrorResult, createSuccessResult } from "@datafoundry/contracts";
 import type { ConfigApiResponse } from "../../routes/types.js";
 import { PosterStore, type Owner } from "./store.js";
 
+export { creatorAssist } from "./creator-assist.js";
+
 let store: PosterStore | undefined;
 let publisher: ReturnType<typeof createClient> | undefined;
 const channel = "agentverse:posters:ready";

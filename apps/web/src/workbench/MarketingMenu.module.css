@@ -1,0 +1,21 @@
+.menu > button[data-active=true] {
+  color: var(--selected-ink);
+  background: var(--selected);
+}
+
+.branch {
+  margin: 3px 0 4px 15px;
+  padding-left: 8px;
+  border-left: 1px solid #e7ded6;
+}
+
+.branch button[data-submodule] {
+  font-size: 12.5px;
+  line-height: 1.35;
+  min-height: 29px;
+}
+
+.branch button svg {
+  width: 14px;
+  height: 14px;
+}

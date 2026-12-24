@@ -1,0 +1,152 @@
+/** @vitest-environment happy-dom */
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { storageKey } from "../service";
+import { assist } from "./assistant";
+import { CreatorWorkspace } from "./CreatorWorkspace";
+
+vi.mock("./assistant", () => ({ assist: vi.fn() }));
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("React", React);
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  localStorage.clear();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function render(account = "store-a") {
+  act(() => root.render(<CreatorWorkspace key={account} scopeKey={account} locale="zh-CN" />));
+}
+function button(label: string) {
+  const el = [...host.querySelectorAll("button")].find(b => b.textContent?.includes(label));
+  expect(el, label).toBeDefined();
+  return el!;
+}
+function click(...labels: string[]) {
+  for (const label of labels) act(() => button(label).click());
+}
+function change(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const message = () => host.querySelector<HTMLTextAreaElement>('[aria-label="英文私信"]')!;
+const picked = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  .filter(el => el.checked).map(el => el.getAttribute("aria-label"));
+const outreach = "生成邀约与拍摄单";
+const steps = [outreach, "模拟发送邀约", "确认合作", "模拟寄样", "模拟签收与交片"];
+
+it("follows up, measures published posts and rechecks counteroffers before a second round", () => {
+  render();
+  expect(picked()).toEqual(["Alex Parker", "Jamie Brooks"]);
+  click(...steps);
+  expect(message().value).toContain("Hi Jamie");
+  click("模拟催交并收片", "验收并模拟发布");
+  expect(host.textContent).toContain("$6,299.30");
+  expect(host.textContent).toContain("3.15×");
+  expect(host.textContent).toContain("优先续投 Jamie Brooks");
+  click("采纳下一轮方案");
+  expect(host.textContent).toContain("第 2 轮");
+  expect(picked()).toEqual(["Jamie Brooks", "Maya Chen"]);
+  click(outreach, "模拟发送邀约");
+  expect(host.textContent).toContain("超出 $50");
+  expect(host.textContent).not.toContain("确认合作");
+  click("仅保留 Jamie");
+  expect(button("确认合作").textContent).toContain("$800");
+  expect(assist).not.toHaveBeenCalled();
+});
+
+it("excludes fees and outcomes of outstanding cuts from both the dashboard and AI review", async () => {
+  render();
+  click(...steps, "仅验收并模拟发布已交片内容");
+  expect(host.textContent).toContain("Jamie Brooks 未交片");
+  expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
+  expect(host.textContent).toContain("$1,799.80");
+  vi.mocked(assist).mockResolvedValueOnce({ text: "仅统计 Alex Parker" });
+  await act(async () => button("AI 解读结果").click());
+  expect(vi.mocked(assist).mock.calls[0][0].creators).toEqual([
+    expect.objectContaining({ name: "Alex Parker", fee: 1200, orders: 20 }),
+  ]);
+  expect(host.textContent).toContain("仅统计 Alex Parker");
+});
+
+it("recomputes the shortlist, checks total spend and prevents sending incomplete messages", () => {
+  render();
+  const budget = host.querySelector<HTMLInputElement>('input[type="number"]')!;
+  change(budget, "1000");
+  expect(picked()).toEqual(["Jamie Brooks"]);
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Alex Parker"]')!.disabled).toBe(true);
+  act(() => host.querySelector<HTMLInputElement>('input[aria-label="Maya Chen"]')!.click());
+  expect(button(outreach).disabled).toBe(true);
+  click("恢复推荐", outreach);
+  expect(message().value).toContain("Hi Jamie");
+  change(message(), "");
+  expect(button("模拟发送邀约").disabled).toBe(true);
+  change(message(), "Hello Jamie!");
+  expect(button("模拟发送邀约").disabled).toBe(false);
+});
+
+it("isolates saved drafts by account and leaves the shared studio untouched on reset", () => {
+  render();
+  click(outreach);
+  change(message(), "Custom invitation for Alex");
+  render("store-b");
+  expect(picked()).toHaveLength(2);
+  click(outreach, "模拟发送邀约");
+  render();
+  expect(message().value).toBe("Custom invitation for Alex");
+  localStorage.setItem(storageKey("store-a"), "studio");
+  click("重置", "确认重置");
+  expect(picked()).toHaveLength(2);
+  expect(localStorage.getItem(storageKey("store-a"))).toBe("studio");
+  render("store-b");
+  expect(host.textContent).toContain("达人回复");
+});
+
+it("ignores late model output after switching creators and keeps templates on failure", async () => {
+  let finish!: (result: { text: string; translation: string }) => void;
+  vi.mocked(assist).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render();
+  click(outreach, "AI 生成邀约");
+  const [request, signal] = vi.mocked(assist).mock.calls[0];
+  expect(request.creators[0].name).toBe("Alex Parker");
+  click("Jamie Brooks");
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish({ text: "Late draft", translation: "迟到的回复" }));
+  const original = message().value;
+  expect(original).toContain("Hi Jamie");
+  vi.mocked(assist).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => button("AI 生成邀约").click());
+  expect(host.textContent).toContain("模型暂不可用");
+  expect(message().value).toBe(original);
+  vi.mocked(assist).mockResolvedValueOnce({ text: "Creator-specific draft", translation: "个性化草稿" });
+  await act(async () => button("AI 生成邀约").click());
+  expect(message().value).toBe("Creator-specific draft");
+  expect(host.textContent).toContain("个性化草稿");
+  click("Alex Parker");
+  expect(message().value).toContain("Hi Alex");
+});
+
+it("protects manual edits from a model request still in progress", async () => {
+  let finish!: (result: { text: string; translation: string }) => void;
+  vi.mocked(assist).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render();
+  click(outreach, "AI 生成邀约");
+  change(message(), "Keep this manual edit");
+  expect(vi.mocked(assist).mock.calls[0][1].aborted).toBe(true);
+  await act(async () => finish({ text: "Stale message", translation: "旧私信" }));
+  expect(message().value).toBe("Keep this manual edit");
+});

@@ -2,8 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { listingInput } from "../features/marketing/amazonListing";
-import { requestAmazonListing } from "../features/marketing/amazonListingClient";
+import { requestAmazonListing } from "../features/marketing";
 import ModuleContent from "./ModuleContent";
 
 vi.mock("./previews/preview.module.css", () => ({ default: {} }));
@@ -28,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("React", React);
   vi.stubGlobal("fetch", fetchMock);
-  vi.mocked(requestAmazonListing).mockReset().mockImplementation(async ({ mode, product }: ReturnType<typeof listingInput>) => ({
+  vi.mocked(requestAmazonListing).mockReset().mockImplementation(async ({ mode, product }) => ({
     mode, model: mode === "fast" ? "deepseek-flash" : "gpt-5",
     listing: {
       title: `Door mat ${product.spec}`, bullets: ["Size", "Shape", "Pattern", "Placement", "Use"],
@@ -115,6 +114,22 @@ it("selects the right locale, translation and shipment for a buyer", () => {
   expect(host.textContent).toContain("TH-2018");
   click("物流查询");
   expect(host.textContent).toContain("等待本地配送");
+});
+
+it("keeps studio work separate when opening and resetting the creator campaign", () => {
+  render("marketing");
+  click("采纳并制作");
+  const studio = localStorage.getItem("agentverse:marketing:v1:preview");
+  expect(studio).toContain("日本");
+  render("marketing-creators");
+  expect(host.textContent).toContain("户外折叠推车");
+  click("生成邀约与拍摄单");
+  expect(host.textContent).toContain("英文邀约");
+  click("重置");
+  click("确认重置");
+  expect(localStorage.getItem("agentverse:marketing:v1:preview")).toBe(studio);
+  render("marketing", "en");
+  expect(buttons('[role="tab"]')).toHaveLength(6);
 });
 
 it("keeps reset behind a confirmation on the overview only", () => {

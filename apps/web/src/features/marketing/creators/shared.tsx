@@ -1,0 +1,81 @@
+import { useEffect, useRef, useState } from "react";
+import { Sparkles, LoaderCircle } from "lucide-react";
+import type { Asset, Translate } from "../types";
+import { assist, type AssistInput } from "./assistant";
+import { creators, type Creator, type rankCreators } from "./campaign";
+import type { Campaign, Catalog, Message } from "./workflow";
+import type { Item } from "./library";
+import css from "./creators.module.css";
+
+export type Profile = ReturnType<typeof rankCreators>[number];
+export type Context = {
+  t: Translate; locale: AssistInput["locale"]; state: Campaign;
+  offer: Catalog[Item]; asset: Asset; selected: Profile[];
+  save: (state: Campaign) => void;
+};
+
+export const count = (n: number) => n.toLocaleString("en-US");
+export const money = (n: number, decimals = 0) => "$" + n.toLocaleString("en-US", {
+  minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+});
+
+export function Identity({ row, t }: { row: Creator; t: Translate }) {
+  const i = creators.findIndex(c => c.id === row.id);
+  return <span className={css.identity}>
+    <span className={css.avatar} aria-hidden style={{
+      backgroundImage: "url(/marketing/creators/avatars.webp)", backgroundSize: "400% 200%",
+      backgroundPosition: ((i % 4) * 100 / 3) + "% " + (i < 4 ? 0 : 100) + "%",
+    }} />
+    <span><strong>{row.name}</strong><small>{t(row.topic, row.topicEn)}</small></span>
+  </span>;
+}
+
+export function Budget({ total, limit, t }: { total: number; limit: number; t: Translate }) {
+  return <div className={css.budget}>
+    <div className={css.between}>
+      <span>{t("合作费", "Fees")} <b>{money(total)}</b></span>
+      <span className={total > limit ? css.warning : undefined}>
+        {total > limit ? t("超出 ", "Over ") : t("剩余 ", "Left ")}{money(Math.abs(limit - total))}
+      </span>
+    </div>
+    <div className={css.track}><i style={{ width: Math.min(100, total / Math.max(limit, 1) * 100) + "%" }} /></div>
+  </div>;
+}
+
+// An editor owns exactly one request. Switching creator, stage or account unmounts it.
+export function Assistant({ ctx, task, rows, onResult }: {
+  ctx: Context; task: AssistInput["task"]; rows: AssistInput["creators"];
+  onResult: (value: Message) => void;
+}) {
+  const { t, locale, state, offer, asset } = ctx;
+  const pending = useRef<AbortController | null>(null);
+  const [status, setStatus] = useState<"ready" | "waiting" | "failed">("ready");
+  useEffect(() => () => pending.current?.abort(), []);
+  if (typeof window !== "undefined" && window.location.protocol === "file:") return null;
+  async function generate() {
+    const controller = new AbortController();
+    pending.current = controller;
+    setStatus("waiting");
+    try {
+      const result = await assist({
+        locale, task, creators: rows, product: offer.product.name, price: offer.price, goal: state.goal,
+        reference: asset.title, sellingPoint: offer.product.sellingPoint,
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      onResult({ text: result.text, translation: result.translation ?? "", source: "model" });
+      setStatus("ready");
+    } catch {
+      if (!controller.signal.aborted) setStatus("failed");
+    }
+  }
+  return <>
+    <button type="button" disabled={status === "waiting"} onClick={generate} className={css.ai}>
+      {status === "waiting" ? <LoaderCircle size={15} className={css.spin} /> : <Sparkles size={15} />}
+      {status === "waiting" ? t("生成中…", "Generating…") :
+        task === "review" ? t("AI 解读结果", "AI analysis") : task === "invite" ? t("AI 生成邀约", "AI invitation") : t("AI 生成催交", "AI reminder")}
+    </button>
+    {status === "failed" && <small className={css.warning} role="status">
+      {t("模型暂不可用，已保留当前内容，可继续演示。", "Model unavailable. Continue with the current content.")}
+    </small>}
+  </>;
+}

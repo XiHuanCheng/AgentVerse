@@ -105,7 +105,7 @@ import {
   recordXhsRectification
 } from "./shop-review-workflow.js";
 
-import { marketingRoute } from "./modules/marketing/index.js";
+import { creatorAssist, marketingRoute } from "./modules/marketing/index.js";
 import { AmazonListingError, generateAmazonListing } from "./amazon-listing.js";
 import { AmazonModelError, createAmazonGenerator } from "./amazon-model.js";
 
@@ -196,6 +196,9 @@ const routeConfigRequest = async (
   const root = segments[0] ?? "";
 
   if (root === "marketing") {
+    if (segments.length === 2 && segments[1] === "creator-assist") {
+      return creatorAssist(request, readJsonBody, () => resolveDemoModel(context));
+    }
     if (segments.length === 2 && segments[1] === "amazon-listing") {
       if (request.method !== "POST") return methodNotAllowed();
       try {

@@ -6,7 +6,7 @@ import { GeneralPane, useGeneralChat } from "../features/chat";
 import { useLocale } from "../i18n/locale-context";
 import type { ShellProps } from "./contract";
 import { DataTaskUserBar, useDataTaskIdentity } from "./identity";
-import { modules, resolveView, type View } from "./navigation";
+import { findDestination, resolveView, type View } from "./navigation";
 import { History, ModuleLinks, Navigation, SidebarSearch } from "./Sidebar";
 import { WindowBar } from "./WindowBar";
 
@@ -24,7 +24,7 @@ export function AgentVerseShell({ children, sidebarWidth, dataSessions, onDataSe
   const [pinsOnly,setPinsOnly] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const data = view === "datalab";
-  const current = modules.find(m => m.id === view);
+  const current = findDestination(view);
   useEffect(() => {
     const change = () => setView(resolveView(location.pathname, location.hash));
     window.addEventListener("hashchange", change);
