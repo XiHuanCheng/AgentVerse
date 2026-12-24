@@ -1,11 +1,11 @@
 import type { Translate } from "../types";
 import { pricing, type settle } from "./economics";
-import type { Item } from "./library";
+import type { Sku } from "./bundles";
 import { money } from "./shared";
 import css from "./details.module.css";
 
 export function CostBreakdown({ result, item, fee, rate, t }: {
-  result: ReturnType<typeof settle>; item: Item; fee: number; rate: number; t: Translate;
+  result: ReturnType<typeof settle>; item: Sku; fee: number; rate: number; t: Translate;
 }) {
   const { price, unit, delivery, returnShipping, platformRate } = pricing[item];
   const { orders, returns, netSales, totalCost, profit } = result;

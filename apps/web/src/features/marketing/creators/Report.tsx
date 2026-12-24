@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronRight, CircleHelp, Clapperboard, TrendingUp } from "lucide-react";
 import { Drawer } from "../MediaPreview";
-import type { Translate } from "../types";
+import { assignment, renewBundle, type Pair } from "./bundles";
+import { BundleCosts } from "./BundleCosts";
+import { bundleActual, bundleRate } from "./bundleEconomics";
+import { PairCover, PairPlayer } from "./PairVideos";
 import { creators, summarize, type Creator } from "./campaign";
 import { CostBreakdown } from "./CostBreakdown";
-import { defaultRate, performanceFor, pricing, settle, strengthRule } from "./economics";
+import { defaultRate, performanceFor, settle, strengthRule } from "./economics";
 import type { Item } from "./library";
 import { Assistant, count, money, type Context } from "./shared";
 import { VideoCover, VideoPlayer } from "./VideoMatches";
@@ -17,18 +20,26 @@ const pct = (n: number) => n.toFixed(2) + "%";
 const earnings = (n: number) => (n < 0 ? "−" : "") + money(Math.abs(n), 2);
 const tone = (n: number) => n > 0 ? css.positive : n < 0 ? css.negative : undefined;
 
-function published(creator: Creator, item: Item, round: number, rate = defaultRate(creator, item)) {
+function published(creator: Creator, item: Item, round: number, signedRate?: number, pair?: Pair) {
   const fee = creator.counter ?? creator.fee;
+  if (pair) {
+    const rate = signedRate ?? bundleRate(creator, pair);
+    return { creator, fee, rate, pair, result: bundleActual(creator, pair, fee, rate, round) };
+  }
+  const rate = signedRate ?? defaultRate(creator, item);
   const result = settle(item, fee, rate, performanceFor(creator, round, item));
-  return { creator, fee, rate, result };
+  return { creator, fee, rate, result, pair: undefined };
 }
+
+const names = (ctx: Context, pair: Pair) => pair.map(key => ctx.catalog[key].product.name).join(" + ");
 type Post = ReturnType<typeof published>;
 
-function PostDetail({ post, item, t, close }: { post: Post; item: Item; t: Translate; close: () => void }) {
-  const { creator, result, fee, rate } = post;
+function PostDetail({ post, item, ctx, close }: { post: Post; item: Item; ctx: Context; close: () => void }) {
+  const { t } = ctx;
+  const { creator, result, fee, rate, pair } = post;
   const { views, likes, comments, shares, clicks, orders, returns, conversion, returnRate, strength, profit } = result;
   return <Drawer title={creator.name + t(" · 单条视频复盘", " · Post results")} t={t} close={close} actions={null}>
-    <VideoPlayer row={creator} item={item} index={0} t={t} />
+    {pair ? <PairPlayer row={creator} pair={pair} t={t} /> : <VideoPlayer row={creator} item={item} index={0} t={t} />}
     <section className={css.detail}>
       <div className={ui.between}>
         <h3>{t("发布后 7 天", "First 7 days")}</h3>
@@ -51,12 +62,14 @@ function PostDetail({ post, item, t, close }: { post: Post; item: Item; t: Trans
     </section>
     <section>
       <h3>{t("单条视频收支", "Revenue and costs per post")}</h3>
-      <CostBreakdown result={result} fee={fee} rate={rate} item={item} t={t} />
+      {pair ? <BundleCosts row={creator} pair={pair} result={result} fee={fee} rate={rate} ctx={ctx} />
+        : <CostBreakdown result={result} fee={fee} rate={rate} item={item} t={t} />}
     </section>
   </Drawer>;
 }
 
-function VideoResults({ rows, item, t }: { rows: Post[]; item: Item; t: Translate }) {
+function VideoResults({ rows, item, ctx }: { rows: Post[]; item: Item; ctx: Context }) {
+  const { t } = ctx;
   const [detail, open] = useState<Post>();
   const [rules, showRules] = useState(false);
   const labels = [
@@ -83,11 +96,13 @@ function VideoResults({ rows, item, t }: { rows: Post[]; item: Item; t: Translat
           {labels.map(v => <th scope="col" key={v}>{v}</th>)}
         </tr></thead>
         <tbody>{rows.map(post => {
-          const { creator, rate, result: r } = post;
+          const { creator, rate, result: r, pair } = post;
           return <tr key={creator.id}>
             <td><button className={css.post} aria-label={creator.name + t(" · 查看单条收支", " · View earnings")} onClick={() => open(post)}>
-              <span className={css.cover}><VideoCover row={creator} item={item} index={0} /></span>
-              <span><b>{creator.name}</b><small title={r.title} lang="en">{r.title}</small></span>
+              <span className={css.cover}>{pair ? <PairCover row={creator} pair={pair} />
+                : <VideoCover row={creator} item={item} index={0} />}</span>
+              <span><b>{creator.name}</b>{pair ? <small className={css.pairTitle}>{names(ctx, pair)}</small>
+                : <small title={r.title} lang="en">{r.title}</small>}</span>
             </button></td>
             <td data-label={labels[1]}>{count(r.views)}</td>
             <td data-label={labels[2]}>{count(r.likes)}</td>
@@ -102,7 +117,7 @@ function VideoResults({ rows, item, t }: { rows: Post[]; item: Item; t: Translat
         })}</tbody>
       </table>
     </div>
-    {detail && <PostDetail post={detail} item={item} t={t} close={() => open(undefined)} />}
+    {detail && <PostDetail post={detail} item={item} ctx={ctx} close={() => open(undefined)} />}
   </section>;
 }
 
@@ -116,7 +131,9 @@ function Renewal({ ctx, rows, result }: { ctx: Context; rows: Post[]; result: Re
     ? r.orders ? money(fee / r.orders, 2) : t("暂无成交", "No orders")
     : r.views ? money(fee * 1000 / r.views, 2) : "—";
   const evidence = metric + " · " + rows.map(r => r.creator.name.split(" ")[0] + " " + cost(r)).join(" / ");
-  const next = configure({ ...state, round: round + 1, last: { goal, prior, evidence } }, budget, goal, item, state.assetId);
+  const last = { goal, prior, evidence };
+  const next = state.pairs ? renewBundle(state, last)
+    : configure({ ...state, round: round + 1, last }, budget, goal, item, state.assetId);
   const renew = leader && leader.result.profit > 0 && next.ids.includes(leader.creator.id);
   const picks = next.ids.map(id => creators.find(c => c.id === id)!);
   const nextSpend = picks.reduce((sum, c) => sum + c.fee, 0);
@@ -124,8 +141,8 @@ function Renewal({ ctx, rows, result }: { ctx: Context; rows: Post[]; result: Re
     <section className={ui.panel}>
       <div className={ui.heading}>
         <div className={ui.row}><TrendingUp size={18} /><h2>{t("复盘 Agent", "Review agent")}</h2></div>
-        <Assistant ctx={ctx} task="review" rows={rows.map(({ creator, fee, result: r }) => ({
-          name: creator.name, video: r.title, topic: creator.topicEn, fee, views: r.views, clicks: r.clicks, orders: r.orders,
+        <Assistant ctx={ctx} task="review" rows={rows.map(({ creator, fee, result: r, pair }) => ({
+          name: creator.name, video: pair ? names(ctx, pair) : r.title, topic: creator.topicEn, fee, views: r.views, clicks: r.clicks, orders: r.orders,
           likes: r.likes, returns: r.returns, conversion: r.conversion, returnRate: r.orders ? r.returnRate : undefined,
           commission: r.commission, totalCost: r.totalCost, profit: r.profit, strength: r.strength,
         }))} onResult={v => save({ ...state, review: v.text })} />
@@ -143,9 +160,14 @@ function Renewal({ ctx, rows, result }: { ctx: Context; rows: Post[]; result: Re
         <h3>{t("下一轮固定费", "Next round fees")} · {money(nextSpend)}</h3>
         <small>{t("剩余 ", "Left ")}{money(budget - nextSpend)}</small>
       </div>
-      {picks.map(c => <div key={c.id} className={ui.between}>
-        <span>{c.name} · {prior[c.id] === undefined ? t("试投", "Test") : t("续投", "Renew")}</span><b>{money(c.fee)}</b>
-      </div>)}
+      {picks.map(c => {
+        const pair = assignment(next, c.id);
+        return <div key={c.id} className={ui.between}>
+          <span>{c.name} · {prior[c.id] === undefined ? t("试投", "Test") : t("续投", "Renew")}
+            {pair && <small>{names(ctx, pair)}</small>}
+          </span><b>{money(c.fee)}</b>
+        </div>;
+      })}
       <button className={ui.primary} onClick={() => save(next)}>{t("采纳下一轮方案", "Adopt next round")}<ArrowRight size={16} /></button>
       <small>{t("按目标与固定费效率推荐，报价需重新确认。", "Based on fixed-fee efficiency. Reconfirm quotes before spending.")}</small>
     </aside>
@@ -159,13 +181,16 @@ export function Report({ ctx, example = false, onBack }: { ctx: Context; example
   const item = sample ? "wagon" : state.item;
   // Build the example independently of the current campaign, including its payout rates.
   const rows = sample ? examples.map(c => published(c, "wagon", 1))
-    : selected.filter(c => c.id !== state.missing).map(c => published(c, item, state.round, state.rates?.[c.id]));
+    : selected.filter(c => c.id !== state.missing).map(c =>
+      published(c, item, state.round, state.rates?.[c.id], assignment(state, c.id)));
+  const total = (key: "revenue" | "returns" | "refunds" | "commission" | "totalCost" | "profit") =>
+    rows.reduce((sum, p) => sum + Math.round(p.result[key] * 100), 0) / 100;
+  // Use the blended unit price so ROAS reflects the actual SKU mix.
+  const units = rows.reduce((sum, p) => sum + p.result.orders, 0);
   const summary = summarize(rows.map(({ creator, fee, result }) => ({
     id: creator.id, fee, views: result.views, clicks: result.clicks, orders: result.orders,
-  })), pricing[item].price, sample ? "orders" : state.goal);
+  })), units ? total("revenue") / units : 0, sample ? "orders" : state.goal);
   const { views, clicks, orders, revenue, roas, cpa, spend } = summary;
-  const total = (key: "returns" | "refunds" | "commission" | "totalCost" | "profit") =>
-    rows.reduce((sum, p) => sum + Math.round(p.result[key] * 100), 0) / 100;
   const profit = total("profit");
   const best = rows.reduce((a, b) => a.result.profit > b.result.profit ? a : b);
   const stats = [
@@ -190,7 +215,7 @@ export function Report({ ctx, example = false, onBack }: { ctx: Context; example
     </div>)}</div>
     {!sample && state.missing && <p className={ui.warning}>{selected.find(c => c.id === state.missing)?.name}
       {t(" 未交片，不计入本次花费与业绩。", " did not submit. Excluded from spend and results.")}</p>}
-    <VideoResults key={sample ? "example" : "campaign"} rows={rows} item={item} t={t} />
+    <VideoResults key={sample ? "example" : "campaign"} rows={rows} item={item} ctx={ctx} />
     <div className={css.attribution}>
       <span>{t("专属链接模拟归因 · 订单与成交额按退货前统计", "Simulated link attribution · Gross orders and sales before returns")}</span>
       <span>{t("固定费 / 订单", "Fees / order")} <b>{cpa === null ? "—" : money(cpa, 2)}</b></span>

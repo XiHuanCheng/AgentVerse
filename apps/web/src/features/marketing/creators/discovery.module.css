@@ -64,3 +64,30 @@
   .daily .levels button { padding-inline: 5px; }
   .cards { grid-template-columns: repeat(5, minmax(122px, 1fr)); }
 }
+
+/* Keep the fixed fee, all three assignments and next action visible together. */
+.paired > div:first-child { min-height: 48px; padding: 10px 15px; }
+.paired > div:last-child { gap: 9px; padding: 10px 15px 12px; }
+.paired .slot { padding-top: 9px; }
+.paired .slot button > span > span:first-child { width: 32px; height: 32px; }
+.products {
+  list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 6px 0 0; gap: 6px; padding: 0;
+}
+.products li {
+  display: flex; align-items: center; gap: 6px; background: #f6f7f8;
+  color: #454e58; font-size: 12px; line-height: 1.35; border-radius: 7px;
+  padding: 3px 5px 3px 3px; overflow-wrap: anywhere;
+}
+.products li:first-child { background: #faf5f0; }
+.products img { object-fit: cover; border-radius: 5px; flex: none; }
+.adjust {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 10px;
+  font-size: 13px; font-weight: 550; color: var(--accent); border: 1px solid #efb796;
+  background: #fffbf8; border-radius: 9px;
+}
+.adjust:hover:enabled { background: #ffefe3; }
+.paired [role="status"].missing { background: #f7f8fa; border-radius: 8px; padding: 9px 12px; }
+@container (max-width: 540px) {
+  .products li { font-size: 11px; }
+}

@@ -39,3 +39,7 @@
   .history { margin-left: 0; }
   .links, .tracking { column-gap: 12px; }
 }
+.pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.pair span { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
+.pair img { width: 46px; height: 34px; object-fit: cover; border-radius: 6px; }
+.pair:not(:first-child) { margin-top: 10px; }

@@ -1,11 +1,16 @@
 import type { Translate } from "../types";
 import { performance, type Creator } from "./campaign";
 import type { Item } from "./library";
+import type { Sku } from "./bundles";
 import { matches } from "./videos";
 
 export const pricing = {
   wagon: { price: 89.99, unit: 27, delivery: 8, returnShipping: 5, platformRate: 6 },
   throw: { price: 39.99, unit: 11, delivery: 4, returnShipping: 3, platformRate: 6 },
+  chair: { price: 169.99, unit: 54, delivery: 16, returnShipping: 12, platformRate: 6 },
+  pillow: { price: 34.99, unit: 8, delivery: 4, returnShipping: 3, platformRate: 6 },
+  oak: { price: 119.99, unit: 36, delivery: 11, returnShipping: 9, platformRate: 6 },
+  vase: { price: 49.99, unit: 14, delivery: 6, returnShipping: 4, platformRate: 6 },
 };
 
 export function defaultRate(c: Creator, item: Item) {
@@ -37,7 +42,7 @@ type Signals = ReturnType<typeof performanceFor>;
 
 // Each post incurs one sample and one flat fee. Returned items are fully refunded,
 // with no inventory recovery assumed. Round each settlement line in cents.
-export function settle(item: Item, fee: number, rate: number, signals: Signals) {
+export function settle(item: Sku, fee: number, rate: number, signals: Signals) {
   const { price, unit, delivery, returnShipping, platformRate } = pricing[item];
   const { views, clicks, likes, comments, shares, orders, returns } = signals;
   const gross = orders * Math.round(price * 100);

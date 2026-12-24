@@ -2,6 +2,8 @@
 import React, { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { assignment, bundleDraft, initialBundle, rankBundle } from "./bundles";
+import { bundleForecast } from "./bundleEconomics";
 import { rankCreators } from "./campaign";
 import { forecast } from "./economics";
 import { library, type Item } from "./library";
@@ -31,7 +33,8 @@ afterEach(() => {
 
 function Session({ item = "wagon", locale = "zh-CN" }: { item?: Item; locale?: "zh-CN" | "en" }) {
   const t = locale === "zh-CN" ? zh : en;
-  const offer = library("contract-demo", t)[item];
+  const catalog = library("contract-demo", t);
+  const offer = catalog[item];
   const selected = rankCreators(2000, "orders", item).slice(0, 2);
   const [state, save] = useState<Campaign>(() => ({
     ...initial(), stage: "reply", item, assetId: offer.assets[0].id,
@@ -39,7 +42,7 @@ function Session({ item = "wagon", locale = "zh-CN" }: { item?: Item; locale?: "
     drafts: Object.fromEntries(selected.map(row => [row.id, invitation(row, offer, t)])),
   }));
   latest = state;
-  return <Outreach key={state.stage} ctx={{ state, t, save, offer, selected, locale, asset: offer.assets[0] }} />;
+  return <Outreach key={state.stage} ctx={{ state, t, save, catalog, offer, selected, locale, asset: offer.assets[0] }} />;
 }
 
 function button(text: string, index = 0) {
@@ -114,4 +117,78 @@ it("switches the product, script and commission baseline for the shared throw SK
   expect(detail.textContent).toContain("reading nook");
   expect(detail.textContent).toContain("fringe");
   expect(detail.textContent).not.toContain("wagon");
+});
+
+function BundleSession({ counter = false }: { counter?: boolean }) {
+  const catalog = library("contract-demo", zh);
+  const offer = catalog.wagon;
+  const [state, save] = useState<Campaign>(() => {
+    const base = initialBundle();
+    const ids = counter ? ["maya", "grace", "ana"] : base.ids;
+    const plan = { ...base, ids, budget: counter ? 2400 : base.budget };
+    const rows = rankBundle(plan);
+    return {
+      ...plan, stage: "invite",
+      drafts: Object.fromEntries(ids.map(id => [id, bundleDraft(
+        rows.find(c => c.id === id)!, assignment(plan, id)!, catalog, zh,
+      )])),
+    };
+  });
+  const ranked = rankBundle(state);
+  const selected = state.ids.map(id => ranked.find(c => c.id === id)!);
+  latest = state;
+  if (state.stage === "pick") return null;
+  return <Outreach key={state.stage} ctx={{
+    state, t: zh, save, catalog, offer, selected, locale: "zh-CN", asset: offer.assets[0],
+  }} />;
+}
+
+it("keeps six products assigned to three creators through quoting and dispatch", () => {
+  act(() => root.render(<BundleSession />));
+  const catalog = library("contract-demo", zh);
+  const pairs = latest.ids.map(id => assignment(latest, id)!);
+  expect(new Set(pairs.flat()).size).toBe(6);
+  for (const key of pairs[0]) expect(host.textContent).toContain(catalog[key].product.name + " × 1");
+  click("模拟发送邀约");
+  expect(host.querySelectorAll('input[type="number"]')).toHaveLength(3);
+  const first = rankBundle(latest).find(c => c.id === latest.ids[0])!;
+  change(host.querySelector<HTMLInputElement>('input[type="number"]')!, "7.5");
+  const expected = bundleForecast(first, pairs[0], first.fee, 7.5);
+  expect(host.textContent).toContain(money(expected.commission, 2));
+  click("确认合作");
+  expect(latest.rates?.[first.id]).toBe(7.5);
+  expect(host.querySelector('input[type="number"]')).toBeNull();
+  click("成本明细");
+  const costs = host.querySelector("dialog")!;
+  expect(costs.textContent).toContain(money(first.fee, 2));
+  expect(costs.textContent).toContain(money(expected.totalCost, 2));
+  act(() => costs.querySelector("button")!.click());
+  click("模拟寄样并发送资料包");
+  expect(latest.stage).toBe("transit");
+  for (const [index, pair] of pairs.entries()) {
+    expect(host.textContent).toContain("DEMO-1-" + latest.ids[index].toUpperCase());
+    click("样品与资料包", index);
+    const kit = host.querySelector("dialog")!;
+    for (const key of pair) {
+      expect(kit.textContent).toContain(catalog[key].product.name + " × 1");
+      expect(kit.textContent).toContain(catalog[key].product.sellingPoint);
+    }
+    expect(kit.textContent).toContain("Both are linked below.");
+    expect(kit.querySelectorAll('button[aria-label^="播放 "]')).toHaveLength(5);
+    act(() => kit.querySelector("button")!.click());
+  }
+  click("模拟签收与交片");
+  expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="英文私信"]')!.value).toContain("both samples");
+});
+
+it("rejects a counteroffer that would leave a product pair without a creator", () => {
+  act(() => root.render(<BundleSession counter />));
+  click("模拟发送邀约");
+  expect(host.textContent).toContain("超预算");
+  expect(host.textContent).not.toContain("仅保留");
+  expect(host.textContent).not.toContain("确认合作");
+  click("重新选人并重建草稿");
+  expect(latest.stage).toBe("pick");
+  expect(latest.ids).toHaveLength(3);
+  expect(latest.pairs).toHaveLength(3);
 });

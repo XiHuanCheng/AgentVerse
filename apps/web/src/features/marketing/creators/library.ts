@@ -3,6 +3,7 @@ import { loadDemo, present, storageKey } from "../service";
 import type { Asset, Product, Translate } from "../types";
 import type { Creator } from "./campaign";
 import { pricing } from "./economics";
+import type { Sku } from "./bundles";
 
 export type Item = "wagon" | "throw";
 type Offer = { product: Product; price: number; assets: Asset[] };
@@ -29,18 +30,24 @@ function wagonOffer(t: Translate): Offer {
   };
 }
 
-export function library(scopeKey: string, t: Translate): Record<Item, Offer> {
+export function library(scopeKey: string, t: Translate): Record<Sku, Offer> {
   const { products, assets } = present(loadDemo(storageKey(scopeKey), t), t);
-  const product = products.find(p => p.id === "throw")!;
   // The workbench lists approved jobs before its samples. Keep the first copy
   // of each photo so the operator gets their own approved version when available.
-  const photos = new Map<string, Asset>();
-  for (const asset of assets) {
-    if (asset.productId !== product.id || (asset.kind !== "product" && asset.kind !== "scene")) continue;
-    if (asset.draft?.variant !== "poster" && !photos.has(asset.url)) photos.set(asset.url, asset);
+  function fromStudio(id: Exclude<Sku, "wagon">): Offer {
+    const product = products.find(p => p.id === id)!;
+    const photos = new Map<string, Asset>();
+    for (const asset of assets) {
+      if (asset.productId !== product.id || (asset.kind !== "product" && asset.kind !== "scene")) continue;
+      if (asset.draft?.variant !== "poster" && !photos.has(asset.url)) photos.set(asset.url, asset);
+    }
+    const references = [...photos.values()].sort((a, b) => Number(b.kind === "scene") - Number(a.kind === "scene"));
+    return { product, price: pricing[id].price, assets: references };
   }
-  const references = [...photos.values()].sort((a, b) => Number(b.kind === "scene") - Number(a.kind === "scene"));
-  return { wagon: wagonOffer(t), throw: { product, price: pricing.throw.price, assets: references } };
+  return {
+    wagon: wagonOffer(t), throw: fromStudio("throw"), chair: fromStudio("chair"),
+    pillow: fromStudio("pillow"), oak: fromStudio("oak"), vase: fromStudio("vase"),
+  };
 }
 
 // Use the studio's five-shot timing and copy distribution. These are English

@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 function render(account = "store-a") {
-  act(() => root.render(<CreatorWorkspace key={account} scopeKey={account} locale="zh-CN" />));
+  act(() => root.render(<CreatorWorkspace defaultMode="single" key={account} scopeKey={account} locale="zh-CN" />));
 }
 function button(label: string) {
   const el = [...host.querySelectorAll("button")].find(b => b.textContent?.includes(label));
@@ -149,4 +149,40 @@ it("protects manual edits from a model request still in progress", async () => {
   expect(vi.mocked(assist).mock.calls[0][1].aborted).toBe(true);
   await act(async () => finish({ text: "Stale message", translation: "旧私信" }));
   expect(message().value).toBe("Keep this manual edit");
+});
+
+it("keeps a saved swap through mode changes and sends only the assigned pair to the model", async () => {
+  act(() => root.render(<CreatorWorkspace scopeKey="store-a" locale="zh-CN" />));
+  const product = (name: string) => act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="' + name + '"]')!.click());
+  click("调整商品分配");
+  product("流苏针织毯");
+  expect(button("保存分配").disabled).toBe(true);
+  product("焦糖丝绒抱枕");
+  click("保存分配", "单品活动");
+  expect(picked()).toEqual(["Alex Parker", "Jamie Brooks"]);
+  click("6 款均分", outreach);
+  expect(message().value).toContain("Caramel cushion");
+  expect(message().value).not.toContain("Fringed knit throw");
+  vi.mocked(assist).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => button("AI 生成邀约").click());
+  expect(vi.mocked(assist).mock.calls[0][0]).toMatchObject({ product: "户外折叠推车 + 焦糖丝绒抱枕", price: 124.98 });
+  click("Grace Miller");
+  expect(message().value).toContain("Fringed knit throw");
+  click("重置", "确认重置", outreach);
+  expect(message().value).toContain("Fringed knit throw");
+});
+
+it("rejects duplicate products and incomplete stored contracts", () => {
+  const key = "agentverse:marketing:creators:bundles:v1:store-a";
+  const mount = (version: number) => act(() => root.render(<CreatorWorkspace key={version} scopeKey="store-a" locale="zh-CN" />));
+  mount(1);
+  click(outreach);
+  const data = JSON.parse(localStorage.getItem(key)!);
+  localStorage.setItem(key, JSON.stringify({ ...data, ids: data.ids.slice(0, 2) }));
+  mount(2);
+  expect(picked()).toHaveLength(3);
+  data.pairs[1] = data.pairs[0];
+  localStorage.setItem(key, JSON.stringify(data));
+  mount(3);
+  expect(new Set([...host.querySelectorAll("aside ul li")].map(el => el.textContent)).size).toBe(6);
 });

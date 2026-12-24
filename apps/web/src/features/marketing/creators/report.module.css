@@ -74,3 +74,16 @@
   .next { padding: 12px; }
   .metrics { grid-template-columns: repeat(2, 1fr); }
 }
+
+.breakdown { min-width: 0; overflow-x: auto; }
+.breakdown section { margin-bottom: 12px; }
+.breakdown section > small { margin: 4px 0 8px; }
+.breakdown table { margin: 12px 0; width: 100%; font-size: 12px; text-align: right; }
+.breakdown :is(th, td) { padding: 6px 4px; }
+.breakdown th { text-align: right; }
+.breakdown th:first-child { text-align: left; }
+.breakdown tbody th { font-weight: inherit; }
+.breakdown td { white-space: nowrap; }
+.breakdown tr[data-total=true] { border-top: 1px solid var(--line); font-weight: 650; }
+.breakdown tbody tr:last-child { color: var(--green); }
+.post small.pairTitle { white-space: normal; line-height: 1.35; }

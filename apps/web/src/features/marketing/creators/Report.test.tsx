@@ -2,6 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { initialBundle, rankBundle } from "./bundles";
 import { rankCreators } from "./campaign";
 import { library } from "./library";
 import { Report } from "./Report";
@@ -25,13 +26,14 @@ afterEach(() => {
 
 function render(changes: Partial<Campaign> = {}, example = false, locale: Context["locale"] = "zh-CN") {
   const state: Campaign = { ...initial(), stage: "review", ...changes };
-  const ranked = rankCreators(state.budget, state.goal, state.item);
+  const ranked = state.pairs ? rankBundle(state) : rankCreators(state.budget, state.goal, state.item);
   const selected = state.ids.map(id => ranked.find(c => c.id === id)!);
   const t: Context["t"] = (zh, en) => locale === "en" ? en : zh;
-  const offer = library("review-test", t)[state.item];
+  const catalog = library("review-test", t);
+  const offer = catalog[state.item];
   const save = vi.fn();
   const back = vi.fn();
-  const ctx = { state, selected, t, locale, offer, asset: offer.assets[0], save };
+  const ctx = { state, catalog, selected, t, locale, offer, asset: offer.assets[0], save };
   act(() => root.render(<Report ctx={ctx} example={example} onBack={back} />));
   return { save, back };
 }
@@ -89,4 +91,43 @@ it("displays zero sales without a spurious return rate or infinite CPA", () => {
   expect(rows()[0].textContent).toContain("−$935.00");
   expect(host.textContent).toContain("No sales");
   expect(host.textContent).not.toMatch(/Infinity|NaN/);
+});
+
+it("reviews three posts at the prices of six products and keeps the next campaign in bundle mode", () => {
+  const { save } = render({ ...initialBundle(), stage: "review" });
+  expect(rows()).toHaveLength(3);
+  expect(host.textContent).toContain("$13,458.59");
+  expect(host.textContent).toContain("$1,709.55");
+  expect(host.textContent).toContain("−$212.37");
+  expect(host.textContent).toContain("5.58×");
+  const all = rows().map(row => row.textContent).join(" ");
+  for (const sku of ["户外折叠推车", "流苏针织毯", "苔绿休闲椅", "焦糖丝绒抱枕", "原木圆边几", "陶土花器"]) {
+    expect(all).toContain(sku);
+  }
+  click("Jamie Brooks");
+  const detail = host.querySelector("dialog[open]")!;
+  expect(detail.textContent).toContain("$545.98");
+  expect(detail.textContent).toContain("-$102.56");
+  expect(detail.textContent).toContain("$443.42");
+  click("关闭");
+  click("历史示例");
+  expect(rows()).toHaveLength(5);
+  expect(host.textContent).toContain("$619.18");
+  click("本轮发布");
+  click("采纳下一轮方案");
+  const next: Campaign = save.mock.calls[0][0];
+  expect(next.round).toBe(2);
+  expect(next.pairs).toHaveLength(3);
+  expect(new Set(next.pairs?.flat()).size).toBe(6);
+  expect(next.rates).toBeUndefined();
+});
+
+it("uses the agreed bundle rate and excludes the unsubmitted post without shifting SKU pairs", () => {
+  render({ ...initialBundle(), stage: "review", missing: "grace", rates: { jamie: 0 } });
+  expect(rows()).toHaveLength(2);
+  expect(host.textContent).toContain("Grace Miller 未交片");
+  expect(rows()[0].textContent).toContain("$869.76");
+  expect(rows()[1].textContent).toContain("原木圆边几 + 陶土花器");
+  expect(host.textContent).toContain("$657.39");
+  expect(host.textContent).toContain("$5,509.28");
 });

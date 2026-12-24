@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { skuKeys } from "./bundles";
 import type { Translate } from "../types";
 import { creators, recommend, type Creator, type Goal } from "./campaign";
 import { shootingBrief, type Item, type library } from "./library";
@@ -14,6 +15,8 @@ const campaign = z.object({
   stage: z.enum(["pick", "invite", "reply", "ship", "transit", "due", "delivered", "review"]),
   ids: z.array(creatorId).max(3).refine(ids => new Set(ids).size === ids.length),
   drafts: z.record(creatorId, message.extend({ brief: z.string() })),
+  pairs: z.array(z.tuple([z.enum(skuKeys), z.enum(skuKeys)])).length(3)
+    .refine(pairs => new Set(pairs.flat()).size === 6).optional(),
   rates: z.record(creatorId, z.number().min(0).max(30)).optional(),
   reminder: message.optional(),
   review: z.string().optional(), missing: creatorId.optional(),
@@ -41,20 +44,21 @@ export function configure(current: Campaign, budget: number, goal: Goal, item: I
   return { ...base, budget, goal, item, assetId, ids, stage: "pick", drafts: {}, rates: undefined, reminder: undefined, review: undefined, missing: undefined };
 }
 
-export function restore(key: string): Campaign {
+export function restore(key: string, fallback: () => Campaign = initial): Campaign {
   try {
     const data = campaign.parse(JSON.parse(localStorage.getItem(key) ?? "null"));
     if (data.stage !== "pick") {
-      if (!data.ids.length || !data.ids.every(id => data.drafts[id])) return initial();
-      if (data.missing && (data.stage !== "review" || data.ids.length < 2 || !data.ids.includes(data.missing))) return initial();
+      if (data.pairs && data.ids.length !== 3) return fallback();
+      if (!data.ids.length || !data.ids.every(id => data.drafts[id])) return fallback();
+      if (data.missing && (data.stage !== "review" || data.ids.length < 2 || !data.ids.includes(data.missing))) return fallback();
       if (data.stage !== "invite" && data.stage !== "reply") {
         const cost = creators.filter(c => data.ids.includes(c.id)).reduce((n, c) => n + (c.counter ?? c.fee), 0);
-        if (cost > data.budget) return initial();
+        if (cost > data.budget) return fallback();
       }
     }
     return data;
   } catch {
-    return initial();
+    return fallback();
   }
 }
 

@@ -4,12 +4,14 @@ import type { Asset, Translate } from "../types";
 import { assist, type AssistInput } from "./assistant";
 import { creators, type Creator, type rankCreators } from "./campaign";
 import type { Campaign, Catalog, Message } from "./workflow";
+import { assignment, skuKeys } from "./bundles";
 import type { Item } from "./library";
 import css from "./creators.module.css";
 
 export type Profile = ReturnType<typeof rankCreators>[number];
 export type Context = {
   t: Translate; locale: AssistInput["locale"]; state: Campaign;
+  catalog: Catalog; editPairs?: () => void;
   offer: Catalog[Item]; asset: Asset; selected: Profile[];
   save: (state: Campaign) => void;
 };
@@ -45,7 +47,8 @@ export function Budget({ total, limit, t }: { total: number; limit: number; t: T
 }
 
 // An editor owns exactly one request. Switching creator, stage or account unmounts it.
-export function Assistant({ ctx, task, rows, onResult }: {
+export function Assistant({ ctx, task, rows, onResult, creatorId }: {
+  creatorId?: string;
   ctx: Context; task: AssistInput["task"]; rows: AssistInput["creators"];
   onResult: (value: Message) => void;
 }) {
@@ -59,9 +62,14 @@ export function Assistant({ ctx, task, rows, onResult }: {
     pending.current = controller;
     setStatus("waiting");
     try {
+      const keys = creatorId ? assignment(state, creatorId) : task === "review" && state.pairs ? skuKeys : undefined;
+      const products = keys?.map(key => ctx.catalog[key]);
       const result = await assist({
-        locale, task, creators: rows, product: offer.product.name, price: offer.price, goal: state.goal,
-        reference: asset.title, sellingPoint: offer.product.sellingPoint,
+        locale, task, creators: rows, goal: state.goal,
+        product: products?.map(p => p.product.name).join(" + ") ?? offer.product.name,
+        price: products ? Number(products.reduce((sum, p) => sum + p.price, 0).toFixed(2)) : offer.price,
+        reference: products?.map(p => p.assets[0]?.title ?? p.product.name).join(" / ") ?? asset.title,
+        sellingPoint: products?.map(p => p.product.name + " · " + p.product.sellingPoint).join(" / ") ?? offer.product.sellingPoint,
       }, controller.signal);
       if (controller.signal.aborted) return;
       onResult({ text: result.text, translation: result.translation ?? "", source: "model" });
