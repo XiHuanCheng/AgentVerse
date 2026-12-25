@@ -168,3 +168,23 @@ it("reports the bounded timeout without submitting a second model request", asyn
   expect(timeout).toHaveBeenCalledWith(12_000);
   expect(fetch.mock.calls.length).toBeLessThanOrEqual(1);
 });
+
+it("only returns product plans covering three selected creators and every offered SKU exactly once", async () => {
+  const { request, fetch, reply } = setup();
+  const creators = ["jamie", "grace", "ana"].map(id => ({ id, topic: "Home", video: "Weekend", private: "omit" }));
+  const products = ["wagon", "throw", "chair", "pillow", "oak", "vase"].map(id => ({ id, name: id, feature: "sample", price: 20 }));
+  const plan = { task: "products", goal: "orders", locale: "zh-CN", creators, products };
+  const recommendations = creators.map(({ id }, i) => ({
+    creatorId: id, products: products.slice(i * 2, i * 2 + 2).map(p => p.id), reason: "作品和两款商品的使用场景吻合。",
+  }));
+  await expect(request({ ...plan, creators: [creators[0], creators[0], creators[1]] })).resolves.toMatchObject({ status: 400 });
+  await expect(request({ ...plan, products: products.slice(1) })).resolves.toMatchObject({ status: 400 });
+  expect(fetch).not.toHaveBeenCalled();
+  reply({ recommendations });
+  await expect(request(plan)).resolves.toMatchObject({ status: 200, body: { data: { recommendations } } });
+  expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body)).messages[1].content).not.toContain("private");
+  for (const invalid of [{ products: ["wagon", "throw"] }, { creatorId: "unknown" }, { reason: "请点击 https://example.com" }]) {
+    reply({ recommendations: [{ ...recommendations[1], ...invalid }, recommendations[2], recommendations[0]] });
+    await expect(request(plan)).resolves.toMatchObject({ status: 502 });
+  }
+});

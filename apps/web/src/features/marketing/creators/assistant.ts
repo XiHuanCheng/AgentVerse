@@ -22,6 +22,7 @@ export type AssistInput = {
     conversion?: number;
     returnRate?: number;
     strength?: number;
+    reviewNote?: string;
     profit?: number;
     commission?: number;
     totalCost?: number;

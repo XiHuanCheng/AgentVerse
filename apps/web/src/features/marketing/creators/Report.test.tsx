@@ -131,3 +131,42 @@ it("uses the agreed bundle rate and excludes the unsubmitted post without shifti
   expect(host.textContent).toContain("$657.39");
   expect(host.textContent).toContain("$5,509.28");
 });
+
+const actions = () => [...host.querySelectorAll("article")].map(el => el.textContent ?? "");
+
+it("prioritizes actionable loss, return and SKU changes from the actual settlement", () => {
+  const { save } = render({ ...initialBundle(), stage: "review" });
+  const [loss, returns, mix] = actions();
+  expect(loss).toContain("Ana Lopez");
+  expect(loss).toContain("Nina Patel");
+  expect(loss).toContain("$637.63");
+  expect(loss).toContain("$232.37");
+  expect(returns).toContain("Grace Miller");
+  expect(returns).toContain("11.59%");
+  expect(returns).toContain("9.22%");
+  expect(returns).toContain("座高和座宽");
+  expect(returns).toContain("6 单以内");
+  expect(mix).toContain("Jamie Brooks");
+  expect(mix).toContain("流苏针织毯分摊一半固定费后亏 $102.56");
+  expect(mix).toContain("多卖 6 单");
+  click("Ana Lopez · 核对收支");
+  expect(host.querySelector("dialog[open]")?.textContent).toContain("$637.63");
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("recalculates the diagnosis when rates change or a creator misses delivery", () => {
+  render({ ...initialBundle(), stage: "review", rates: { jamie: 30 }, missing: "grace" });
+  expect(actions()).toHaveLength(2);
+  const advice = actions().join(" ");
+  expect(advice).not.toContain("Grace Miller");
+  expect(advice).not.toContain("$102.56");
+  expect(advice).not.toContain("9.22%");
+});
+
+it("keeps example advice independent from the active bundle and localizes it", () => {
+  render({ ...initialBundle(), stage: "review" }, true, "en");
+  expect(actions()).toHaveLength(5);
+  expect(actions()[0]).toContain("Alex Parker");
+  expect(actions()[0]).toContain("$583.25");
+  expect(actions().join(" ")).not.toMatch(/Nina Patel|Ana Lopez|[\u4e00-\u9fff]/);
+});

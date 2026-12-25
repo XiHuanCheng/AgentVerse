@@ -37,7 +37,7 @@ const audiences: Record<Sku, string[]> = {
   vase: ["ana", "nina", "noah", "ava", "iris", "grace", "lily"],
 };
 
-function fitFor(row: Creator, pair: Pair) {
+export function fitFor(row: Creator, pair: Pair) {
   const score = (sku: Sku) => {
     const position = audiences[sku].indexOf(row.id);
     if (position >= 0) return position === 0 ? 100 : 91 - position * 3;
@@ -46,7 +46,7 @@ function fitFor(row: Creator, pair: Pair) {
   return Math.round(0.6 * score(pair[0]) + 0.4 * score(pair[1]));
 }
 
-function concept(row: Creator, pair: Pair): [string, string] {
+export function concept(row: Creator, pair: Pair): [string, string] {
   const key = pair.join("-");
   if (key === "wagon-throw") {
     if (row.id === "jamie") return ["用推车把球具和针织毯拉到场边，再给看台上的家人披上毯子。", "Roll the gear to the sidelines, then unpack the throw for a chilly game."];

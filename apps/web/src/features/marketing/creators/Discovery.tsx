@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, ArrowRight, CalendarDays, ChartNoAxesCombined, Check, CircleHelp, CirclePlay, Plus, Search, Users, X } from "lucide-react";
-import { Drawer } from "../MediaPreview";
+import { Drawer, usePanelValue } from "./CreatorPanel";
 import { Budget, count, Identity, money, type Context, type Profile } from "./shared";
 import { configure, invitation } from "./workflow";
 import { creators } from "./campaign";
@@ -78,8 +78,8 @@ export function Discovery({ ctx, ranked }: { ctx: Context; ranked: Profile[] }) 
   const { ids, budget, goal, item, last } = state;
   const [query, search] = useState("");
   const [expanded, expand] = useState(false);
-  const [profile, inspect] = useState<Profile>();
-  const [weights, showWeights] = useState(false);
+  const [profile, inspect] = usePanelValue<Profile | undefined>(undefined);
+  const [weights, showWeights] = usePanelValue(false);
   const filtered = ranked.filter(c => [c.name, c.handle, c.topic, c.topicEn].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const spend = selected.reduce((sum, c) => sum + c.fee, 0);
   const bundled = !!state.pairs;
@@ -180,15 +180,16 @@ export function Discovery({ ctx, ranked }: { ctx: Context; ranked: Profile[] }) 
           {spend > budget && <p className={css.warning} role="alert">{bundled
             ? t("请更换报价更低的达人或提高预算。", "Choose less expensive creators or raise the budget.")
             : t("请移除一位达人或提高预算。", "Remove a creator or raise the budget.")}</p>}
-          {bundled && <button className={styles.adjust} aria-haspopup="dialog" onClick={() => ctx.editPairs?.()} disabled={!ready}>
+          {bundled && <button className={styles.adjust} aria-label={t("调整商品分配", "Reassign products")} aria-haspopup="dialog" onClick={() => ctx.editPairs?.()} disabled={!ready}>
             <ArrowLeftRight size={15} aria-hidden />{t("调整商品分配", "Reassign products")}
+            <span>{t("Agent / 手动", "Agent / Manual")}</span>
           </button>}
           <button className={css.primary} disabled={!ready || spend > budget} onClick={start}>{t("生成邀约与拍摄单", "Prepare invitations")}<ArrowRight size={17} /></button>
           <button className={css.note} onClick={() => showWeights(true)}><CircleHelp size={14} />{t("筛选 Agent 如何推荐？", "How are picks ranked?")}</button>
         </div>
       </aside>
     </div>
-    {(profile || weights) && <Drawer title={profile ? t("达人画像", "Creator profile") : t("筛选 Agent · 评分规则", "Matching rules")}
+    {(profile || weights) && <Drawer key={profile?.id ?? "rules"} title={profile ? t("达人画像", "Creator profile") : t("筛选 Agent · 评分规则", "Matching rules")}
       t={t} close={() => { inspect(undefined); showWeights(false); }} actions={profile && <button className={css.primary}
         disabled={disabled(profile)} onClick={() => { toggle(profile.id); inspect(undefined); }}>
         {ids.includes(profile.id) ? t("移出名单", "Remove") : !profile.affordable ? t("超出总预算", "Over budget") : ids.length >= 3 ? t("已选 3 位", "Shortlist full") : t("加入名单", "Add creator")}

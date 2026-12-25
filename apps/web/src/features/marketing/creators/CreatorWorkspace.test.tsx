@@ -154,11 +154,11 @@ it("protects manual edits from a model request still in progress", async () => {
 it("keeps a saved swap through mode changes and sends only the assigned pair to the model", async () => {
   act(() => root.render(<CreatorWorkspace scopeKey="store-a" locale="zh-CN" />));
   const product = (name: string) => act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="' + name + '"]')!.click());
-  click("调整商品分配");
+  click("调整商品分配", "手动选品");
   product("流苏针织毯");
-  expect(button("保存分配").disabled).toBe(true);
+  expect(button("核对分配").disabled).toBe(true);
   product("焦糖丝绒抱枕");
-  click("保存分配", "单品活动");
+  click("核对分配", "确认分配", "单品活动");
   expect(picked()).toEqual(["Alex Parker", "Jamie Brooks"]);
   click("6 款均分", outreach);
   expect(message().value).toContain("Caramel cushion");
@@ -185,4 +185,72 @@ it("rejects duplicate products and incomplete stored contracts", () => {
   localStorage.setItem(key, JSON.stringify(data));
   mount(3);
   expect(new Set([...host.querySelectorAll("aside ul li")].map(el => el.textContent)).size).toBe(6);
+});
+
+it("drags between creators by pointer, previews changes and preserves the approved draft on reopen", () => {
+  act(() => root.render(<CreatorWorkspace scopeKey="demo" locale="zh-CN" />));
+  click("调整商品分配");
+  expect(button("Agent 智能选品").getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelectorAll("dialog section")).toHaveLength(3);
+  const order = () => [...host.querySelectorAll<HTMLButtonElement>("dialog button[data-sku]")].map(b => b.dataset.sku);
+  const src = host.querySelector<HTMLButtonElement>('dialog button[data-sku="throw"]')!;
+  const dest = host.querySelector<HTMLButtonElement>('dialog button[data-sku="pillow"]')!;
+  const capture = vi.fn();
+  const previous = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(src, "setPointerCapture", { value: capture });
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => dest.querySelector("strong") });
+  const send = (type: string, x: number) => act(() => {
+    src.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, pointerId: 2, button: 0 }));
+  });
+  try {
+    send("pointerdown", 1);
+    expect(capture).toHaveBeenCalledWith(2);
+    send("pointermove", 70);
+    expect(dest.dataset.drop).toBe("true");
+    send("pointercancel", 70);
+    expect(order()[1]).toBe("throw");
+    send("pointerdown", 1);
+    send("pointermove", 70);
+    send("pointerup", 70);
+  } finally {
+    if (previous) Object.defineProperty(document, "elementFromPoint", previous);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
+  const swapped = ["wagon", "pillow", "chair", "throw", "oak", "vase"];
+  expect(order()).toEqual(swapped);
+  expect(button("手动选品").getAttribute("aria-pressed")).toBe("true");
+  const jamie = () => host.querySelector('aside ul[aria-label^="Jamie"]')!.textContent;
+  expect(jamie()).toContain("流苏针织毯");
+  click("核对分配");
+  expect(host.querySelector("dialog")?.textContent).toContain("调整前");
+  expect(jamie()).toContain("流苏针织毯");
+  click("返回编辑");
+  expect(order()).toEqual(swapped);
+  click("核对分配", "确认分配");
+  expect(jamie()).toContain("焦糖丝绒抱枕");
+  click("调整商品分配");
+  expect(order()).toEqual(swapped);
+  click("Agent 智能选品", "核对分配", "取消");
+  expect(jamie()).toContain("焦糖丝绒抱枕");
+});
+
+it("highlights filtered products, reverses a pair and makes assignments read-only after outreach", () => {
+  act(() => root.render(<CreatorWorkspace scopeKey="demo" locale="zh-CN" />));
+  click("调整商品分配", "手动选品");
+  const field = host.querySelector<HTMLInputElement>('dialog input[type="search"]')!;
+  change(field, "椅");
+  expect(host.querySelectorAll('dialog button[data-dim="false"]')).toHaveLength(1);
+  click("清空");
+  const category = host.querySelector<HTMLSelectElement>("dialog select")!;
+  act(() => {
+    category.value = "furniture";
+    category.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelectorAll('dialog button[data-dim="false"]')).toHaveLength(2);
+  click("互换主次");
+  expect(host.querySelector<HTMLButtonElement>("dialog button[data-sku]")?.dataset.sku).toBe("throw");
+  click("核对分配", "确认分配", outreach, "查看商品分配");
+  expect(host.querySelector("dialog")?.textContent).toContain("本轮分配已锁定");
+  expect(host.querySelector("dialog button[data-sku]")).toBeNull();
+  expect(host.querySelector("dialog footer")).toBeNull();
 });

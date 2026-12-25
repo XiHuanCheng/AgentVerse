@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Images, RotateCcw, ChartColumn } from "lucide-react";
-import { Drawer, Preview } from "../MediaPreview";
+import { Drawer as Modal, Preview } from "../MediaPreview";
+import { CreatorPanel, Drawer, useProductPanel } from "./CreatorPanel";
 import type { Translate } from "../types";
 import { rankCreators } from "./campaign";
 import { alignPairs, initialBundle, rankBundle, recommendBundle } from "./bundles";
@@ -40,13 +41,13 @@ function ProductDrawer({ ctx, catalog, close }: { ctx: Context; catalog: Catalog
 }
 
 type Mode = "bundle" | "single";
-type Props = { scopeKey: string; locale: "en" | "zh-CN"; defaultMode?: Mode };
+type Props = { scopeKey: string; locale: "en" | "zh-CN"; defaultMode?: Mode; toolbar?: HTMLElement | null };
 
 export function CreatorWorkspace(props: Props) {
   return <WorkspaceModes key={props.scopeKey} {...props} />;
 }
 
-function WorkspaceModes({ scopeKey, locale, defaultMode = "bundle" }: Props) {
+function WorkspaceModes({ scopeKey, locale, toolbar, defaultMode = "bundle" }: Props) {
   const preference = "agentverse:marketing:creators:mode:" + scopeKey;
   const [mode, change] = useState<Mode>(() => {
     try {
@@ -59,14 +60,19 @@ function WorkspaceModes({ scopeKey, locale, defaultMode = "bundle" }: Props) {
     change(next);
     try { localStorage.setItem(preference, next); } catch { /* session only */ }
   }
-  return <Session key={mode} scopeKey={scopeKey} locale={locale} mode={mode} switchMode={switchMode} />;
+  const root = useRef<HTMLDivElement>(null);
+  const t = useMemo<Translate>(() => (zh, en) => locale === "en" ? en : zh, [locale]);
+  return <CreatorPanel key={mode} t={t} toolbar={toolbar} scrollRef={root}>
+    <Session scopeKey={scopeKey} locale={locale} mode={mode} switchMode={switchMode} root={root} t={t} />
+  </CreatorPanel>;
 }
 
-function Session({ scopeKey, locale, mode, switchMode }: Props & { mode: Mode; switchMode: (next: Mode) => void }) {
+function Session({ scopeKey, locale, mode, switchMode, root, t }: Props & {
+  mode: Mode; switchMode: (next: Mode) => void; root: React.RefObject<HTMLDivElement | null>; t: Translate;
+}) {
   const bundle = mode === "bundle";
   const key = (bundle ? "agentverse:marketing:creators:bundles:v1:" : "agentverse:marketing:creators:v1:") + scopeKey;
   const fresh = bundle ? initialBundle : initial;
-  const t = useMemo<Translate>(() => (zh, en) => locale === "en" ? en : zh, [locale]);
   const catalog = useMemo(() => library(scopeKey, t), [scopeKey, t]);
   const [state, set] = useState<Campaign>(() => {
     const saved = restore(key, fresh);
@@ -74,20 +80,20 @@ function Session({ scopeKey, locale, mode, switchMode }: Props & { mode: Mode; s
   });
   const [example, showExample] = useState(false);
   const [unsaved, mark] = useState(false);
-  const [drawer, open] = useState<"product" | "reset">();
-  const root = useRef<HTMLDivElement>(null);
+  const [reset, setReset] = useState(false);
+  const { active, show, close, clear } = useProductPanel();
   const { budget, goal, item, stage, round } = state;
   const offer = catalog[item];
   const asset = offer.assets.find(a => a.id === state.assetId) ?? offer.assets[0];
   const ranked = bundle ? rankBundle(state) : rankCreators(budget, goal, item);
   const selected = state.ids.map(id => ranked.find(c => c.id === id)!);
   const ctx: Context = { locale, state, t, offer, asset, selected, catalog,
-    save: next => set(alignPairs(state, next)), editPairs: () => open("product") };
+    save: next => set(alignPairs(state, next)), editPairs: show };
   const configureCampaign = (amount: number, objective: Campaign["goal"]) => set(bundle
     ? recommendBundle({ ...state, budget: amount, goal: objective })
     : configure(state, amount, objective, item, asset.id));
   const step = example || stage === "review" ? 2 : stage === "pick" ? 0 : 1;
-  const close = () => open(undefined);
+  useEffect(() => clear?.(), [clear, stage, example, round]);
 
   useEffect(() => {
     try {
@@ -99,7 +105,7 @@ function Session({ scopeKey, locale, mode, switchMode }: Props & { mode: Mode; s
   }, [key, state]);
   useEffect(() => { if (root.current) root.current.scrollTop = 0; }, [stage, example]);
 
-  return <div className={css.root} ref={root}>
+  return <>
     <div className={css.canvas}>
       <div className={css.top}>
         <div className={css.segment}>
@@ -115,12 +121,12 @@ function Session({ scopeKey, locale, mode, switchMode }: Props & { mode: Mode; s
           {stage === "pick" && !example && <button className={css.ai} onClick={() => showExample(true)}>
             <ChartColumn size={15} />{t("查看复盘示例", "Example report")}
           </button>}
-          {!example && <button className={css.link} onClick={() => open("reset")}><RotateCcw size={14} />{t("重置", "Reset")}</button>}
+          {!example && <button className={css.link} onClick={() => setReset(true)}><RotateCcw size={14} />{t("重置", "Reset")}</button>}
         </div>
       </div>
       {unsaved && <p className={css.warning} role="status">{t("浏览器存储不可用，进度仅保留至本次页面关闭。", "Storage unavailable. Progress will be lost when you leave.")}</p>}
       {!example && <section className={css.banner}>
-        {bundle ? <BundleHero ctx={ctx} /> : <button className={css.hero} onClick={() => open("product")}>
+        {bundle ? <BundleHero ctx={ctx} /> : <button className={css.hero} onClick={show}>
           <img alt={asset.title} src={asset.url} />
           <span>
             <small>{t("TikTok 美区", "TikTok US")}　/　{t("第 " + round + " 轮", "Round " + round)}</small>
@@ -146,10 +152,10 @@ function Session({ scopeKey, locale, mode, switchMode }: Props & { mode: Mode; s
       {example ? <Report ctx={ctx} example onBack={() => showExample(false)} /> : step === 0 ? <Discovery ctx={ctx} ranked={ranked} /> : step === 1 ? <Outreach ctx={ctx} key={stage + locale} /> : <Report ctx={ctx} key={locale} />}
       <footer>{t("演示环境 · 达人、回复和业绩均为虚构，不发送消息、不实际发布或扣费。", "Demo only · Fictional creators and results. No messages, posts or charges.")}</footer>
     </div>
-    {drawer === "product" && (bundle ? <BundlePicker ctx={ctx} close={close} /> : <ProductDrawer ctx={ctx} catalog={catalog} close={close} />)}
-    {drawer === "reset" && <Drawer title={t("重置达人演示", "Reset demo")} t={t} close={close} actions={
-      <button className={css.primary} onClick={() => { set(fresh()); close(); }}>{t("确认重置", "Confirm reset")}</button>}>
+    {active && (bundle ? <BundlePicker key={[state.ids.join(), goal, budget, state.pairs?.flat().join()].join("/")} ctx={ctx} close={close} /> : <ProductDrawer ctx={ctx} catalog={catalog} close={close} />)}
+    {reset && <Modal title={t("重置达人演示", "Reset demo")} t={t} close={() => setReset(false)} actions={
+      <button className={css.primary} onClick={() => { set(fresh()); clear?.(); setReset(false); }}>{t("确认重置", "Confirm reset")}</button>}>
       <p>{bundle ? t("将重置本次均分活动和草稿，恢复首轮 $3,000 预算及默认分配。保留单品活动与工作台素材。", "Reset the six-product demo to its $3,000 budget and original pairs. Keep the single-product campaign and studio.") : t("将清除本账号的单品活动和草稿，恢复为首轮 $2,000 推车案例。内容营销工作台的任务与素材会保留。", "Clear this account’s demo progress and drafts and restore the $2,000 wagon example. Studio assets and tasks are preserved.")}</p>
-    </Drawer>}
-  </div>;
+    </Modal>}
+  </>;
 }

@@ -12,10 +12,11 @@ const previews = { plane: planeTabs, guide: guideTabs, bizpilot: bizTabs };
 
 type PreviewProps = { module: keyof typeof previews; locale: "zh-CN" | "en" };
 
-export default function ModuleContent({ module, locale, scopeKey }: {
+export default function ModuleContent({ module, locale, scopeKey, creatorActions }: {
   module: PreviewProps["module"] | MarketingPage; locale: PreviewProps["locale"]; scopeKey?: string;
+  creatorActions?: HTMLDivElement | null;
 }) {
-  if (module === "marketing-creators") return <CreatorWorkspace key={scopeKey} scopeKey={scopeKey ?? "preview"} locale={locale} />;
+  if (module === "marketing-creators") return <CreatorWorkspace toolbar={creatorActions} key={scopeKey} scopeKey={scopeKey ?? "preview"} locale={locale} />;
   if (module === "marketing") return <Marketing key={scopeKey} scopeKey={scopeKey ?? "preview"} locale={locale} />;
   return <PreviewTabs key={module} module={module} locale={locale} />;
 }

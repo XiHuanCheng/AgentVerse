@@ -15,6 +15,7 @@ const campaign = z.object({
   stage: z.enum(["pick", "invite", "reply", "ship", "transit", "due", "delivered", "review"]),
   ids: z.array(creatorId).max(3).refine(ids => new Set(ids).size === ids.length),
   drafts: z.record(creatorId, message.extend({ brief: z.string() })),
+  productDecision: z.string().max(120).optional(),
   pairs: z.array(z.tuple([z.enum(skuKeys), z.enum(skuKeys)])).length(3)
     .refine(pairs => new Set(pairs.flat()).size === 6).optional(),
   rates: z.record(creatorId, z.number().min(0).max(30)).optional(),

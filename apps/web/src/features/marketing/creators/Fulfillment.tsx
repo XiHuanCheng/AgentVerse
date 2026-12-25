@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Calculator, ChevronRight, FileVideo, Package, CheckCircle2 } from "lucide-react";
-import { Drawer } from "../MediaPreview";
+import { Drawer, usePanelValue } from "./CreatorPanel";
 import { BundleCosts } from "./BundleCosts";
 import { bundleForecast, bundleRate } from "./bundleEconomics";
 import { assignment, type Pair } from "./bundles";
@@ -79,7 +79,7 @@ export function CreatorPack({ ctx, row }: { ctx: Context; row: Profile }) {
   const { t, state } = ctx;
   const pair = assignment(state, row.id);
   const offers = pair ? pair.map(key => ctx.catalog[key]) : [ctx.offer];
-  const [open, show] = useState(false);
+  const [open, show] = usePanelValue(false);
   const shipped = ["transit", "due", "delivered"].includes(state.stage);
   return <>
     <button className={ui.link} onClick={() => show(true)} aria-haspopup="dialog">
@@ -121,7 +121,7 @@ export function Contract({ ctx, terms, follow, validRate }: {
 }) {
   const { t, save, state } = ctx;
   const { row, fee, rate, result, pair } = terms;
-  const [showCost, open] = useState(false);
+  const [showCost, open] = usePanelValue(false);
   const [rateText, edit] = useState(String(rate));
   const reply = state.stage === "reply";
   const pending = state.stage === "ship";

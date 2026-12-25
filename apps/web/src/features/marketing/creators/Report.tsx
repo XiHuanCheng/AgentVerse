@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronRight, CircleHelp, Clapperboard, TrendingUp } from "lucide-react";
-import { Drawer } from "../MediaPreview";
+import { Drawer, usePanelValue } from "./CreatorPanel";
 import { assignment, renewBundle, type Pair } from "./bundles";
 import { BundleCosts } from "./BundleCosts";
 import { bundleActual, bundleRate } from "./bundleEconomics";
@@ -12,6 +12,7 @@ import type { Item } from "./library";
 import { Assistant, count, money, type Context } from "./shared";
 import { VideoCover, VideoPlayer } from "./VideoMatches";
 import { configure } from "./workflow";
+import { reviewAdvice } from "./reviewAdvice";
 import ui from "./creators.module.css";
 import css from "./report.module.css";
 
@@ -32,7 +33,7 @@ function published(creator: Creator, item: Item, round: number, signedRate?: num
 }
 
 const names = (ctx: Context, pair: Pair) => pair.map(key => ctx.catalog[key].product.name).join(" + ");
-type Post = ReturnType<typeof published>;
+export type Post = ReturnType<typeof published>;
 
 function PostDetail({ post, item, ctx, close }: { post: Post; item: Item; ctx: Context; close: () => void }) {
   const { t } = ctx;
@@ -53,7 +54,7 @@ function PostDetail({ post, item, ctx, close }: { post: Post; item: Item; ctx: C
       </dl>
       <p>{t("商品点击率", "Click-through")} {views ? pct(clicks / views * 100) : "—"} · {t("引导转化率", "Conversion")} {clicks ? pct(conversion) : "—"} · {t("退货率", "Return rate")} {orders ? pct(returnRate) : "—"}</p>
       <p>{profit === 0 ? t("本条视频刚好保本。", "This post broke even.") : profit > 0
-        ? t("扣除退货和各项费用后仍有结余。下轮可复用此拍摄场景，小幅测试追加投放。", "This post covered refunds and costs. Test another video in this setting.")
+        ? t("本条视频已覆盖各项测算成本。追加预算前，请核对退货记录和下方收支明细。", "This post covered the modeled costs. Check returns and the breakdown below before increasing spend.")
         : t("当前收入还没有覆盖成本。", "This post has not covered its costs. ") +
           (profit + fee > 0 ? t("其他条件不变时，固定费降至 ", "With other factors unchanged, break-even fees are ") + money(profit + fee, 2) + t(" 才能保本。", ".")
             : t("即使免固定费也难以盈利，先复核成交与退货。", "Review orders and returns before renewing, even at zero fees."))}</p>
@@ -68,9 +69,8 @@ function PostDetail({ post, item, ctx, close }: { post: Post; item: Item; ctx: C
   </Drawer>;
 }
 
-function VideoResults({ rows, item, ctx }: { rows: Post[]; item: Item; ctx: Context }) {
+function VideoResults({ rows, item, ctx, open }: { rows: Post[]; item: Item; ctx: Context; open: (post: Post) => void }) {
   const { t } = ctx;
-  const [detail, open] = useState<Post>();
   const [rules, showRules] = useState(false);
   const labels = [
     t("达人 / 视频", "Creator / post"), t("播放", "Views"), t("点赞", "Likes"), t("商品点击", "Clicks"),
@@ -117,11 +117,12 @@ function VideoResults({ rows, item, ctx }: { rows: Post[]; item: Item; ctx: Cont
         })}</tbody>
       </table>
     </div>
-    {detail && <PostDetail post={detail} item={item} ctx={ctx} close={() => open(undefined)} />}
   </section>;
 }
 
-function Renewal({ ctx, rows, result }: { ctx: Context; rows: Post[]; result: ReturnType<typeof summarize> }) {
+function Renewal({ ctx, rows, result, sample, open }: {
+  ctx: Context; rows: Post[]; result: ReturnType<typeof summarize>; sample: boolean; open: (post: Post) => void;
+}) {
   const { t, state, save } = ctx;
   const { item, goal, budget, round } = state;
   const { prior, winner } = result;
@@ -132,51 +133,75 @@ function Renewal({ ctx, rows, result }: { ctx: Context; rows: Post[]; result: Re
     : r.views ? money(fee * 1000 / r.views, 2) : "—";
   const evidence = metric + " · " + rows.map(r => r.creator.name.split(" ")[0] + " " + cost(r)).join(" / ");
   const last = { goal, prior, evidence };
-  const next = state.pairs ? renewBundle(state, last)
+  const next = sample ? undefined : state.pairs ? renewBundle(state, last)
     : configure({ ...state, round: round + 1, last }, budget, goal, item, state.assetId);
-  const renew = leader && leader.result.profit > 0 && next.ids.includes(leader.creator.id);
-  const picks = next.ids.map(id => creators.find(c => c.id === id)!);
+  const renew = leader && leader.result.profit > 0 && next?.ids.includes(leader.creator.id);
+  const picks = next?.ids.map(id => creators.find(c => c.id === id)!) ?? [];
+  const actions = reviewAdvice(ctx, rows, sample ? "wagon" : item, next);
   const nextSpend = picks.reduce((sum, c) => sum + c.fee, 0);
-  return <div className={css.renewal}>
+  return <div className={ui.stack}>
     <section className={ui.panel}>
       <div className={ui.heading}>
         <div className={ui.row}><TrendingUp size={18} /><h2>{t("复盘 Agent", "Review agent")}</h2></div>
-        <Assistant ctx={ctx} task="review" rows={rows.map(({ creator, fee, result: r, pair }) => ({
+        {!sample && <Assistant ctx={ctx} task="review" rows={actions.map(({ post: { creator, fee, result: r, pair }, evidence, change, target }) => ({
+          reviewNote: [evidence, change, target].join(" "),
           name: creator.name, video: pair ? names(ctx, pair) : r.title, topic: creator.topicEn, fee, views: r.views, clicks: r.clicks, orders: r.orders,
           likes: r.likes, returns: r.returns, conversion: r.conversion, returnRate: r.orders ? r.returnRate : undefined,
           commission: r.commission, totalCost: r.totalCost, profit: r.profit, strength: r.strength,
-        }))} onResult={v => save({ ...state, review: v.text })} />
+        }))} onResult={v => save({ ...state, review: v.text })} />}
       </div>
-      <div className={css.insight}>
-        {leader ? <><h2>{renew ? t("优先续投 ", "Prioritize ") : t("本轮固定费效率最高 ", "Best fixed-fee efficiency ")}{leader.creator.name}</h2>
-          <p>{evidence}</p>
-          {leader.result.profit <= 0 && <small>{t("计入全部成本后尚未盈利，续投前建议下调报价。", "The post has not turned a profit. Negotiate a lower fee before renewing.")}</small>}
-        </> : <h3>{t("暂无成交，先更换组合测试。", "No sales. Test a new mix.")}</h3>}
-        {state.review && <p className={ui.translation}><b>{t("模型解读", "AI analysis")}</b>　{state.review}</p>}
+      <div className={css.actions}>
+        <div className={css.columnNames}>
+          <span>{t("调整顺序", "Priority")}</span><span>{t("发现的问题", "What happened")}</span>
+          <span>{t("具体调整", "What to change")}</span><span>{t("7 天后验证", "7-day target")}</span>
+        </div>
+        {actions.map(({ post, priority, label, products, evidence, change, target }) =>
+          <article className={css.action} key={post.creator.id}>
+            <button onClick={() => open(post)} aria-label={post.creator.name + t(" · 核对收支", " · Check costs")}>
+              <span data-priority={priority}>{label}</span><b>{post.creator.name}<ChevronRight size={13} /></b>
+              <small>{products}</small>
+            </button>
+            <p>{evidence}</p>
+            <p><small>{t("具体调整", "Action")}</small>{change}</p>
+            <p><small>{t("7 天后验证", "7-day target")}</small>{target}</p>
+          </article>)}
+        {!sample && state.review && <p className={ui.translation}><b>{t("模型解读", "AI analysis")}</b>　{state.review}</p>}
       </div>
     </section>
-    <aside className={css.next}>
+    {next && <aside className={css.next}>
+      <div className={css.plan}>
+        <div>
+          {leader ? <h2>{renew ? t("优先续投 ", "Prioritize ") : t("本轮固定费效率最高 ", "Best fixed-fee efficiency ")}{leader.creator.name}</h2>
+            : <h3>{t("暂无成交，先更换组合测试。", "No sales. Test a new mix.")}</h3>}
+          <small>{evidence}</small>
+        </div>
+        <button className={ui.primary} onClick={() => save(next)}>{t("采纳下一轮方案", "Adopt next round")}<ArrowRight size={16} /></button>
+      </div>
       <div className={ui.between}>
         <h3>{t("下一轮固定费", "Next round fees")} · {money(nextSpend)}</h3>
         <small>{t("剩余 ", "Left ")}{money(budget - nextSpend)}</small>
       </div>
-      {picks.map(c => {
+      <div className={css.picks}>{picks.map(c => {
         const pair = assignment(next, c.id);
         return <div key={c.id} className={ui.between}>
           <span>{c.name} · {prior[c.id] === undefined ? t("试投", "Test") : t("续投", "Renew")}
             {pair && <small>{names(ctx, pair)}</small>}
           </span><b>{money(c.fee)}</b>
         </div>;
-      })}
-      <button className={ui.primary} onClick={() => save(next)}>{t("采纳下一轮方案", "Adopt next round")}<ArrowRight size={16} /></button>
-      <small>{t("按目标与固定费效率推荐，报价需重新确认。", "Based on fixed-fee efficiency. Reconfirm quotes before spending.")}</small>
-    </aside>
+      })}</div>
+      <small>{t("采纳后更新名单，报价和拍摄单需在建联时重新确认。", "Adopting updates the shortlist. Confirm fees and revise shot lists during outreach.")}</small>
+    </aside>}
   </div>;
 }
 
 export function Report({ ctx, example = false, onBack }: { ctx: Context; example?: boolean; onBack?: () => void }) {
   const { t, state, selected } = ctx;
   const [history, showHistory] = useState(false);
+  const [detail, open] = usePanelValue<Post | undefined>(undefined);
+  const switchReport = (toHistory: boolean) => {
+    open(undefined);
+    showHistory(toHistory);
+  };
   const sample = history || example;
   const item = sample ? "wagon" : state.item;
   // Build the example independently of the current campaign, including its payout rates.
@@ -204,8 +229,8 @@ export function Report({ ctx, example = false, onBack }: { ctx: Context; example
     <div className={css.switcher}>
       {example ? <button className={ui.link} onClick={onBack}><ArrowLeft size={15} />{t("返回达人库", "Back to creators")}</button> :
         <div className={ui.segment}>
-          <button aria-pressed={!sample} onClick={() => showHistory(false)}>{t("本轮发布", "This round")}</button>
-          <button aria-pressed={sample} onClick={() => showHistory(true)}>{t("历史示例 · 5 条视频", "Example · 5 posts")}</button>
+          <button aria-pressed={!sample} onClick={() => switchReport(false)}>{t("本轮发布", "This round")}</button>
+          <button aria-pressed={sample} onClick={() => switchReport(true)}>{t("历史示例 · 5 条视频", "Example · 5 posts")}</button>
         </div>}
       <h2>{sample && t("历史示例 · 户外折叠推车 · ", "Wagon example · ")}{t("发布后 7 天", "First 7 days")}</h2>
       <small>{count(views)} {t("播放", "views")} · {count(clicks)} {t("点击", "clicks")}</small>
@@ -215,7 +240,9 @@ export function Report({ ctx, example = false, onBack }: { ctx: Context; example
     </div>)}</div>
     {!sample && state.missing && <p className={ui.warning}>{selected.find(c => c.id === state.missing)?.name}
       {t(" 未交片，不计入本次花费与业绩。", " did not submit. Excluded from spend and results.")}</p>}
-    <VideoResults key={sample ? "example" : "campaign"} rows={rows} item={item} ctx={ctx} />
+    <Renewal ctx={ctx} rows={rows} result={summary} sample={sample} open={open} />
+    <VideoResults key={sample ? "example" : "campaign"} rows={rows} item={item} ctx={ctx} open={open} />
+    {detail && <PostDetail post={detail} item={item} ctx={ctx} close={() => open(undefined)} />}
     <div className={css.attribution}>
       <span>{t("专属链接模拟归因 · 订单与成交额按退货前统计", "Simulated link attribution · Gross orders and sales before returns")}</span>
       <span>{t("固定费 / 订单", "Fees / order")} <b>{cpa === null ? "—" : money(cpa, 2)}</b></span>
@@ -224,6 +251,6 @@ export function Report({ ctx, example = false, onBack }: { ctx: Context; example
     {sample ? <div className={ui.notice}><TrendingUp size={17} />
       <span><b>{best.creator.name}</b>{t(" 的单条净收益最高，预估 ", " earned the most per post at an estimated ")}{earnings(best.result.profit)}
         {t("。此示例只读，不影响当前活动。", ". This read-only example does not affect your campaign.")}</span>
-    </div> : <Renewal ctx={ctx} rows={rows} result={summary} />}
+    </div> : null}
   </div>;
 }

@@ -1,15 +1,55 @@
 .mosaic { display: grid; grid-template-columns: repeat(3,1fr); gap: 3px; overflow: hidden; border-radius: 10px; }
 .mosaic img { display: block; width: clamp(46px,5.5cqw,75px); height: 51px; border-radius: 0; }
+dialog:has(.picker) { width: min(590px, 100vw); }
+.picker { display: grid; gap: 10px; }
+.modes button { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.source, .filters { display: flex; align-items: center; gap: 9px; justify-content: space-between; }
+.source > div { text-align: right; }
+.source > div small { max-width: 245px; }
+.filters label { flex: 1; min-width: 0; }
+.filters input { width: 100%; min-width: 0; }
+.filters select, .back { border: 1px solid var(--line); padding: 7px 10px; background: white; border-radius: 8px; }
+.cancel { color: var(--soft); margin-right: auto; padding: 7px; }
+.back:hover, .cancel:hover { color: var(--accent); }
+.guide { min-height: 19px; }
 .hint { background: var(--wash); border-radius: 9px; padding: 9px 12px; }
-.pair { margin-top: 8px; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
-.pair button { padding: 9px; text-align: left; display: grid; gap: 7px 10px; grid-template-columns: 60px 1fr; align-items: center; border: 1px solid var(--line); border-radius: 10px; }
-.pair button:disabled { opacity: 1; cursor: default; }
-.pair button:enabled:hover, .pair button[aria-pressed=true] { border-color: var(--accent); background: var(--wash); }
-.pair img { width: 60px; height: 62px; border-radius: 7px; object-fit: cover; }
-.pair button > span:last-child { grid-column: 1/-1; font-size: 12px; color: #515d6a; }
+.creator { display: grid; gap: 7px; }
+.creator + .creator { border-top: 1px solid var(--line); padding-top: 10px; }
+.creator p { font-size: 12px; line-height: 1.5; }
+.score, .changed { font-size: 12px; font-weight: 600; border-radius: 6px; padding: 3px 8px; }
+.score { color: var(--green); background: #e7f5ee; }
+.changed { color: var(--accent); background: var(--wash); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
+.product {
+  display: flex; align-items: center; gap: 10px; border: 1px solid var(--line);
+  padding: 7px; text-align: left; border-radius: 10px; background: #fcfcfd;
+}
+.product img { width: 61px; height: 60px; border-radius: 7px; object-fit: cover; flex: none; pointer-events: none; }
+.product strong { display: block; font-size: 13px; font-weight: 600; }
+.product svg { margin-left: auto; flex-shrink: 0; color: #868f9a; }
+.pair button { cursor: grab; touch-action: none; user-select: none; }
+.pair button:active { cursor: grabbing; }
+.product[data-dim=true] { opacity: .35; }
+.product:hover, .product[aria-pressed=true] { border-color: #efb796; background: var(--wash); opacity: 1; }
+.product[data-drop=true] { border-color: var(--accent); box-shadow: 0 0 0 2px #efb796; background: #ffecde; }
+.ghost {
+  position: fixed; pointer-events: none; z-index: 2; transform: translate(-50%, -125%);
+  background: #222833; color: white; font-size: 12px; border-radius: 8px;
+  padding: 7px 12px; box-shadow: 0 5px 18px #1d293624; white-space: nowrap;
+}
 @media(max-width:540px) {
-  .pair button { display: flex; flex-direction: column; align-items: flex-start; }
-  .pair img { width: 100%; height: 80px; }
+  .pair { gap: 6px; }
+  .product { position: relative; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .product img { width: 100%; height: 55px; }
+  .product svg { position: absolute; top: 9px; right: 9px; background: white; border-radius: 4px; }
+  .modes button { padding: 7px; font-size: 12px; }
+}
+@media(max-height:800px) and (min-width:541px) {
+  .picker { gap: 8px; }
+  .creator { gap: 5px; }
+  .creator + .creator { padding-top: 8px; }
+  .product { padding-block: 5px; }
+  .product img { height: 53px; }
 }
 @container(max-width:520px) {
   .mosaic img { width: 32px; height: 40px; }

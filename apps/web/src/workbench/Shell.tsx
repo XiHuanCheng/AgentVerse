@@ -18,6 +18,7 @@ export function AgentVerseShell({ children, sidebarWidth, dataSessions, onDataSe
   const { scopeKey } = useDataTaskIdentity();
   const chat = useGeneralChat(en);
   const [view, setView] = useState(() => resolveView(location.pathname, location.hash));
+  const [creatorActions, setCreatorActions] = useState<HTMLDivElement | null>(null);
   const [collapsed,setCollapsed] = useState(false);
   const [query,setQuery] = useState("");
   const [searching,setSearching] = useState(false);
@@ -62,8 +63,11 @@ export function AgentVerseShell({ children, sidebarWidth, dataSessions, onDataSe
           <GeneralPane {...props} chat={chat} configure={configure} visible={view === "home"} openData={() => go("datalab")}/>
         </div>
         {view !== "datalab" && view !== "home" && <div className="av-page">
-          <header className="av-heading"><b>{en ? current?.en : current?.name}</b></header>
-          <div className="av-preview"><ModuleContent module={view} locale={locale} scopeKey={scopeKey}/></div>
+          <header className="av-heading">
+            <b>{en ? current?.en : current?.name}</b>
+            {view === "marketing-creators" && <div ref={setCreatorActions} className="av-actions" />}
+          </header>
+          <div className="av-preview"><ModuleContent module={view} locale={locale} scopeKey={scopeKey} creatorActions={creatorActions} /></div>
         </div>}
         <div className="av-datalab" hidden={!data} inert={!data}>{children}</div>
       </div>
