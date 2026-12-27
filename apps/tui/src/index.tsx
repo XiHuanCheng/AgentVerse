@@ -106,10 +106,9 @@ Options:
                           (default: http://127.0.0.1:8787/api/copilotkit)
   --datasource-id <id>    Datasource ID
                           (default: backend run-defaults)
-  --agent <name>          Agent name
-                          (default: dataFoundry)
+  --agent <name>          Override the default analytics agent
   --theme <name>          TUI color theme
-                          (mist-dark or legacy-dark; env: DATAFOUNDRY_TUI_THEME)
+                          (mist-dark or legacy-dark; env: AGENTVERSE_TUI_THEME)
   --resume [sessionId]    Resume the latest server session, or a specific session
   --no-auto-login         Ignore cached session and show the login menu
   --help, -h              Show this help message
@@ -179,7 +178,8 @@ export async function runTui(options: RunTuiOptions = {}): Promise<number> {
     return 1;
   }
 
-  const requestedTheme = getOptionalArg(args, "--theme") ?? process.env.DATAFOUNDRY_TUI_THEME;
+  const requestedTheme = getOptionalArg(args, "--theme") ??
+    process.env.AGENTVERSE_TUI_THEME ?? process.env.DATAFOUNDRY_TUI_THEME;
   if (requestedTheme && !themeManager.setActiveTheme(requestedTheme)) {
     const availableThemes = themeManager.getAvailableThemes().map((theme) => theme.name).join(", ");
     console.error(`Unknown TUI theme "${requestedTheme}". Available themes: ${availableThemes}.`);

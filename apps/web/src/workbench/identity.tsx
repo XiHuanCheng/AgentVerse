@@ -168,12 +168,12 @@ export function DataTaskUserBar({
 
   if (compact) {
     return (
-      <div className="mt-auto flex shrink-0 flex-col items-center gap-2 border-t border-border px-2 pt-2">
+      <div className="mt-auto flex shrink-0 flex-col items-center gap-2 border-t border-[#ede8e4] px-2 pt-2.5 pb-1">
         {quickStartGuide}
         <button
           type="button"
           onClick={() => onOpenSettings?.()}
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface text-xs font-semibold text-foreground transition-colors hover:bg-surface-subtle"
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#ffecde] text-[10.5px] font-semibold tracking-tight text-[#a83709] ring-1 ring-[#f3d1ba] transition-all hover:bg-[#ffe1cb]"
           title={currentUser.displayName || currentUser.userId}
           aria-label={t("userBar.currentUser")}
         >
@@ -185,19 +185,19 @@ export function DataTaskUserBar({
   }
 
   return (
-    <div className="relative mt-auto shrink-0 border-t border-border bg-surface-subtle px-2 py-2">
+    <div className="relative mt-auto shrink-0 border-t border-[#ede8e4] bg-transparent px-2 py-2">
       {open ? (
-        <div className="account-menu-popover-in absolute bottom-full left-2 right-2 z-50 origin-bottom rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-popover)]">
-          <div className="border-b border-border px-2 py-2">
-            <div className="flex items-center gap-2 px-2 py-1.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface-subtle text-xs font-semibold text-foreground">
+        <div className="account-menu-popover-in absolute bottom-full left-2 right-2 z-50 origin-bottom rounded-2xl border border-[#e9dfd8] bg-white p-1.5 shadow-[0_12px_36px_rgba(73,35,12,0.13),0_2px_6px_rgba(73,35,12,0.05)]">
+          <div className="border-b border-[#f0e8e2] px-1.5 pb-2 pt-1">
+            <div className="flex items-center gap-2.5 px-1.5 py-1">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ffecde] text-[11px] font-semibold tracking-tight text-[#a83709] ring-1 ring-[#f3d1ba]">
                 {identityInitials(currentUser)}
               </span>
               <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold text-foreground">
+                <span className="block truncate text-[13px] font-semibold text-[#282421]">
                   {currentUser.displayName || currentUser.userId}
                 </span>
-                <span className="block truncate text-xs text-muted-light">
+                <span className="block truncate text-[11px] text-[#8a8079]">
                   {currentUser.email || currentUser.userId}
                 </span>
               </span>
@@ -219,25 +219,27 @@ export function DataTaskUserBar({
               }}
             />
           </div>
-          {error ? <p className="mt-2 text-xs text-rose-700">{error}</p> : null}
+          {error ? <p className="mt-2 px-2 text-xs text-[#a63a28]">{error}</p> : null}
         </div>
       ) : null}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface/60"
+          className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-surface/60"
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-subtle text-xs font-semibold text-foreground">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ffecde] text-[10.5px] font-semibold tracking-tight text-[#a83709] ring-1 ring-[#f3d1ba] transition-colors group-hover:bg-[#ffe3cf]">
             {identityInitials(currentUser)}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-semibold text-foreground">
+            <span className="block truncate text-[12.5px] font-semibold leading-tight text-[#282421]">
               {currentUser.displayName || currentUser.userId}
             </span>
-            <span className="block truncate text-[11px] text-muted-light">{currentUser.email || currentUser.userId}</span>
+            <span className="mt-0.5 block truncate text-[11px] leading-tight text-[#8a8079]">
+              {currentUser.email || currentUser.userId}
+            </span>
           </span>
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-light transition-colors hover:bg-surface-subtle hover:text-foreground">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#958b84] transition-colors group-hover:text-[#403e3c]">
             <AccountMoreIcon />
           </span>
         </button>
@@ -278,7 +280,7 @@ function AccountMenuItem({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-foreground transition-colors enabled:hover:bg-surface-subtle disabled:cursor-not-allowed disabled:text-muted-light"
+      className="flex min-h-9 w-full items-center gap-2 rounded-[9px] px-2.5 text-left text-[12.5px] font-medium text-[#403e3c] transition-colors enabled:hover:bg-[#fff5ed] enabled:hover:text-[#a83709] disabled:cursor-not-allowed disabled:text-[#a0968f]"
     >
       <span className="min-w-0 flex-1">
         <span className="block truncate">{label}</span>

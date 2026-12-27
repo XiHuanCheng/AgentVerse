@@ -2,22 +2,41 @@
 
 import { useId, useState } from "react";
 import { planeTabs } from "../features/plane";
-import { guideTabs } from "../features/guide";
+import { GuideWorkspace, guideTabs } from "../features/guide";
 import { CreatorWorkspace, Marketing } from "../features/marketing";
-import type { MarketingPage } from "./navigation";
-import { bizTabs } from "../features/bizpilot";
+import type { BizPilotPage, MarketingPage } from "./navigation";
+import { BizPilotWorkspace, bizTabs, type BizRoleId } from "../features/bizpilot";
 import css from "./previews/preview.module.css";
 
 const previews = { plane: planeTabs, guide: guideTabs, bizpilot: bizTabs };
 
 type PreviewProps = { module: keyof typeof previews; locale: "zh-CN" | "en" };
 
+const bizpilotRoleByView: Record<BizPilotPage | "bizpilot", BizRoleId> = {
+  bizpilot: "sales_b2b",
+  "bizpilot-sales": "sales_b2b",
+  "bizpilot-supply": "supply_chain",
+  "bizpilot-logistics": "logistics_wms",
+  "bizpilot-finance": "finance_ops",
+};
+
 export default function ModuleContent({ module, locale, scopeKey, creatorActions }: {
-  module: PreviewProps["module"] | MarketingPage; locale: PreviewProps["locale"]; scopeKey?: string;
+  module: PreviewProps["module"] | MarketingPage | BizPilotPage; locale: PreviewProps["locale"]; scopeKey?: string;
   creatorActions?: HTMLDivElement | null;
 }) {
   if (module === "marketing-creators") return <CreatorWorkspace toolbar={creatorActions} key={scopeKey} scopeKey={scopeKey ?? "preview"} locale={locale} />;
   if (module === "marketing") return <Marketing key={scopeKey} scopeKey={scopeKey ?? "preview"} locale={locale} />;
+  if (module === "guide") return <GuideWorkspace locale={locale} />;
+  if (
+    module === "bizpilot" ||
+    module === "bizpilot-sales" ||
+    module === "bizpilot-supply" ||
+    module === "bizpilot-logistics" ||
+    module === "bizpilot-finance"
+  ) {
+    const role = bizpilotRoleByView[module];
+    return <BizPilotWorkspace key={role} role={role} locale={locale} />;
+  }
   return <PreviewTabs key={module} module={module} locale={locale} />;
 }
 

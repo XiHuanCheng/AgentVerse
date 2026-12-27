@@ -258,7 +258,9 @@ describe("quick start guide state", () => {
       t: tZh,
     });
 
-    expect(query.body).toContain("按天列出数据里最近七天的订单数，告诉我哪天订单最多。");
+    expect(query.body).toContain(tZh("welcome.runSqlPrompt"));
+    expect(query.body).toContain("按订单号去重");
+    expect(query.body).toContain("最近七天和前七天");
     expect(query.cta).toBe("使用此查询");
   });
 });

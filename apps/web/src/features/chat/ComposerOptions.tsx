@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, Check, ChevronDown, Hand, ShieldAlert, Settings2, Zap } from "lucide-react";
+import { Bot, Check, ChevronDown, Hand, ShieldAlert, Settings2, Sparkles, Zap } from "lucide-react";
+import { matchesModelRoute, MODEL_ROUTES, ROUTE_MODELS, type ModelRoute } from "@datafoundry/contracts";
 import { useLocale } from "../../i18n/locale-context";
 import { useDataTaskIdentity } from "../../workbench/identity";
-import { normalizeLlmSettings, type WorkspaceConfigItem } from "../../workbench/workspace-state";
+import { isModelProfileUsable, normalizeLlmSettings, type WorkspaceConfigItem } from "../../workbench/workspace-state";
 import type { GeneralOptions } from "./general-chat";
 import styles from "./ComposerOptions.module.css";
 
@@ -167,6 +168,21 @@ export function isFlash(m: WorkspaceConfigItem) {
   return /^(deepseek-flash|deepseek[- ]v4\.1[- ]flash(?:-1017)?)$/.test(modelKey(m));
 }
 
+// Persist the tier independently of a mutable profile ID. "standard" keeps the
+// existing free GLM choice even when the user has also added a billing account.
+const choiceKeys: Record<ModelRoute, string> = {
+  advanced: "advanced:ark", standard: "standard:glm-4.7-flash",
+  "standard-qwen": "standard:qwen3.7-plus", fast: "fast:deepseek"
+};
+
+function profileRoute(item: WorkspaceConfigItem) {
+  const { baseUrl, modelName } = normalizeLlmSettings(item.settings);
+  const server = item.id === "server-default" && item.builtin;
+  // The server profile hides its URL in the UI. The API validates the actual host.
+  return MODEL_ROUTES.find(route => matchesModelRoute(route, modelName,
+    server && (!baseUrl || baseUrl === "server") ? ROUTE_MODELS[route].baseUrl : baseUrl));
+}
+
 export function useChatModel(models: WorkspaceConfigItem[], modelId: string | null | undefined,
   loading: boolean, configure: () => void, visible: boolean) {
   const { locale } = useLocale();
@@ -174,7 +190,11 @@ export function useChatModel(models: WorkspaceConfigItem[], modelId: string | nu
   const t = (zh: string, en: string) => locale === "en" ? en : zh;
   const key = "agentverse:chat-model:" + scopeKey;
   const [choice, setChoice] = useState<string>(() => {
-    try { return localStorage.getItem(key) || ""; } catch { return ""; }
+    try {
+      const saved = localStorage.getItem(key);
+      // Restore the tier only. A connected Lite profile is still required.
+      return saved === "advanced:ark-seed-2.2-turbo" ? choiceKeys.advanced : saved || "";
+    } catch { return ""; }
   });
   const [more, setMore] = useState(false);
   const [effort, setEffort] = useState<Effort>(() => {
@@ -183,30 +203,72 @@ export function useChatModel(models: WorkspaceConfigItem[], modelId: string | nu
       return value === "high" || value === "max" ? value : "off";
     } catch { return "off"; }
   });
-  const flash = models.find(m => m.id === "server-default" && isFlash(m)) ?? models.find(isFlash);
-  const model = models.find(m => m.id === choice) ?? flash ?? models.find(m => m.id === modelId) ?? models[0];
-  const isFast = Boolean(model && isFlash(model));
+  const routes = models.map(item => ({ item, route: profileRoute(item) }));
+  function ready(route: ModelRoute) {
+    const candidates = routes.filter(p => p.route === route && !p.item.settings?.fallbackProfileId &&
+      isModelProfileUsable(p.item));
+    return (candidates.find(p => p.item.enabled) ?? candidates[0])?.item;
+  }
+  const savedRoute = MODEL_ROUTES.find(route => choiceKeys[route] === choice);
+  const current = choice ? models.find(m => m.id === choice) :
+    ready("fast") ?? models.find(m => m.id === modelId) ?? models[0];
+  const route = savedRoute ?? (current && profileRoute(current));
+  const model = route ? ready(route) : current;
+  const isFast = route === "fast";
+  const isStandard = route === "standard" || route === "standard-qwen";
+  const standard = route === "standard-qwen" ? "standard-qwen" : "standard";
+  const standardLabel = t("标准模式","Standard");
+  const advancedLabel = t("高级模式","Advanced");
   const name = isFast ? t("快速模式","Fast") :
+    isStandard ? standardLabel + " · " + (standard === "standard" ? t("智谱", "GLM") : t("千问", "Qwen")) :
+    route === "advanced" ? advancedLabel + t(" · 豆包", " · Doubao") :
     model?.name || (loading ? "…" : t("配置模型","Configure model"));
   const available = ["off", "high", "max"] as const;
   const labels = {off:t("关闭","Off"),high:t("高","High"),max:t("最高","Max")};
-  const select = (item: WorkspaceConfigItem) => {
-    setChoice(item.id);
-    try { localStorage.setItem(key, item.id); } catch { /* In-memory selection is enough. */ }
+  const select = (id: string) => {
+    setChoice(id);
+    try { localStorage.setItem(key, id); } catch { /* In-memory selection is enough. */ }
   };
-  const options: GeneralOptions = isFast ? { reasoningEffort: effort } : {};
-  const others = models.filter(m => m !== flash);
+  const selectTier = (route: ModelRoute) => {
+    select(choiceKeys[route]);
+    if (!ready(route)) configure();
+  };
+  const hint = (route: ModelRoute) => ready(route) ? "" : routes.some(p => p.route === route && !p.item.settings?.fallbackProfileId)
+    ? t(" · 测试连接"," · Test connection") : t(" · 前往配置"," · Set up");
+  const options: GeneralOptions = { ...(route && { modelRoute: route }), ...(isFast && { reasoningEffort: effort }) };
+  const others = routes.filter(p => !p.route).map(p => p.item);
   const control = <OptionsMenu key={String(visible)} label={t("选择模型","Select model")} button={<>
-    {isFast ? <Zap size={15}/> : null}
+    {isFast ? <Zap size={15}/> : route === "advanced" ? <Sparkles size={15}/> : <Bot size={15}/>}
     <span>{name}{isFast && effort !== "off" && " · " + labels[effort]}</span>
   </>}>
     {close => <>
       <div className={styles.caption}>{t("选择模型","Choose a model")}</div>
-      <button className={styles.row} type="button" aria-pressed={model === flash && !!flash}
-        onClick={() => {close(); if (flash) select(flash); else configure();}}>
+      <button className={styles.row} type="button" aria-pressed={route === "advanced"}
+        onClick={() => { close(); selectTier("advanced"); }}>
+        <Sparkles size={18}/><span><b>{advancedLabel}</b>
+          <small>{t("火山方舟 · 豆包 Seed 2.1 Lite · 按量计费","Ark · Doubao Seed 2.1 Lite · Metered")}{hint("advanced")}</small>
+        </span>{route === "advanced" && <Check size={16}/>}
+      </button>
+      <button className={styles.row} type="button" aria-pressed={isStandard}
+        onClick={() => { close(); selectTier(standard); }}>
+        <Bot size={18}/><span><b>{standardLabel}</b>
+          <small>{standard === "standard" ? t("智谱 GLM-4.7-Flash · 免费","GLM-4.7-Flash · Free")
+            : t("千问 3.7 Plus · 按量计费","Qwen 3.7 Plus · Metered")}{hint(standard)}</small>
+        </span>{isStandard && <Check size={16}/>}
+      </button>
+      <div className={styles.choices} role="group" aria-label={t("标准模式供应商","Standard provider")}>
+        <button type="button" aria-pressed={route === "standard"} onClick={() => { close(); selectTier("standard"); }}>
+          {t("智谱 · 免费","GLM · Free")}
+        </button>
+        <button type="button" aria-pressed={route === "standard-qwen"} onClick={() => { close(); selectTier("standard-qwen"); }}>
+          {t("千问 · 按量计费","Qwen · Metered")}
+        </button>
+      </div>
+      <button className={styles.row} type="button" aria-pressed={isFast}
+        onClick={() => { close(); selectTier("fast"); }}>
         <Zap size={18}/><span><b>{t("快速模式","Fast")}</b>
-        <small>DeepSeek V4.1 Flash · {flash ? t("支持图片","Vision") : t("前往配置","Set up")}</small></span>
-        {flash && model === flash && <Check size={16}/>}
+        <small>DeepSeek V4.1 Flash{ready("fast") ? t(" · 支持图片"," · Vision") : hint("fast")}</small></span>
+        {isFast && <Check size={16}/>}
       </button>
       {isFast && <div className={styles.section}>
         <div className={styles.caption}>{t("思考强度","Thinking effort")}</div>
@@ -222,10 +284,10 @@ export function useChatModel(models: WorkspaceConfigItem[], modelId: string | nu
         {others.length > 0 && <button className={styles.row} type="button" aria-expanded={more}
           onClick={() => setMore(!more)}><Bot size={16}/><span>{t("其他模型","Other models")}</span><ChevronDown size={14}/></button>}
         {more && others.map(m => <button className={styles.row} type="button" key={m.id}
-          onClick={() => {select(m);close();}}><span>{m.name}</span>{m === model && <Check size={14}/>}</button>)}
+          onClick={() => {select(m.id);close();}}><span>{m.name}</span>{m === model && <Check size={14}/>}</button>)}
         <button className={styles.row} type="button" onClick={() => { close(); configure(); }}><Settings2 size={16}/>{t("模型设置","Model settings")}</button>
       </div>
     </>}
   </OptionsMenu>;
-  return { control, model, options, canAttach: isFast };
+  return { control, model, options, canAttach: isFast && Boolean(model) };
 }

@@ -9,8 +9,12 @@ describe("AgentVerse desktop navigation", () => {
     },
   );
 
-  it.each(["/", "/data-tasks"])("resolves the nested creator workspace on %s", path => {
+  it.each(["/", "/data-tasks"])("resolves nested marketing and BizPilot workspaces on %s", path => {
     expect(resolveView(path, "#marketing-creators")).toBe("marketing-creators");
+    expect(resolveView(path, "#bizpilot-sales")).toBe("bizpilot-sales");
+    expect(resolveView(path, "#bizpilot-supply")).toBe("bizpilot-supply");
+    expect(resolveView(path, "#bizpilot-logistics")).toBe("bizpilot-logistics");
+    expect(resolveView(path, "#bizpilot-finance")).toBe("bizpilot-finance");
   });
 
   it("offers one general chat plus five distinct module destinations from both entrypoints", () => {

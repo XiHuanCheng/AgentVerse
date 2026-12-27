@@ -1,20 +1,29 @@
 // Local, opt-in demo only. Production uses authenticated workspace models.
-// Run from repo root with node --import tsx scripts/amazon-selection-preview.mjs --gpt-model=<model>
-import { execFile } from "node:child_process";
-import { readFile, mkdtemp, rm } from "node:fs/promises";
+// Run from repo root with node --import tsx scripts/amazon-selection-preview.mjs
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { build } from "esbuild";
+import { matchesModelRoute, ROUTE_MODELS } from "@datafoundry/contracts";
 import { createModelProvider } from "@datafoundry/providers";
 import { AmazonListingError, generateAmazonListing } from "../apps/api/src/amazon-listing.ts";
 import { AmazonModelError, generateAmazonText } from "../apps/api/src/amazon-model.ts";
 import { loadServerModelEnv } from "../apps/api/src/server-model-env.ts";
 
-const gpt = process.argv.find(arg => arg.startsWith("--gpt-model="))?.split("=")[1];
-if (gpt && !/^gpt-\d[\w.-]{0,64}$/i.test(gpt)) throw new Error("Invalid GPT model");
 const env = loadServerModelEnv();
-const fast = env.LLM_API_KEY ? createModelProvider(env, { reasoningEffort: "off" }) : undefined;
+function previewProvider(mode, key) {
+  const { modelName, baseUrl } = ROUTE_MODELS[mode];
+  return key?.trim() ? createModelProvider({
+    LLM_PROVIDER: "openai-compatible", LLM_MODEL: modelName, LLM_BASE_URL: baseUrl, LLM_API_KEY: key.trim()
+  }) : undefined;
+}
+const providers = {
+  advanced: previewProvider("advanced", process.env.ARK_API_KEY),
+  standard: previewProvider("standard", process.env.ZHIPU_API_KEY?.trim() || process.env.ZHIPUAI_API_KEY),
+  "standard-qwen": previewProvider("standard-qwen", process.env.DASHSCOPE_API_KEY),
+  fast: env.LLM_API_KEY && matchesModelRoute("fast", env.LLM_MODEL ?? "", env.LLM_BASE_URL ?? "")
+    ? createModelProvider(env, { reasoningEffort: "off" }) : undefined
+};
 const port = Number(process.env.AMAZON_PREVIEW_PORT ?? 48338);
 const host = "127.0.0.1:" + port;
 const app = await build({
@@ -29,47 +38,16 @@ const app = await build({
 });
 const files = new Map(app.outputFiles.map(file => ["/" + basename(file.path), file.contents]));
 files.set("/", '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-  '<title>DataFoundry · 亚马逊 AI 选品</title><link rel="stylesheet" href="/entry.css"><link rel="icon" href="data:,">' +
+  '<title>AgentVerse · 亚马逊 AI 选品</title><link rel="stylesheet" href="/entry.css"><link rel="icon" href="data:,">' +
   '<style>html,body,#app{height:100%;margin:0;font-family:"Microsoft YaHei",sans-serif}</style>' +
   '<div id="app"></div><script src="/entry.js"></script></html>');
 
-async function localGPT(instruction, data, deadline) {
-  if (!gpt) throw new AmazonModelError(503, "PROVIDER_CONFIG_MISSING", "本机预览未指定 --gpt-model。");
-  // Only the CLI handles the user's login. Do not inherit model keys, repository files or tools.
-  const cwd = await mkdtemp(join(tmpdir(), "df-listing-"));
-  try {
-    const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|TEMP|TMP|LANG|CODEX_HOME)$/i.test(key)));
-    const args = ["exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-      "--no-subagents", "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "apps",
-      "--disable", "plugins", "--disable", "unified_exec", "--model", gpt, "-c", 'model_reasoning_effort="low"',
-      "-c", 'web_search="disabled"', "-c", "developer_instructions=" + JSON.stringify(instruction), "--json", "-"];
-    const timeout = Math.ceil(deadline - performance.now());
-    if (timeout <= 0) throw new AmazonModelError(504, "INTERNAL_ERROR", "本机 GPT 生成超时，请稍后重试。");
-    const stdout = await new Promise((resolve, reject) => {
-      const child = execFile(process.platform === "win32" ? "codex.exe" : "codex", args,
-        { cwd, env: clean, windowsHide: true, timeout, maxBuffer: 512 * 1024 },
-        (error, output) => error ? reject(error) : resolve(output));
-      child.stdin.on("error", reject);
-      child.stdin.end(JSON.stringify(data));
-    });
-    const events = stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
-    const message = events.findLast(event => event.type === "item.completed" && event.item.type === "agent_message");
-    if (!message || !events.some(event => event.type === "turn.completed")) throw new Error("Missing answer");
-    return { model: gpt, text: message.item.text };
-  } catch (error) {
-    if (error instanceof AmazonModelError) throw error;
-    if (error?.killed) throw new AmazonModelError(504, "INTERNAL_ERROR", "本机 GPT 生成超时，请稍后重试。");
-    throw new AmazonModelError(502, "INTERNAL_ERROR", "本机 GPT 调用失败，请确认 Codex 已登录、模型可用后重试。");
-  } finally {
-    await rm(cwd, { recursive: true, force: true });
+async function generate(mode, instruction, data) {
+  const provider = providers[mode];
+  if (!provider?.model) {
+    throw new AmazonModelError(503, "PROVIDER_CONFIG_MISSING", "本机未配置 " + ROUTE_MODELS[mode].label + "。");
   }
-}
-
-async function generate(mode, instruction, data, deadline) {
-  if (mode === "standard") return localGPT(instruction, data, deadline);
-  if (!fast?.model) throw new AmazonModelError(503, "PROVIDER_CONFIG_MISSING", "本机未配置 DeepSeek Flash。");
-  return generateAmazonText({ model: fast.generalChatModel ?? fast.model, model_name: fast.model_name }, mode, instruction, data);
+  return generateAmazonText(provider, mode, instruction, data);
 }
 
 let busy = false;
@@ -107,11 +85,7 @@ createServer(async (req, res) => {
       if (bytes > 160 * 1024) return fail(413, "资料过长");
       chunks.push(chunk);
     }
-    // A cold CLI connection may need several reconnects. Share one budget across
-    // generation and any repair, leaving 10s before the editor's 185s deadline.
-    const deadline = performance.now() + 175_000;
-    const result = await generateAmazonListing(JSON.parse(Buffer.concat(chunks).toString()),
-      (mode, instruction, data) => generate(mode, instruction, data, deadline));
+    const result = await generateAmazonListing(JSON.parse(Buffer.concat(chunks).toString()), generate);
     end(200, "application/json", JSON.stringify({ success: true, data: result }));
   } catch (error) {
     if (error instanceof AmazonModelError || error instanceof AmazonListingError) fail(error.status, error.message, error.code);

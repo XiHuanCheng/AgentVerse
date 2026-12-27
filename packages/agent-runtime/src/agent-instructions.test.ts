@@ -27,6 +27,55 @@ const baseInput = {
 };
 
 describe("buildAgentInstructions", () => {
+  it("distinguishes public progress before data tools from private reasoning and the final answer", () => {
+    const instructions = buildAgentInstructions({ ...baseInput, protocolId: "data-analysis" });
+    expect(instructions).toContain("what you will check before the first tool call");
+    expect(instructions).toContain("one finding verified by the preceding results and the next check");
+    expect(instructions).toContain("ordinary assistant text immediately before the tool call in the same turn");
+    expect(instructions).toContain("Do not add calls just to narrate");
+    expect(instructions).toContain("Keep internal IDs, protocol details and retry logs out of public updates");
+    expect(instructions).toContain("Do not disclose private reasoning");
+    expect(instructions).toContain("out of the final reply and business report");
+  });
+
+  it("only requests enabled verification tools and keeps single-product reports in scope", () => {
+    const input: Parameters<typeof buildAgentInstructions>[0] = {
+      ...baseInput,
+      protocolId: "data-analysis",
+      analysisRequirements: [{
+        id: "R1", kind: "comparison", description: "Compare two weeks", required: true,
+        source: "user", status: "pending", assertions: [], acceptanceCriteria: [],
+        taskIds: [], queryAttemptIds: [], evidenceBindingIds: [], reportedClaimIds: [],
+      }],
+    };
+    const bare = buildAgentInstructions(input);
+    expect(bare).not.toContain("task_check");
+    expect(bare).not.toContain("run_data_command");
+    expect(bare).toContain("Never label them storewide");
+    const enabled = buildAgentInstructions({
+      ...input, taskToolsEnabled: true, toolNames: [...input.toolNames, "task_check", "run_data_command"],
+    });
+    expect(enabled).toContain("Reserve time for task_check");
+    expect(enabled).toContain("compare <prior orders>");
+  });
+
+  it("directs unsupported claims to verified upstream evidence without guessing artifact IDs", () => {
+    const instructions = buildAgentInstructions({
+      ...baseInput,
+      protocolId: "data-analysis",
+      analysisRequirements: [{
+        id: "R8", kind: "comparison", description: "Review the comparison", required: true,
+        source: "user", status: "pending", assertions: [], acceptanceCriteria: [],
+        taskIds: [], queryAttemptIds: [], evidenceBindingIds: [], reportedClaimIds: [],
+      }],
+    });
+    expect(instructions).toContain("manual or derived claims without direct evidence, set evidence_requirement_ids");
+    expect(instructions).toContain("upstream requirement IDs whose validated SQL supports the claim. Omit evidence_refs");
+    expect(instructions).toContain("On ANALYSIS_REQUIREMENT_EVIDENCE_INVALID, correct the rejected claim's evidence linkage");
+    expect(instructions).toContain("resubmitting the uncommitted batch. Never retry by swapping artifact IDs");
+    expect(instructions).toContain("obtain relevant evidence or report the gap. Missing requirements force a partial result");
+  });
+
   it("keeps data-tool instructions valid after a protocol handoff", () => {
     const instructions = buildAgentInstructions({ ...baseInput, protocolId: "general-task" });
 
@@ -55,6 +104,7 @@ describe("buildAgentInstructions", () => {
     });
 
     expect(instructions).not.toContain("Data tools");
+    expect(instructions).not.toContain("before the first tool call");
     expect(instructions).not.toContain("DISABLED by the current protocol");
   });
 

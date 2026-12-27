@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
   // Next's default `compress: true` applies gzip to `text/*`, including
   // `text/event-stream`. Even with flush hooks, compression is the wrong layer
   // for AG-UI SSE. Disable here; terminate TLS/gzip at the reverse proxy for
-  // HTML/assets (see deploy/nginx.datafoundry.conf.example), and leave
+  // HTML/assets (see deploy/nginx.agentverse.conf.example), and leave
   // `/api/copilotkit` uncompressed.
   compress: false,
   // Production / test builds: tree-shake heavy package entrypoints.

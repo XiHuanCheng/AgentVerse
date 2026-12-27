@@ -1,12 +1,12 @@
 /**
- * Provision the DTC Growth Review SQLite case library for each user+workspace.
+ * Provision bundled SQLite case libraries for each user+workspace.
  *
  * Copies the repo fixture into the workspace datasources directory (user-writable
  * copy) and registers a sqlite datasource pointing at that real file path.
  * Idempotent: skips when already registered with a readable path; repairs a
  * missing file / broken path; does not revive user-deleted datasources.
  */
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +17,9 @@ import type { MetadataStore } from "@datafoundry/metadata";
 export const DTC_GROWTH_DATASOURCE_ID = "dtc-growth-demo";
 export const DTC_GROWTH_DATASOURCE_NAME = "DTC Growth Review";
 export const DTC_GROWTH_FIXTURE_FILENAME = "dtc-growth-demo.sqlite";
+export const TIKTOK_SHOP_DATASOURCE_ID = "tiktok-shop-th";
+export const TIKTOK_SHOP_DATASOURCE_NAME = "TikTok Shop 泰国店 · 经营与达人合作";
+export const TIKTOK_SHOP_FIXTURE_FILENAME = "tiktok-shop-th.sqlite";
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_QUERY_POLICY = {
@@ -60,7 +63,7 @@ export const resolveDtcGrowthFixturePath = (injectedModuleDir = MODULE_DIR): str
   return resolve(injectedModuleDir, "../../../storage/fixtures", DTC_GROWTH_FIXTURE_FILENAME);
 };
 
-export type EnsureBuiltinDtcGrowthDatasourceInput = {
+type BuiltinDatasourceInput = {
   metadataStore: MetadataStore;
   userId: string;
   workspaceId: string;
@@ -69,21 +72,39 @@ export type EnsureBuiltinDtcGrowthDatasourceInput = {
   workspaceRoot?: string;
 };
 
-export type EnsureBuiltinDtcGrowthDatasourceResult = {
+type ProvisionResult = {
   action: "created" | "repaired" | "skipped" | "fixture_missing";
   filePath?: string;
 };
 
-/**
- * Ensure the current user has a usable DTC Growth Review sqlite datasource.
- * Safe to call repeatedly; intended to run from builtin config bootstrap.
- */
-export const ensureBuiltinDtcGrowthDatasource = async (
-  input: EnsureBuiltinDtcGrowthDatasourceInput
-): Promise<EnsureBuiltinDtcGrowthDatasourceResult> => {
-  const fixturePath = input.fixturePath ?? resolveDtcGrowthFixturePath();
+export type EnsureBuiltinDtcGrowthDatasourceInput = BuiltinDatasourceInput;
+export type EnsureBuiltinDtcGrowthDatasourceResult = ProvisionResult;
+
+export const ensureBuiltinDtcGrowthDatasource = (input: BuiltinDatasourceInput) =>
+  provisionBuiltinSqlite(input, {
+    id: DTC_GROWTH_DATASOURCE_ID,
+    name: DTC_GROWTH_DATASOURCE_NAME,
+    filename: DTC_GROWTH_FIXTURE_FILENAME,
+    fixturePath: input.fixturePath ?? resolveDtcGrowthFixturePath(),
+    description: "Built-in beauty DTC growth review case (SQLite)."
+  });
+
+export const ensureBuiltinTikTokShopDatasource = (input: BuiltinDatasourceInput) =>
+  provisionBuiltinSqlite(input, {
+    id: TIKTOK_SHOP_DATASOURCE_ID,
+    name: TIKTOK_SHOP_DATASOURCE_NAME,
+    filename: TIKTOK_SHOP_FIXTURE_FILENAME,
+    fixturePath: input.fixturePath ?? resolve(MODULE_DIR, "../../../storage/fixtures", TIKTOK_SHOP_FIXTURE_FILENAME),
+    description: "泰国店两周演练数据（THB）。全店按商品与渠道查 sku_channel_weekly。浴室地垫的 30 条达人及自营明细按 id 关联 performance 和 settlements，再按 assetId 关联 assets。两种口径不可加总。"
+  });
+
+const provisionBuiltinSqlite = async (
+  input: BuiltinDatasourceInput,
+  source: { id: string; name: string; filename: string; fixturePath: string; description: string }
+): Promise<ProvisionResult> => {
+  const { id, name, filename, fixturePath, description } = source;
   if (!existsSync(fixturePath)) {
-    console.warn(`[builtin] DTC Growth fixture missing at ${fixturePath}; skip auto-provision`);
+    console.warn(`[builtin] ${name} fixture missing at ${fixturePath}; skip auto-provision`);
     return { action: "fixture_missing" };
   }
 
@@ -95,49 +116,44 @@ export const ensureBuiltinDtcGrowthDatasource = async (
     runContext: {
       user_id: input.userId,
       workspace_id: input.workspaceId,
-      session_id: "builtin-dtc-growth",
-      run_id: "builtin-dtc-growth",
+      session_id: id,
+      run_id: id,
       selected_datasource_id: "",
       enabled_datasource_ids: [],
       user_input: "",
       chat_mode: "server",
-      model_name: "builtin-dtc-growth"
+      model_name: id
     },
     workspaceRoot
   });
   const targetDir = join(workspaceDir, "datasources");
-  const targetPath = join(targetDir, DTC_GROWTH_FIXTURE_FILENAME);
+  const targetPath = join(targetDir, filename);
   if (!targetPath.startsWith(`${workspaceDir}${sep}`)) {
     throw new Error("WORKSPACE_PATH_ESCAPE");
   }
 
   const existing = await input.metadataStore.dataSources.find({
     user_id: input.userId,
-    datasource_id: DTC_GROWTH_DATASOURCE_ID
+    datasource_id: id
   });
-  if (existing?.status === "deleted") {
-    return { action: "skipped", filePath: targetPath };
-  }
-
   const existingConfig = existing ? parseConfig(existing.config_json) : {};
   const existingPath = stringValue(existingConfig.path);
-  const existingPathOk = Boolean(existingPath && existsSync(existingPath));
-
-  // Prefer an already-valid registered path (e.g. another workspace copy) over rewriting.
-  if (existing && existingPathOk && existingPath) {
-    return { action: "skipped", filePath: existingPath };
+  // A colliding user-created source, even a broken one, belongs to the user.
+  if (existing && (existing.status === "deleted" || existing.type !== "sqlite" ||
+      existingConfig.builtin !== true || (existingPath && existsSync(existingPath)))) {
+    return { action: "skipped", filePath: existingPath ?? targetPath };
   }
 
   if (!existsSync(targetPath)) {
     mkdirSync(targetDir, { recursive: true });
-    copyFileSync(fixturePath, targetPath);
+    copyFileSync(fixturePath, targetPath, constants.COPYFILE_EXCL);
   }
 
   const config = {
     ...existingConfig,
     path: targetPath,
     builtin: true,
-    defaultEnabled: true,
+    defaultEnabled: existingConfig.defaultEnabled !== false,
     mode: "readonly",
     queryPolicy: {
       ...DEFAULT_QUERY_POLICY,
@@ -145,32 +161,17 @@ export const ensureBuiltinDtcGrowthDatasource = async (
     }
   };
 
-  if (!existing) {
-    await input.metadataStore.dataSources.create({
-      user_id: input.userId,
-      id: DTC_GROWTH_DATASOURCE_ID,
-      name: DTC_GROWTH_DATASOURCE_NAME,
-      type: "sqlite",
-      config,
-      description: "Built-in beauty DTC growth review case (SQLite).",
-      status: "ready"
-    });
-    return { action: "created", filePath: targetPath };
-  }
-
   await input.metadataStore.dataSources.create({
     user_id: input.userId,
-    id: DTC_GROWTH_DATASOURCE_ID,
-    name: existing.name || DTC_GROWTH_DATASOURCE_NAME,
+    id,
+    name: existing?.name || name,
     type: "sqlite",
     config,
-    ...(existing.description ? { description: existing.description } : {
-      description: "Built-in beauty DTC growth review case (SQLite)."
-    }),
-    status: existing.status === "failed" ? "ready" : existing.status,
-    expected_revision: existing.revision
+    description: existing?.description ?? description,
+    status: !existing || existing.status === "failed" ? "ready" : existing.status,
+    ...(existing && { expected_revision: existing.revision })
   });
-  return { action: "repaired", filePath: targetPath };
+  return { action: existing ? "repaired" : "created", filePath: targetPath };
 };
 
 const parseConfig = (configJson: string): Record<string, unknown> => {

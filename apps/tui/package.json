@@ -1,5 +1,5 @@
 {
-  "name": "@datafoundry/tui",
+  "name": "@agentverse/tui",
   "version": "0.2.0",
   "description": "Terminal UI for AgentVerse - CopilotKit protocol client",
   "private": true,

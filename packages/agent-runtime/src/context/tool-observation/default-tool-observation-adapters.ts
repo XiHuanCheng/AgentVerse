@@ -23,6 +23,7 @@ import {
 import {
   EditFileToolObservationAdapter,
   ExecuteCommandToolObservationAdapter,
+  DataCommandToolObservationAdapter,
   FileStatToolObservationAdapter,
   GrepToolObservationAdapter,
   ListFilesToolObservationAdapter,
@@ -66,6 +67,7 @@ const defaultToolObservationAdapters = (
   new FileStatToolObservationAdapter(),
   new MkdirToolObservationAdapter(),
   new ExecuteCommandToolObservationAdapter(),
+  new DataCommandToolObservationAdapter(),
   new PromoteWorkspaceFileToolObservationAdapter(),
   new ListWorkspaceFilesToolObservationAdapter(),
   new ReadWorkspaceFileToolObservationAdapter(),

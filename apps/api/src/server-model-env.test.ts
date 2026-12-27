@@ -75,7 +75,7 @@ describe("WorkBuddy deployment model", () => {
   ])("rejects an incompatible or unresolved model entry %#", (invalidEntry) => {
     writeFileSync(path, JSON.stringify({ models: [invalidEntry] }));
     expect(loadServerModelEnv({ WORKBUDDY_MODEL_CONFIG: path }).LLM_API_KEY).toBeUndefined();
-    expect(console.warn).toHaveBeenCalledWith("[data-foundry] WORKBUDDY_MODEL_CONFIG does not provide a usable DeepSeek Flash model.");
+    expect(console.warn).toHaveBeenCalledWith("[AgentVerse] WORKBUDDY_MODEL_CONFIG does not provide a usable DeepSeek Flash model.");
   });
 
   it("reports unreadable or malformed files without exposing the path or file contents", () => {

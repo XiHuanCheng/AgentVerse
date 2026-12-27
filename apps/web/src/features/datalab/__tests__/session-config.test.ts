@@ -6,6 +6,7 @@ import {
   deleteChatSession,
   deriveSnippetTitle,
   emptyPerRunSelection,
+  getDataChatHistory,
   getSessionDisabled,
   loadActiveLlmId,
   loadChatSessions,
@@ -45,6 +46,21 @@ const store: WorkspaceConfigStore = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it("keeps operations reports available for restore while excluding them from data chat history", () => {
+  const title = "Amazon · 生成当前筛选范围的经营报告";
+  const chat = createChatSession(title);
+  const review = { ...createChatSession("店铺复盘", "shop-review-demo"), pinned: true };
+  const report = { ...createChatSession("已改名", "platform-ops-demo"), pinned: true };
+  const sessions = mergeServerChatSessions([chat, review, report], [
+    { id: "saved", title, taskTemplate: "platform-ops-demo" },
+  ]);
+
+  expect(getDataChatHistory(sessions)).toEqual([review, chat]);
+  expect(sessions.filter(s => s.taskTemplate === "platform-ops-demo").map(s => s.id))
+    .toEqual([report.id, "saved"]);
+  expect(getDataChatHistory([report])).toEqual([]);
 });
 
 describe("session config disabled map", () => {

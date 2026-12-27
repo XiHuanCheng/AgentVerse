@@ -60,7 +60,7 @@ replace-with-your-key
 
 ## 身份与会话
 
-AgentVerse 仅支持基于 Cookie 的密码会话。开发 token、`/api/v1/dev/*` 与 `DATAFOUNDRY_AUTH_MODE` 已移除。
+AgentVerse 仅支持基于 Cookie 的密码会话。开发 token、`/api/v1/dev/*` 和旧版认证模式开关已移除。
 
 必要配置：
 
@@ -83,9 +83,9 @@ AUTH_EMAIL_FROM=AgentVerse <no-reply@example.com>
 
 `/api/v1/auth/*` 提供注册、登录、邮箱验证、密码重置、退出登录、会话列表和修改密码。非安全方法需要 `X-CSRF-Token`（来自 `df_csrf` Cookie）。会话 Cookie 为 `df_session`。Cookie 的 `Path` / `Secure` 跟随 `AUTH_PUBLIC_BASE_URL`（HTTPS ⇒ `Secure`；pathname 前缀成为 cookie path）。非回环 `AUTH_PUBLIC_BASE_URL` 时禁止 `AUTH_EMAIL_DELIVERY=test`。
 
-前端请留空 `NEXT_PUBLIC_AGENT_RUNTIME_URL` / `NEXT_PUBLIC_CONFIG_API_URL`，让浏览器走同源 Next BFF；上游 API 用 `API_PROXY_TARGET`（写在 `apps/web/.env.local`）。启动命令：`npm run build && npm run build:web && npm run start:api && npm run start:web`。真实生产反代样例见 `deploy/nginx.datafoundry.conf.example`。
+前端请留空 `NEXT_PUBLIC_AGENT_RUNTIME_URL` / `NEXT_PUBLIC_CONFIG_API_URL`，让浏览器走同源 Next BFF；上游 API 用 `API_PROXY_TARGET`（写在 `apps/web/.env.local`）。启动命令：`npm run build && npm run build:web && npm run start:api && npm run start:web`。真实生产反代样例见 `deploy/nginx.agentverse.conf.example`。
 
-若旧 `.env` 仍含 `DATAFOUNDRY_AUTH_MODE=password`，API 会忽略该值；`./deploy.sh deploy` 会把它从配置中剥离。`DATAFOUNDRY_AUTH_MODE=dev` 会直接导致启动失败。
+升级时请移除旧 `.env` 中以 `_AUTH_MODE` 结尾的认证模式设置。API 会忽略旧值 `password`，但遇到 `dev` 会拒绝启动。`./deploy.sh deploy` 会自动清理旧版认证模式设置。
 
 password-only 切换**不会**迁移仍含 `users.dev_token` 的 Metadata 库。打开此类数据库会以 `METADATA_SCHEMA_INCOMPATIBLE` 失败。请停栈后重置 `STORAGE_ROOT_DIR` / `METADATA_DB_PATH` / `MASTRA_STORAGE_PATH` / `FILE_ASSET_STORAGE_ROOT` / `WORKSPACE_ROOT`（或改指向空目录），再启动并重新注册。本次切换不提供原地 schema 升级。
 

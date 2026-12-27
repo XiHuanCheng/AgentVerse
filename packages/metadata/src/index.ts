@@ -604,6 +604,12 @@ export type ListRelevantLongTermMemoriesInput = {
   datasource_id?: string;
 };
 
+export type ListUserLongTermMemoriesInput = {
+  user_id: string;
+  scope?: LongTermMemoryScope;
+  limit?: number;
+};
+
 export type CreateArtifactInput = {
   user_id: string;
   session_id: string;
@@ -2542,11 +2548,16 @@ export class LongTermMemoryRepository {
             OR (scope = 'session' AND session_id = ?)
             OR (scope = 'datasource' AND datasource_id = ?)
           )
-        ORDER BY updated_at DESC
+        ORDER BY
+          CASE
+            WHEN scope = 'user' AND (source = 'manual' OR kind IN ('shop_profile', 'business_rule', 'user_constraint')) THEN 0
+            ELSE 1
+          END,
+          updated_at DESC
         LIMIT ?
       `
       )
-      .all(input.user_id, input.session_id ?? null, input.datasource_id ?? null, Math.max(limit * 4, limit));
+      .all(input.user_id, input.session_id ?? null, input.datasource_id ?? null, Math.max(limit * 6, 36));
     const queryTerms = tokenizeMemoryText(input.query);
     return rows
       .map(mapRequiredLongTermMemoryRow)
@@ -2555,6 +2566,43 @@ export class LongTermMemoryRepository {
       .sort((left, right) => right.score - left.score)
       .slice(0, limit)
       .map((entry) => entry.memory);
+  }
+
+  async listByUser(input: ListUserLongTermMemoriesInput): Promise<LongTermMemoryRecord[]> {
+    const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 50)));
+    const rows = input.scope
+      ? await this.db
+          .prepare(
+            `
+            SELECT * FROM long_term_memories
+            WHERE user_id = ? AND status = 'active' AND scope = ?
+            ORDER BY
+              CASE WHEN source = 'manual' THEN 0 ELSE 1 END,
+              updated_at DESC
+            LIMIT ?
+          `
+          )
+          .all(input.user_id, input.scope, limit)
+      : await this.db
+          .prepare(
+            `
+            SELECT * FROM long_term_memories
+            WHERE user_id = ? AND status = 'active'
+            ORDER BY
+              CASE WHEN source = 'manual' THEN 0 ELSE 1 END,
+              updated_at DESC
+            LIMIT ?
+          `
+          )
+          .all(input.user_id, limit);
+    return rows.map(mapRequiredLongTermMemoryRow);
+  }
+
+  async delete(input: { user_id: string; memory_id: string }): Promise<boolean> {
+    const result = await this.db
+      .prepare("DELETE FROM long_term_memories WHERE user_id = ? AND id = ?")
+      .run(input.user_id, input.memory_id);
+    return result.changes > 0;
   }
 
   async markAccessed(input: { user_id: string; memory_ids: string[] }): Promise<void> {
@@ -4877,8 +4925,27 @@ const createLongTermMemoryHash = (input: CreateLongTermMemoryInput): string =>
     }))
     .digest("hex");
 
-const tokenizeMemoryText = (text: string): string[] =>
-  [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter((term) => term.length >= 2))];
+const PINNED_USER_MEMORY_KINDS = new Set(["shop_profile", "business_rule", "user_constraint"]);
+
+const tokenizeMemoryText = (text: string): string[] => {
+  const lower = text.toLowerCase();
+  const terms = new Set<string>();
+  for (const term of lower.split(/[^\p{L}\p{N}_]+/u)) {
+    if (term.length >= 2) {
+      terms.add(term);
+    }
+  }
+  for (const match of lower.matchAll(/[a-z0-9_]{2,}/gu)) {
+    terms.add(match[0]);
+  }
+  for (const match of lower.matchAll(/\p{Script=Han}{2,}/gu)) {
+    const run = match[0];
+    for (let index = 0; index <= run.length - 2; index += 1) {
+      terms.add(run.slice(index, index + 2));
+    }
+  }
+  return [...terms];
+};
 
 const scoreLongTermMemory = (
   memory: LongTermMemoryRecord,
@@ -4893,8 +4960,16 @@ const scoreLongTermMemory = (
       : memory.scope === "datasource" && memory.datasource_id === input.datasource_id
         ? 2
         : 1;
+  const manualBonus = memory.source === "manual" ? 0.5 : 0;
   const queryScore = queryTerms.length === 0 ? 1 : lexicalScore;
-  return queryScore > 0 ? queryScore + scopeScore + memory.confidence : 0;
+  if (queryScore > 0) {
+    return queryScore + scopeScore + memory.confidence + manualBonus;
+  }
+  const isPinnedUserRule =
+    memory.scope === "user" &&
+    memory.confidence >= 0.7 &&
+    (memory.source === "manual" || PINNED_USER_MEMORY_KINDS.has(memory.kind));
+  return isPinnedUserRule ? 0.5 + memory.confidence + manualBonus : 0;
 };
 
 const requiredString = (row: Record<string, unknown>, key: string): string => {

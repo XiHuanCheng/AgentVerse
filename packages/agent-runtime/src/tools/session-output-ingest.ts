@@ -102,7 +102,7 @@ const ingestSessionFilePath = async (input: {
       await input.emitter.emit(createArtifactEvent(result.artifact));
     }
   } catch (error) {
-    console.warn("[data-foundry] session_output_ingest_failed", error);
+    console.warn("[AgentVerse] session_output_ingest_failed", error);
   }
 };
 

@@ -20,6 +20,6 @@ Open [AgentVerse](http://127.0.0.1:3000/) or go directly to [DataLab](http://127
 
 Both routes mount `src/workbench/WorkbenchApp.tsx`. The workbench owns identity, locale, navigation, shared chat controls and layout. The DataLab session provider stays mounted across hash changes to preserve open conversations. The TUI also uses `src/app/data-tasks/workspace-layout.ts` via its existing symbolic link.
 
-Each of `src/features/{chat,plane,guide,marketing,bizpilot,datalab}` exposes its public entry in `index.ts`. Import other modules through their public entries. Keep private views and state inside the owning feature. Browser and API code share transport types via `@datafoundry/contracts`.
+Each of `src/features/{chat,plane,guide,marketing,bizpilot,datalab}` exposes its public entry in `index.ts`. Import other modules through their public entries. Keep private views and state inside the owning feature. Browser and API code share transport types through [the contracts package](../../packages/contracts).
 
-From the repository root run `npm run check:boundaries` to check imports. To test one module, run `npm --workspace @datafoundry/web run test -- src/features/marketing` and substitute the desired directory. Navigation and cross-module history tests live in `src/workbench`.
+From the repository root run `npm run check:boundaries` to check imports. To test one module, run `npm run test:web -- src/features/marketing` and substitute the desired directory. Navigation and cross-module history tests live in `src/workbench`.

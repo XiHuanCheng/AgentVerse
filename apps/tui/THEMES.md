@@ -13,11 +13,11 @@ Components should use semantic groups instead of literal colors:
 - `selectionColors`: slash completion, session picker, resource picker, and output picker.
 - `tuiTheme`: full semantic token tree for new components.
 
-The default preset is `mist-dark`. To switch at startup:
+The default preset is `mist-dark`. From the repository root, select `legacy-dark` with the command-line flag or the environment variable.
 
 ```bash
-datafoundry-tui --theme legacy-dark
-DATAFOUNDRY_TUI_THEME=legacy-dark datafoundry-tui
+npm run start:tui -- --theme legacy-dark
+AGENTVERSE_TUI_THEME=legacy-dark npm run start:tui
 ```
 
 To add a style, define one complete `TuiThemePreset` in `presets.ts` and append it

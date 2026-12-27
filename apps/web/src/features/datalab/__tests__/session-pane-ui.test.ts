@@ -188,7 +188,8 @@ describe("session pane ui conventions", () => {
 
     expect(source).toContain("!filePreviewBlocked && filePreview.isOpen");
     expect(source).toContain("fileSidebarOpen={showFilePreview}");
-    expect(source).toContain("onToggleFileSidebar={() => setFileSidebarOpen(!showFilePreview)}");
+    expect(source).toContain("if (!showFilePreview && !filePreview.tabs.length && report) openArtifact(report)");
+    expect(source).toContain("else setFileSidebarOpen(!showFilePreview)");
     expect(source).toContain("sideOpen={fileSidebarOpen}");
     expect(source).toContain("onToggleSide={onToggleFileSidebar}");
     expect(source).not.toMatch(/TaskConsolePanel|TaskConsoleDrawer|ChatOpenConsoleButton/);

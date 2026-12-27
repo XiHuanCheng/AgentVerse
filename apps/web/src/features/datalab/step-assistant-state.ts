@@ -211,11 +211,13 @@ export function resolveAssistantLiveToolCalls(input: {
 
   if (!isLastAssistantMessageInRun(message.id, messages)) return [];
 
+  const linked = liveRun.toolCalls.filter(call => call.parentMessageId && call.parentMessageId === message.id);
+  if (linked.length) return linked;
   const range = liveRunCandidateRange(message, messages, liveRun);
   if (!range) return [];
   return liveRun.toolCalls
     .slice(range.start, range.end)
-    .filter((call) => call.status === "running");
+    .filter((call) => !call.parentMessageId && call.status === "running");
 }
 
 function liveRunCollaborationCandidate(

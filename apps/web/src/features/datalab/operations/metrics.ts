@@ -53,10 +53,10 @@ export const pages: Record<OpsPlatform, DetailPage[]> = {
     { tab: "库存", group: "product", metrics: ["stock", "inbound", "dailyUnits", "daysCover", "turnover", "stockAlerts"], question: "考虑在途库存，哪些商品需要优先补货？" },
   ],
   tiktok: [
-    { tab: "短视频", group: "video", metrics: ["views", "completion", "clicks", "ctr", "clickConversion", "revenue"], question: "哪些视频播放多却带不来订单？定位到商品、达人和成交环节。" },
-    { tab: "达人合作", group: "creator", metrics: ["revenue", "orders", "commission", "clickConversion", "repeatRate", "views"], question: "比较达人带来的成交额、佣金和复购订单占比，建议下一轮合作对象。" },
-    { tab: "直播表现", group: "live", metrics: ["views", "clicks", "ctr", "orders", "clickConversion", "revenue"], question: "对比直播间的商品点击率与成交，给出主推商品和话术建议。" },
-    { tab: "商品转化", group: "product", metrics: ["clickConversion", "views", "clicks", "orders", "revenue", "commission"], question: "拆解商品从播放到点击再到成交的转化损失。" },
+    { tab: "短视频", group: "video", metrics: ["views", "completion", "clicks", "ctr", "clickConversion", "revenue"], question: "找出播放量高但订单少的短视频。分别比较完播率、商品点击率和点击成交率，给出分母和主要流失环节。结合可验证的素材信息提出同价对照实验，标出缺失的达人或商品关联。" },
+    { tab: "达人合作", group: "creator", metrics: ["revenue", "orders", "commission", "clickConversion", "repeatRate", "views"], question: "按达人比较点击成交率、每单佣金、扣佣后毛利与复购订单占比。说明各自样本量和自营流量的处理，区分规模与效率，给出续约、缩量或暂停建议和一周复验门槛。" },
+    { tab: "直播表现", group: "live", metrics: ["views", "clicks", "ctr", "orders", "clickConversion", "revenue"], question: "对比达人和自营直播的每千次播放成交额、点击率、点击成交率与每单佣金。找出哪个环节拉开差距，设计一次同品同价对照，说明需要补采的字段和判定标准。" },
+    { tab: "商品转化", group: "product", metrics: ["clickConversion", "views", "clicks", "orders", "revenue", "commission"], question: "按商品拆解浏览、加购、结账、支付漏斗，用总量计算各环节转化率。结合退款率和毛利定位优先整改的 SKU，区分流量与成交效率问题，给出调整前后需核验的指标。" },
   ],
   temu: [
     { tab: "商品管理", group: "product", metrics: ["profit", "margin", "orders", "dailyUnits", "stock", "refundRate"], question: "哪些商品毛利贡献高？哪些畅销商品的退款率需要关注？" },

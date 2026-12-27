@@ -1,8 +1,8 @@
 "use client";
 
 import type { OpsAlert, OpsCommand, OpsDashboard, OpsFilter, OpsPlatform, OpsRecord, OpsState } from "@datafoundry/contracts";
-import { ArrowUp, FileText, MessagesSquare, RotateCcw, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowUp, FileText, MessagesSquare, PanelRight, RotateCcw } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { configApi } from "../../../lib/config-api/client";
 import { ChatMessageFeedbackProvider, ChatMessageTime, ChatReplyFeedback, CopyContentButton, DataMessageHeader } from "../../../workbench/chat/ChatMessageMeta";
 import { RichMarkdown } from "../../../workbench/chat/ArtifactMarkdownPreview";
@@ -11,10 +11,13 @@ import type { Models } from "../../../workbench/contract";
 import Dashboard from "./Dashboard";
 import { type OpsLocation, platformName } from "./Navigation";
 import { Report } from "./Report";
+import { tkConsultPrompt } from "./tiktok-prompt";
 import css from "./Panel.module.css";
 
 type Props = Models & {
   initial: OpsLocation;
+  panelWidth: number;
+  resizeHandle: ReactNode;
   history?: ChatSession[];
   onLocation(next: OpsLocation): void;
   onRemember(record: OpsRecord): void;
@@ -67,7 +70,7 @@ function Conversation({state, text}: {state: OpsState | null; text?: string}) {
   </div>;
 }
 
-export default function OperationsPanel({initial, history, onRemember, onLocation, onBack, models, modelId, onModel, loading, configure}: Props) {
+export default function OperationsPanel({initial, panelWidth, resizeHandle, history, onRemember, onLocation, onBack, models, modelId, onModel, loading, configure}: Props) {
   const [view, setView] = useState(initial.view);
   const [filter, setFilter] = useState<OpsFilter>(() => initial.view === "overview" ? {days:7} : {
     days:7, platform:initial.view, shopId:initial.shopId, productId:initial.productId
@@ -77,9 +80,10 @@ export default function OperationsPanel({initial, history, onRemember, onLocatio
   const [records, setRecords] = useState<OpsRecord[]>([]);
   const [state, setState] = useState<OpsState|null>(null);
   const [restore, setRestore] = useState(initial.sessionId);
-  const [open, setOpen] = useState(!!initial.sessionId);
+  const [open, setOpen] = useState(!!initial.sessionId || initial.monitor === "ask");
   const [report, setReport] = useState(false);
-  const [prompt, setPrompt] = useState("");
+  const [reportRequested, setReportRequested] = useState(false);
+  const [prompt, setPrompt] = useState(() => initial.monitor === "ask" ? tkConsultPrompt() : "");
   const [queryError, setQueryError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [reading, setReading] = useState(true);
@@ -122,6 +126,7 @@ export default function OperationsPanel({initial, history, onRemember, onLocatio
   function clear() {
     setState(null);
     setReport(false);
+    setReportRequested(false);
     setFailed(undefined);
     setPrompt("");
     session.current = "";
@@ -135,9 +140,16 @@ export default function OperationsPanel({initial, history, onRemember, onLocatio
     setRestore(undefined);
     onLocation({view:page});
     if (alert) {
-      setPrompt("请分析" + alert.title + "，核对关键指标和异常原因，给出可执行的调整方案。");
+      setPrompt(alert.platform === "tiktok" ? tkConsultPrompt() :
+        "请分析" + alert.title + "，核对两期的指标、样本量与金额口径，拆解主要渠道和商品的贡献。区分事实和假设，给出执行顺序、风险与七天复验标准。");
       setOpen(true);
     }
+  }
+  function browse(next: OpsFilter) {
+    // The open report and its follow-ups stay bound to the original snapshot.
+    if (task && !state) return change(next);
+    setRestore(undefined);
+    setFilter(next);
   }
   function resume(id: string) {
     if (id === state?.sessionId) { setReport(true); setOpen(true); return; }
@@ -167,7 +179,7 @@ export default function OperationsPanel({initial, history, onRemember, onLocatio
       onRemember(record);
       onLocation({view:saved.view,sessionId:saved.sessionId});
       if (cmd.action === "start" || cmd.action === "chat") setPrompt("");
-      setReport(cmd.action !== "chat");
+      setReport(cmd.action === "start" ? Boolean(cmd.task) || reportRequested : cmd.action !== "chat");
     } catch (e) {
       setFailed({command:cmd,message:describe(e)});
     } finally {
@@ -190,26 +202,35 @@ export default function OperationsPanel({initial, history, onRemember, onLocatio
     .map(r=>({...r,title:titles?.get(r.sessionId) ?? r.title}));
   const f = data.filter;
   const alert = task && data.alerts.find(a => a.platform === task);
-  const scope = [data.shops.find(s=>s.id === f.shopId)?.name ?? (f.platform ? platformName[f.platform] : "全部店铺"),
-    f.country, f.category, data.products.find(p=>p.id === f.productId)?.name, f.channel, f.audience, "近 " + f.days + " 天"].filter(Boolean).join(" · ");
+  const snapshot = state?.snapshot ?? data;
+  const scopeFilter = snapshot.filter;
+  const scope = [snapshot.shops.find(s=>s.id === scopeFilter.shopId)?.name ?? (scopeFilter.platform ? platformName[scopeFilter.platform] : "全部店铺"),
+    scopeFilter.country, scopeFilter.category, snapshot.products.find(p=>p.id === scopeFilter.productId)?.name, scopeFilter.channel, scopeFilter.audience, "近 " + scopeFilter.days + " 天"].filter(Boolean).join(" · ");
   const sent = pendingCommand?.action === "chat" ? pendingCommand.text : pendingCommand?.action === "start" ? pendingCommand.prompt : undefined;
   return <main className={css.panel} data-ops-view={view}>
     <Dashboard view={view} data={data} busy={busy} records={listed}
-      onAsk={question=>{ if (question && (state || task)) change(f); ask(question); }} onBack={onBack} onFilter={change} onRecord={resume} assistantOpen={open}
+      onAsk={(question, target)=>{
+        if (question && (state || task)) change(f);
+        setReportRequested(target === "report");
+        ask(question);
+      }} onBack={onBack} onFilter={browse} onRecord={resume} assistantOpen={open}
       onTask={a=>change({days:7,platform:a.platform,shopId:a.shopId,productId:a.productId},a)}
       onToggleAssistant={()=>setOpen(!open)}/>
-    {open && <>
-      <button type="button" className={css.scrim} aria-label="收起抽屉" onClick={()=>setOpen(false)}/>
-      <aside className={css.aside} aria-label="运营助手" onKeyDown={e=>{if(e.key==="Escape") setOpen(false);}}>
+    {(open || state) && (
+      <aside className={css.aside} style={{width:panelWidth}} hidden={!open} aria-label="运营助手"
+        onKeyDown={e=>{if(e.key==="Escape" && !e.nativeEvent.isComposing) setOpen(false);}}>
+        {resizeHandle}
         <div className={css.tabs}>
           <button aria-pressed={!report} onClick={()=>ask()}><MessagesSquare size={15}/>AI 助手</button>
           <button aria-pressed={report} disabled={!state} onClick={()=>setReport(true)}><FileText size={15}/>复盘报告</button>
           {state && <button aria-label="新一轮分析" title="新一轮分析，保留已有报告" disabled={busy} onClick={()=>change(f,alert || undefined)}><RotateCcw size={15}/></button>}
-          <button aria-label="收起运营助手" onClick={()=>setOpen(false)}><X size={17}/></button>
+          <button aria-label="收起运营助手" title="收起运营助手" onClick={()=>setOpen(false)}><PanelRight size={16}/></button>
         </div>
         <div className={css.scope}><span>演练</span>{scope}</div>
-        {report && state ? <Report key={state.reportId + state.revision + state.status} state={{...state,title:titles?.get(state.sessionId) ?? state.title}} busy={busy} run={run} onAsk={()=>ask()}/> :
-          <Conversation state={state} text={sent}/>}
+        {state && <div className={css.report} hidden={!report}>
+          <Report key={state.reportId + state.revision + state.status} state={{...state,title:titles?.get(state.sessionId) ?? state.title}} busy={busy} run={run} onAsk={()=>ask()}/>
+        </div>}
+        {!report && open && <Conversation state={state} text={sent}/>}
         {pendingCommand && <div role="status" className={css.note}>{pending[pendingCommand.action]}</div>}
         {failed && <div role="alert" className={css.note}>{failed.message}
           <button onClick={()=>void run(failed.command)}>重试</button>
@@ -232,6 +253,6 @@ export default function OperationsPanel({initial, history, onRemember, onLocatio
           </div>
         </div>}
       </aside>
-    </>}
+    )}
   </main>;
 }

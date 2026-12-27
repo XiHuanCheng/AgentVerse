@@ -6,6 +6,7 @@ import { useT } from "../../../../i18n/locale-context";
 import { configApi, type FileAssetRefDto, type JobDto } from "../../../../lib/config-api";
 import { triggerBlobDownload } from "../../artifact-actions";
 import { artifactExportClient } from "../../artifact-export-client";
+import { isReportArtifact } from "../../artifact-presentation";
 import { FILE_PREVIEW_MAX_BYTES, hasCapability, type DataArtifact } from "../../../../workbench/workspace-state";
 import { artifactDetailFromPreview } from "../../live-run-state";
 import { btnSecondaryClass } from "../../ui-tokens";
@@ -139,7 +140,9 @@ export function WorkspaceFilePreview({
             const title = tabTitle(tab);
             const active = tab.id === selectedId;
             const filename = tabFilename(tab);
-            const badge = htmlFilename.test(filename) ? "HTML" : markdownFilename.test(filename) ? "MD" : null;
+            const report = tab.kind === "artifact" && isReportArtifact(tab.artifact);
+            const badge = report || htmlFilename.test(filename) ? "HTML" : markdownFilename.test(filename) ? "MD" : null;
+            const displayTitle = report && markdownFilename.test(title) && tabs.length === 1 ? t("filePreview.report") : title;
             const closeLabel = t("filePreview.closeTab", { title });
             return (
               <div
@@ -163,7 +166,7 @@ export function WorkspaceFilePreview({
                   {badge ? (
                     <span aria-hidden="true" className="shrink-0 font-mono text-[9px] tracking-tight text-muted">{badge}</span>
                   ) : <FileGlyph />}
-                  <span className="truncate">{title}</span>
+                  <span className="truncate">{displayTitle}</span>
                 </button>
                 <button
                   type="button"
@@ -320,6 +323,7 @@ function FilePage({
   }
   return (
     <ExpandedArtifactView
+      key={artifact.fileId ?? artifact.version}
       artifact={artifact}
       sessionId={tab.sessionId}
       runId={tab.runId}

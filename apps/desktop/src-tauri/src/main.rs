@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod local_workspace;
 mod payload;
 mod runtime;
 #[cfg(windows)]
@@ -21,6 +22,7 @@ fn main() {
             let resources = app.path().resource_dir()?;
             let data_dir = app.path().app_local_data_dir()?;
             let dev = cfg!(debug_assertions) && !resources.join(payload::ARCHIVE).is_file();
+            let workspace = !dev && local_workspace::configured(&resources);
             let port = if dev {
                 dev_web_port()
             } else {
@@ -36,7 +38,9 @@ fn main() {
             };
             #[cfg(not(windows))]
             let close_to_tray = false;
-            let window = window_controls::create(app, port.as_ref().ok().copied(), close_to_tray)?;
+            let window = window_controls::create(
+                app, port.as_ref().ok().copied(), close_to_tray, workspace,
+            )?;
             if let Err(error) = fit_workbench_window(&window) {
                 eprintln!("Could not fit the AgentVerse window: {error}");
             }
@@ -47,7 +51,14 @@ fn main() {
                     port.and_then(dev_destination)
                 } else {
                     payload::prepare(&startup_services, &resources, &data_dir)
-                        .and_then(|runtime_dir| startup_services.start(&runtime_dir, &data_dir))
+                        .and_then(|base| {
+                            let runtime = if workspace {
+                                local_workspace::prepare(&startup_services, &resources, &base, &data_dir)?
+                            } else {
+                                base
+                            };
+                            startup_services.start(&runtime, &data_dir, workspace)
+                        })
                 };
                 if let Err(error) = destination.and_then(|url| navigate(&window, &url)) {
                     startup_services.stop();
@@ -121,12 +132,14 @@ fn fit_workbench_window(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 fn dev_web_port() -> Result<u16, String> {
-    match std::env::var("DATAFOUNDRY_DESKTOP_WEB_PORT") {
+    match std::env::var("AGENTVERSE_DESKTOP_WEB_PORT")
+        .or_else(|_| std::env::var("DATAFOUNDRY_DESKTOP_WEB_PORT"))
+    {
         Ok(value) => value
             .parse::<u16>()
             .ok()
             .filter(|port| *port > 0)
-            .ok_or_else(|| "DATAFOUNDRY_DESKTOP_WEB_PORT must be a valid port.".to_owned()),
+            .ok_or_else(|| "The desktop web port must be between 1 and 65535.".to_owned()),
         Err(_) => Ok(3000),
     }
 }

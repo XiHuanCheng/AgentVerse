@@ -857,3 +857,34 @@ export type ArtifactVersionDto = {
   downloadUrl?: string;
   createdAt: string;
 };
+
+export type LongTermMemoryKind =
+  | "shop_profile"
+  | "business_rule"
+  | "product_fact"
+  | "user_preference"
+  | "user_constraint"
+  | "dataset_fact"
+  | "analysis_finding"
+  | "decision"
+  | "session_state"
+  | (string & {});
+
+export type LongTermMemoryDto = {
+  id: string;
+  scope: "user" | "session" | "datasource";
+  kind: LongTermMemoryKind;
+  contentText: string;
+  confidence: number;
+  source?: string;
+  sessionId?: string;
+  datasourceId?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastAccessedAt?: string;
+};
+
+export type CreateLongTermMemoryInputDto = {
+  kind?: LongTermMemoryKind;
+  contentText: string;
+};

@@ -1,5 +1,5 @@
 import type { RunAgentInput } from "@ag-ui/client";
-import type { EvidenceKind, EvidenceRef, EvidenceSelection, ReasoningEffort } from "@datafoundry/contracts";
+import { MODEL_ROUTES, type ModelRoute, type EvidenceKind, type EvidenceRef, type EvidenceSelection, type ReasoningEffort } from "@datafoundry/contracts";
 import type { ConfigResourceKind, MetadataStore, SessionKind } from "@datafoundry/metadata";
 import type { SkillMode, SkillPolicyConfig } from "@datafoundry/skills";
 
@@ -18,6 +18,7 @@ export type RunConfigDefaults = {
 export type EffectiveRunConfig = {
   /** Absent on legacy DataLab runs so their replay fingerprints remain stable. */
   sessionKind?: SessionKind;
+  modelRoute?: ModelRoute;
   reasoningEffort?: ReasoningEffort;
   activeDatasourceId?: string;
   activeLlmProfileId?: string;
@@ -90,16 +91,29 @@ export const extractEffectiveRunConfig = (
   const runConfig = extractRunConfigRecord(input);
   const activeLlmProfileId = stringFromAliases(runConfig, ["activeLlmProfileId", "active_llm_profile_id"])
     ?? defaults?.activeLlmProfileId;
-  // General conversations share the model only. In particular, a client cannot
-  // re-enable an inherited datasource, tool, file or analysis protocol here.
+  // General conversations isolate DataLab's datasources, code workspace, files, skills,
+  // and MCP servers, while allowing opt-in access to workspace-enabled knowledge bases.
   if (sessionKind === "general") {
     const { reasoningEffort } = runConfig;
+    // The original Standard selection is always free GLM, even for a stale client.
+    const requested = runConfig.standardMode === true ? "standard" : runConfig.modelRoute;
+    const modelRoute = MODEL_ROUTES.find(route => route === requested);
+    if (requested !== undefined && !modelRoute) throw new Error("PROVIDER_CONFIG_MISSING:Unknown model route");
+    const workspaceKbIds = defaults?.enabledKnowledgeIds ?? [];
+    const requestedKbIds = stringArrayOptionFromAliases(
+      runConfig,
+      ["enabledKnowledgeIds", "enabled_knowledge_ids"]
+    );
+    const enabledKnowledgeIds = requestedKbIds === undefined
+      ? workspaceKbIds
+      : workspaceKbIds.filter((id) => requestedKbIds.includes(id));
     return {
       sessionKind,
+      ...(modelRoute ? { modelRoute } : {}),
       ...(reasoningEffort === "off" || reasoningEffort === "high" || reasoningEffort === "max"
         ? { reasoningEffort } : {}),
       ...(activeLlmProfileId ? { activeLlmProfileId } : {}),
-      enabledDatasourceIds: [], enabledKnowledgeIds: [], enabledMcpServerIds: [],
+      enabledDatasourceIds: [], enabledKnowledgeIds, enabledMcpServerIds: [],
       enabledSkillIds: [], skillMode: "none", skillIds: [], skillTags: [], skillPolicy: extractSkillPolicy({}),
       evidenceRefs: [], fileIds: [],
       protocol: { protocolId: "general-task", protocolVersion: "1" }
@@ -233,7 +247,7 @@ const loadWorkspaceRunDefaults = async (
     ...(activeLlmProfileId ? { activeLlmProfileId } : {}),
     ...(skillIds[0] ? { activeSkillId: skillIds[0] } : {}),
     enabledDatasourceIds: datasourceIds,
-    enabledKnowledgeIds: general ? [] : (await enabled("knowledge-base")).map((item) => item.id),
+    enabledKnowledgeIds: (await enabled("knowledge-base")).map((item) => item.id),
     enabledMcpServerIds: general ? [] : (await enabled("mcp-server")).map((item) => item.id),
     enabledSkillIds: skillIds
   };

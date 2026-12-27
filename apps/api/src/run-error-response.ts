@@ -1,4 +1,5 @@
 import { EventType, type BaseEvent } from "@ag-ui/client";
+import { BAILIAN_BILLING_MESSAGE, isBailianArrearage } from "./model-profile-test.js";
 
 export const MODEL_SERVICE_UNAVAILABLE = "MODEL_SERVICE_UNAVAILABLE";
 
@@ -11,6 +12,7 @@ export function publicRunErrorMessage(message: string): string {
 
 /** Log a provider failure with its correlation ID and expose a stable code to clients. */
 export function reportRunError(error: unknown, runId: string): string {
+  if (isBailianArrearage(error)) return BAILIAN_BILLING_MESSAGE;
   const message = error instanceof Error ? error.message : String(error);
   const statusCode = error instanceof Error && "statusCode" in error && typeof error.statusCode === "number"
     ? error.statusCode : undefined;
@@ -18,7 +20,7 @@ export function reportRunError(error: unknown, runId: string): string {
     && statusCode !== undefined && statusCode >= 500 && statusCode < 600;
   const publicMessage = providerFailure ? MODEL_SERVICE_UNAVAILABLE : publicRunErrorMessage(message);
   if (publicMessage === MODEL_SERVICE_UNAVAILABLE && message !== MODEL_SERVICE_UNAVAILABLE) {
-    console.warn("[data-foundry] model service unavailable", {
+    console.warn("[AgentVerse] model service unavailable", {
       runId,
       statusCode,
       requestId: providerRequestId.exec(message)?.[1]

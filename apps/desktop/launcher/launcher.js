@@ -7,6 +7,11 @@ if (useChinese) {
   document.documentElement.lang = "zh-CN";
   statusLine.textContent = "正在启动工作台…";
 }
+if (window.agentVerseCheckWorkspace) {
+  statusLine.textContent = useChinese
+    ? "正在检查本地更新。如有改动，工作台将自动编译，请稍候…"
+    : "Checking for local changes. The workbench will rebuild if needed…";
+}
 
 function setButtonLabel(button, text) {
   button.title = text;

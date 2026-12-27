@@ -36,11 +36,15 @@ export type LiveRunStatus = "idle" | "running" | "suspended" | "completed" | "fa
 export type LiveToolCallRecord = {
   id: string;
   name: string;
+  /** Links the action to its public progress message before chat hydration. */
+  parentMessageId?: string;
   status: "running" | "success" | "failed";
   /** Linked ACTIVITY STEP step_id when correlated with a backend tool wrapper. */
   stepId?: string;
   /** Raw payload from AG-UI TOOL_CALL_RESULT when CopilotKit thread lacks tool message. */
   result?: string;
+  /** AG-UI may stream SQL or command arguments before the message is hydrated. */
+  argumentText?: string;
   startedAtMs?: number;
   finishedAtMs?: number;
 };
@@ -759,10 +763,18 @@ function reduceToolEvent(state: LiveRun, event: AgUiLikeEvent): LiveRun {
   let nextState = state;
   const resultPayload =
     stringValue(event.result) ?? stringValue(event.content) ?? "";
+  const explicitArgs = recordValue(event.args) ?? recordValue(event.parameters);
+  const collectArgs = effectiveToolName === "run_sql_readonly" || effectiveToolName === "run_data_command";
+  const fragment = eventType === "TOOL_CALL_ARGS" && typeof event.delta === "string" ? event.delta : "";
+  const argumentText = collectArgs
+    ? (explicitArgs ? JSON.stringify(explicitArgs) : ((existing?.argumentText ?? "") + fragment).slice(0, 128_000))
+    : "";
   if (eventType === "TOOL_CALL_START") {
     nextState = upsertToolCallRecord(nextState, {
       id,
       name: effectiveToolName,
+      ...(stringValue(event.parentMessageId) ? { parentMessageId: stringValue(event.parentMessageId) } : {}),
+      ...(argumentText ? { argumentText } : {}),
       status:
         existing?.status === "success" || existing?.status === "failed"
           ? existing.status
@@ -774,6 +786,10 @@ function reduceToolEvent(state: LiveRun, event: AgUiLikeEvent): LiveRun {
     // not keep a duplicate event-only card (especially after a later RUN_STARTED).
     nextState = absorbOrphanActivityForToolCall(nextState, id, effectiveToolName);
     existingEvent = nextState.events.find((item) => item.id === id);
+  } else if (eventType === "TOOL_CALL_ARGS" && argumentText) {
+    nextState = upsertToolCallRecord(nextState, {
+      id, name: effectiveToolName, status: existing?.status ?? "running", argumentText,
+    });
   } else if (eventType === "TOOL_CALL_END") {
     const resolvedStatus =
       existing?.status === "failed"
@@ -809,7 +825,7 @@ function reduceToolEvent(state: LiveRun, event: AgUiLikeEvent): LiveRun {
     dataStepKindForTool(effectiveToolName) !== "other"
       ? dataStepKindForTool(effectiveToolName)
       : existingEvent?.kind ?? dataStepKindForTool(effectiveToolName);
-  const args = recordValue(event.args) ?? recordValue(event.parameters);
+  const args = explicitArgs ?? parseToolResultRecord(argumentText);
   const result = resultPayload;
   const sql =
     stringValue(args?.sql) ??
@@ -1701,6 +1717,7 @@ function parseArtifactFromCustom(value: Record<string, unknown>): DataArtifact {
     type,
     summary: summary ?? "Output returned by the backend through an AG-UI artifact event.",
     version: versionLabel,
+    ...(stringValue(value.run_id) ? { runId: stringValue(value.run_id) } : {}),
     ...(fileId ? { fileId } : {}),
     ...(downloadUrl ? { downloadUrl } : {}),
     ...(sourcePath ? { sourcePath } : {}),

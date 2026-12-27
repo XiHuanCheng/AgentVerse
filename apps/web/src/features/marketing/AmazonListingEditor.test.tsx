@@ -37,7 +37,7 @@ let back: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(() => {
   generate.mockReset().mockImplementation(async input => ({
-    mode: input.mode, model: "gpt-test",
+    mode: input.mode, model: "glm-4.7-flash",
     listing: {
       title: (input.site === "JP" ? "玄関マット " : "Entry mat ") + input.product.spec,
       bullets: ["First", "Second", "Third", "Fourth", "Fifth"], description: "Entryway", images: "Photo", video: "Clip",
@@ -95,14 +95,15 @@ it("sends only relevant, bounded evidence per style and local product facts", ()
 });
 
 it("exposes generation failures without substituting a template and retries only on request", async () => {
-  generate.mockRejectedValueOnce(new Error("GPT 未配置"));
+  generate.mockRejectedValueOnce(new Error("智谱未配置"));
   await render();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("GPT 未配置");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("智谱未配置");
   expect(host.querySelector("textarea")).toBeNull();
   expect(generate).toHaveBeenCalledTimes(1);
   await act(async () => button("重新生成").click());
   expect(generate).toHaveBeenCalledTimes(2);
-  expect(host.textContent).toContain("gpt-test");
+  expect(generate.mock.calls.map(([input]) => input.mode)).toEqual(["standard", "standard"]);
+  expect(host.textContent).toContain("标准 · glm-4.7-flash");
   expect(host.textContent).toContain("Check height");
 });
 
@@ -110,6 +111,7 @@ it("cancels a pending request on a SKU change without submitting a stale draft",
   generate.mockImplementationOnce(() => new Promise(() => {}));
   await render();
   expect(host.querySelector("progress")).toBeTruthy();
+  expect(host.querySelector("h3")?.textContent).toContain("智谱免费版");
   expect(host.querySelector("textarea")).toBeNull();
   await render(large);
   expect(generate.mock.calls[0][1].aborted).toBe(true);

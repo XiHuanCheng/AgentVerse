@@ -186,6 +186,13 @@ export function progress(job: Job, now: number): Pick<Task, "progress" | "status
   return { status, progress: status === "failed" || status === "queued" ? 0 : Math.min(100, Math.floor(100 * elapsed / job.duration)) };
 }
 
+// Only these approved assets have their own edits. Other videos and clips can share a product.
+const finishedVideos = new Map([
+  ["asset-d65b5081-e1ae-43a4-b1be-110e4828be7c", "rug"],
+  ["asset-RH-1259", "jute"],
+  ["asset-RH-1257", "throw"],
+]);
+
 export function present(state: Demo, t: Translate) {
   const products = catalog(t);
   const samples = gallery(products, t);
@@ -194,6 +201,12 @@ export function present(state: Demo, t: Translate) {
     const product = products.find(p => p.id === job.draft.productId)!;
     const id = "asset-" + job.id;
     const result = assetFor(product, job.draft, aliases.get(id) ?? id, t);
+    if (job.outcome === "done" && result.kind === "video" && finishedVideos.get(result.id) === product.id) {
+      const path = "/marketing/stories/" + product.id;
+      result.url = path + ".mp4";
+      result.poster = path + ".webp";
+      result.renderedSeconds = 20;
+    }
     result.feedbackId = result.id + "@" + job.retries;
     return { ...job, title: result.title, result };
   });

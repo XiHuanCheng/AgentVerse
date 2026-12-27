@@ -1,3 +1,4 @@
+import { MODEL_ROUTES } from "@datafoundry/contracts";
 import { z } from "zod";
 
 export class AmazonListingError extends Error {
@@ -7,7 +8,7 @@ export class AmazonListingError extends Error {
 const line = (max: number) => z.string().trim().min(1).max(max);
 const excerpts = z.array(line(240)).max(4);
 const request = z.object({
-  mode: z.enum(["fast", "standard"]),
+  mode: z.enum(MODEL_ROUTES),
   site: z.enum(["JP", "US"]),
   operator: z.enum(["zh", "en"]),
   product: z.object({

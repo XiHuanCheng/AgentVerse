@@ -78,7 +78,7 @@ export async function transfer(payload) {
     }).catch(() => []);
     if (frame?.result && frame.documentId) receivers.push({ tabId: id, documentIds: [frame.documentId] });
   }
-  if (!receivers.length) throw new Error("请在本机浏览器打开 DataFoundry 的亚马逊选品页再试，也可下载 JSON。");
+  if (!receivers.length) throw new Error("请在本机浏览器打开 AgentVerse 的亚马逊选品页再试，也可下载 JSON。");
   if (receivers.length > 1) throw new Error("检测到多个选品页，请只保留一个再发送。");
   const [frame] = await chrome.scripting.executeScript({
     target: receivers[0], func: send, args: [payload]

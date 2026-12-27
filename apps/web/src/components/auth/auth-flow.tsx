@@ -17,7 +17,7 @@ const AUTH_MODE_META: Record<AuthMode, { title: string; subtitle: string; submit
 };
 
 export const AUTH_BUTTON_CLASS =
-  "flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-3 text-sm font-semibold text-white transition-colors hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-50";
+  "flex h-10 w-full items-center justify-center gap-2 rounded-[11px] bg-[#df5017] px-4 text-sm font-semibold text-white shadow-[0_2px_10px_rgba(223,80,23,0.22)] transition-all hover:bg-[#c8430d] hover:shadow-[0_4px_14px_rgba(200,67,13,0.26)] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#df5017]/35 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none";
 
 /**
  * Self-contained password auth journey. `login` and `register` are distinct
@@ -161,7 +161,7 @@ export function AuthFlow({
                     <button
                       type="button"
                       onClick={() => goToSubMode("forgot")}
-                      className="text-xs font-medium text-muted transition-colors hover:text-foreground"
+                      className="text-xs font-medium text-[#8a8079] transition-colors hover:text-[#a83709]"
                     >
                       Forgot password?
                     </button>
@@ -172,14 +172,14 @@ export function AuthFlow({
         ) : null}
 
         {message ? (
-          <p role="status" className="rounded-md bg-surface-subtle px-3 py-2 text-xs leading-relaxed text-muted">
+          <p role="status" className="rounded-[10px] border border-[#f2d8c5] bg-[#fff5ed] px-3 py-2 text-xs leading-relaxed text-[#8a3b14]">
             {message}
           </p>
         ) : null}
         {shownError ? (
           <p
             role="alert"
-            className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-700"
+            className="flex items-start gap-2 rounded-[10px] border border-[#f0d0cb] bg-[#fdf3f2] px-3 py-2 text-xs leading-relaxed text-[#a63a28]"
           >
             <ErrorDotIcon />
             <span>{shownError}</span>
@@ -223,14 +223,14 @@ function AuthModeSwitch({
     <button
       type="button"
       onClick={onClick}
-      className="font-medium text-foreground underline-offset-2 transition-colors hover:text-primary-light hover:underline"
+      className="font-semibold text-[#a83709] underline-offset-2 transition-colors hover:text-[#df5017] hover:underline"
     >
       {label}
     </button>
   );
 
   return (
-    <div className="mt-5 border-t border-border pt-4 text-center text-xs text-muted">
+    <div className="mt-5 border-t border-[#ede7e1] pt-4 text-center text-xs text-[#79736f]">
       {mode === "login" ? (
         registrationEnabled ? (
           <p>New to AgentVerse? {link("Create an account", onGoRegister)}</p>
@@ -270,7 +270,7 @@ function AuthField({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between">
-        <label htmlFor={id} className="text-xs font-medium text-foreground">
+        <label htmlFor={id} className="text-xs font-medium text-[#403e3c]">
           {label}
         </label>
         {action}
@@ -282,9 +282,9 @@ function AuthField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         autoComplete={autoComplete}
-        className="h-10 w-full rounded-md border border-border bg-surface px-3 text-sm text-foreground outline-none transition-colors placeholder:text-muted-light hover:border-muted-light focus:border-primary focus:ring-2 focus:ring-primary/10"
+        className="h-10 w-full rounded-[11px] border border-[#e4dbd4] bg-[#fffdfb] px-3.5 text-sm text-[#282421] caret-[#df5017] outline-none transition-all placeholder:text-[#a0968f] hover:border-[#d5c6ba] focus:border-[#e68b5b] focus:bg-white focus:ring-[3px] focus:ring-[#df5017]/12"
       />
-      {hint ? <p className="text-[11px] leading-relaxed text-muted-light">{hint}</p> : null}
+      {hint ? <p className="text-[11px] leading-relaxed text-[#8a8079]">{hint}</p> : null}
     </div>
   );
 }
@@ -299,19 +299,27 @@ export function PasswordAuthShell({
   subtitle?: string;
 }) {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-surface-subtle p-6 text-foreground">
+    <main
+      className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#fcfaf8] p-6 text-[#282421]"
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse 65% 50% at 50% 18%, #ffefe2 0%, #fff8f3 46%, rgba(252,250,248,0) 78%), radial-gradient(ellipse 40% 35% at 82% 85%, rgba(255,236,222,0.45) 0%, rgba(252,250,248,0) 70%)",
+      }}
+    >
       <div className="fixed inset-x-0 top-0 z-50">
         <LocaleProvider><WindowBar /></LocaleProvider>
       </div>
-      <section className="auth-card-in w-full max-w-sm">
-        <div className="mb-6 flex items-center gap-2.5">
-          <img src="/agentverse.svg" alt="" width={34} height={34}/>
-          <span className="text-sm font-semibold text-foreground">AgentVerse</span>
+      <section className="auth-card-in relative z-10 w-full max-w-[400px] pt-6">
+        <div className="mb-6 flex flex-col items-center gap-2.5 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white shadow-[0_6px_22px_rgba(223,80,23,0.14),0_1px_4px_rgba(86,46,18,0.06)] ring-1 ring-[#f2e4da]">
+            <img src="/agentverse.svg" alt="" width={34} height={34} className="rounded-lg" />
+          </div>
+          <span className="text-[21px] font-bold tracking-[-0.03em] text-[#282421]">AgentVerse</span>
         </div>
-        <div className="rounded-xl border border-border bg-surface p-6 shadow-[var(--shadow-card)]">
-          <div className="mb-5">
-            <h1 className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
-            {subtitle ? <p className="mt-1 text-sm text-muted">{subtitle}</p> : null}
+        <div className="rounded-[22px] border border-[#e9dfd8] bg-white/95 p-7 shadow-[0_14px_42px_rgba(86,46,18,0.08),0_2px_8px_rgba(86,46,18,0.04)] backdrop-blur-sm">
+          <div className="mb-6 text-center">
+            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#282421]">{title}</h1>
+            {subtitle ? <p className="mt-1.5 text-[13px] text-[#79736f]">{subtitle}</p> : null}
           </div>
           {children}
         </div>

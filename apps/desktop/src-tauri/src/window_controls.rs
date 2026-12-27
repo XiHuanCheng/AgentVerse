@@ -24,6 +24,7 @@ pub fn create(
     app: &App,
     port: Option<u16>,
     close_to_tray: bool,
+    workspace: bool,
 ) -> Result<WebviewWindow, Box<dyn std::error::Error>> {
     let config = app
         .config()
@@ -50,8 +51,13 @@ pub fn create(
     let script = include_str!("window-controls.js")
         .replace("__CLOSE_TO_TRAY__", &close_to_tray.to_string())
         .replace("__WORKBENCH_ORIGIN__", &serde_json::to_string(&origin)?);
-    let window = WebviewWindowBuilder::from_config(app, config)?
-        .initialization_script(script)
+    let mut builder = WebviewWindowBuilder::from_config(app, config)?.initialization_script(script);
+    if workspace {
+        builder = builder.initialization_script(
+            "if (location.origin === 'http://tauri.localhost') window.agentVerseCheckWorkspace = true;",
+        );
+    }
+    let window = builder
         .on_navigation(move |url| allow_navigation(url, origin.as_deref()))
         .build()?;
     if close_to_tray {

@@ -125,7 +125,7 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
       expect(prompt).toContain("cannot open local paths");
       expect(call.tools ?? []).toEqual([]);
     }
-    expect(recall).not.toHaveBeenCalled();
+    expect(recall).toHaveBeenCalled();
     expect(store).not.toHaveBeenCalled();
     expect((await metadataStore.sessionIntents.resolveForSession({ user_id: userId, session_id: thread })).protocol_id).toBe("general-task");
     const existing = { user_id: userId, run_id: "turn2" };
@@ -207,6 +207,17 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
       const events = await ask(id, images, settings);
       expect(events.find((e) => e.type === "RUN_ERROR")?.message).toContain(error);
     }
+    // An unavailable tier must never issue a request to a repurposed profile or a paid fallback.
+    for (const [id, profile, options] of [
+      ["changed-profile", custom, { standardMode: true }],
+      ["paid-fallback", flash, { modelRoute: "standard" }],
+      ["advanced-profile", custom, { modelRoute: "advanced" }],
+      ["qwen-profile", custom, { modelRoute: "standard-qwen" }],
+      ["wrong-default-host", { activeLlmProfileId: "server-default" }, { modelRoute: "fast" }]
+    ]) {
+      const events = await run(thread, id, "test", { activeLlmProfileId: profile.activeLlmProfileId, ...options });
+      expect(events.some((event) => event.type === "RUN_ERROR")).toBe(true);
+    }
     expect(modelCalls).toHaveLength(6);
     expect(JSON.stringify(auxiliaryCalls)).not.toContain(png.data);
     expect(auxiliaryCalls.every((body) => body.reasoning_effort === undefined)).toBe(true);
@@ -247,6 +258,81 @@ it("keeps home chat, its history and its model isolated from DataLab across runs
       expect(await metadataStore.conversationMessages.listRecent({ ...scope, limit: 1 })).toEqual([]);
       expect(await metadataStore.sessions.get(scope)).toEqual(before);
     }
+
+    // Verify home business memory REST management, Chinese 2-gram + pinned profile recall,
+    // automatic cross-border memory extraction, and opt-in knowledge base tool exposure.
+    const badMemory = await client.fetch("/api/v1/memories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "business_rule", contentText: "我的 api_key 是 sk-123456" })
+    });
+    expect(badMemory.status).toBe(400);
+
+    const createdRuleRes = await client.fetch("/api/v1/memories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "business_rule",
+        contentText: "五点描述严禁虚构环保认证，日语回复统一使用敬语。"
+      })
+    });
+    expect(createdRuleRes.status).toBe(201);
+    const createdRule = (await createdRuleRes.json()).data.memory;
+    expect(createdRule).toMatchObject({ kind: "business_rule", source: "manual", confidence: 1 });
+
+    await metadataStore.longTermMemories.upsert({
+      id: "ltm:product-restock",
+      user_id: userId,
+      scope: "user",
+      kind: "product_fact",
+      content_text: "主力硅藻泥地垫海外仓补货周期为25天，关注退款率。",
+      confidence: 0.85,
+      source: "test"
+    });
+
+    await metadataStore.configResources.upsert({
+      user_id: userId,
+      workspace_id: workspaceId,
+      id: "kb-shop-sop",
+      kind: "knowledge-base",
+      name: "店铺售后SOP知识库",
+      status: "ready",
+      default_enabled: true,
+      payload: { description: "退换货与尺码规范" }
+    });
+
+    const bizEvents = await run("av-general-biz", "biz-turn1", "我们主营亚马逊日本站家居类目，看看上个月退款率和海外仓补货建议", {
+      sessionKind: "general",
+      activeLlmProfileId: "server-default",
+      enabledKnowledgeIds: ["kb-shop-sop"]
+    });
+    expect(bizEvents.filter(e => e.type === "RUN_ERROR")).toEqual([]);
+    expect(bizEvents.some(e => e.type === "CUSTOM" && e.name === "memory.long-term.extracted")).toBe(true);
+    const bizCall = modelCalls.at(-1);
+    const bizSerialized = JSON.stringify(bizCall.messages);
+    // Pinned manual business_rule is recalled even without lexical overlap; Chinese 2-grams recall product_fact.
+    expect(bizSerialized).toContain("严禁虚构环保认证");
+    expect(bizSerialized).toContain("硅藻泥地垫海外仓补货周期为25天");
+    expect((bizCall.tools ?? []).map(t => t.function?.name)).toEqual(["retrieve_knowledge"]);
+    expect(instructions(bizCall)).toContain("kb-shop-sop");
+
+    // Image turn on home chat suppresses tools so provider vision transport remains valid.
+    const imgWithKb = await run("av-general-biz", "biz-turn2", [question, png], {
+      sessionKind: "general",
+      activeLlmProfileId: "server-default",
+      enabledKnowledgeIds: ["kb-shop-sop"]
+    });
+    expect(imgWithKb.filter(e => e.type === "RUN_ERROR")).toEqual([]);
+    expect(modelCalls.at(-1).tools ?? []).toEqual([]);
+
+    const listedMemories = await (await client.fetch("/api/v1/memories")).json();
+    expect(listedMemories.data.memories.some(m => m.id === createdRule.id)).toBe(true);
+    expect(listedMemories.data.memories.some(m => m.kind === "shop_profile" && m.contentText.includes("亚马逊日本站"))).toBe(true);
+
+    const delMemory = await client.fetch("/api/v1/memories/" + encodeURIComponent(createdRule.id), { method: "DELETE" });
+    expect(delMemory.status).toBe(200);
+    const afterDelete = await (await client.fetch("/api/v1/memories")).json();
+    expect(afterDelete.data.memories.some(m => m.id === createdRule.id)).toBe(false);
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();

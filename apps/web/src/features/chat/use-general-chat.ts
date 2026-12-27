@@ -2,10 +2,44 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { configApi } from "../../lib/config-api/client";
 import { useDataTaskIdentity } from "../../workbench/identity";
 import { createClientId, deriveSnippetTitle, serverSessionDtoToChatSession, type ChatSession, type WorkspaceConfigItem } from "../../workbench/workspace-state";
-import { newGeneralId, restoreLines, runGeneral, type ChatLine, type GeneralOptions, type GeneralImage } from "./general-chat";
+import type { ConversationToolCallDto } from "../../lib/config-api/types";
+import { newGeneralId, restoreLines, runGeneral, type ChatLine, type ChatToolActivity, type GeneralOptions, type GeneralImage } from "./general-chat";
 
-type Thread = { image?: GeneralImage; retryImage?: GeneralImage; lines: ChatLine[]; draft: string; runId?: string; error?: string; retry?: string; loading?: boolean; loaded?: boolean; readFailed?: boolean; limited?: boolean };
+type Thread = {
+  image?: GeneralImage;
+  retryImage?: GeneralImage;
+  lines: ChatLine[];
+  draft: string;
+  runId?: string;
+  error?: string;
+  retry?: string;
+  loading?: boolean;
+  loaded?: boolean;
+  readFailed?: boolean;
+  limited?: boolean;
+  activities?: ChatToolActivity[];
+  extractedMemoryCount?: number;
+};
 const empty: Thread = { lines: [], draft: "" };
+
+function restoreToolActivities(toolCalls: ConversationToolCallDto[], latestRunId?: string): ChatToolActivity[] {
+  if (!latestRunId || !toolCalls.length) return [];
+  return toolCalls
+    .filter(call => call.runId === latestRunId)
+    .map(call => {
+      const args = typeof call.args === "object" && call.args !== null ? call.args as Record<string, unknown> : undefined;
+      const res = typeof call.result === "object" && call.result !== null ? call.result as Record<string, unknown> : undefined;
+      const chunkCount = Array.isArray(res?.chunks) ? res.chunks.length : (typeof res?.chunk_count === "number" ? res.chunk_count : undefined);
+      return {
+        toolCallId: call.toolCallId,
+        toolName: call.toolName ?? call.name ?? "retrieve_knowledge",
+        status: call.status === "failed" ? "failed" : (call.status === "pending" ? "running" : "completed"),
+        ...(typeof args?.query === "string" ? { query: args.query } : {}),
+        ...(typeof args?.collection_id === "string" ? { collectionId: args.collection_id } : {}),
+        ...(chunkCount !== undefined ? { chunkCount } : {}),
+      };
+    });
+}
 
 export function useGeneralChat(en: boolean) {
   const { scopeKey, authHeaders } = useDataTaskIdentity();
@@ -82,8 +116,18 @@ export function useGeneralChat(en: boolean) {
       });
       update(key, t => {
         const names = new Map(t.lines.map(line => [line.id, line.model]));
-        return { ...t, lines: lines.map(line => ({ ...line, model: names.get(line.id) })),
-          runId: convo.activeRun?.activeRunId, loaded: true, loading: false, readFailed: false, limited: convo.messages.length >= 200 };
+        const latestRunId = convo.messages.at(-1)?.runId;
+        const restoredActivities = restoreToolActivities(convo.toolCalls ?? [], latestRunId);
+        return {
+          ...t,
+          lines: lines.map(line => ({ ...line, model: names.get(line.id) })),
+          activities: restoredActivities.length > 0 ? restoredActivities : t.activities,
+          runId: convo.activeRun?.activeRunId,
+          loaded: true,
+          loading: false,
+          readFailed: false,
+          limited: convo.messages.length >= 200,
+        };
       });
     } catch {
       if (restores.current.get(key) !== token) return;
@@ -117,17 +161,27 @@ export function useGeneralChat(en: boolean) {
     pending.current.set(id, controller);
     const runId = createClientId();
     const content = options.image ? (en ? "[Image] " : "[图片] ") + text : text;
-    const user: ChatLine = { id: createClientId(), time: new Date().toISOString(), content, role: "user" };
+    const now = Date.now();
+    const user: ChatLine = { id: createClientId(), time: new Date(now).toISOString(), content, role: "user" };
     update(id, t => {
       const retrying = t.retry === text;
       const lastUser = retrying ? t.lines.map(line => line.role).lastIndexOf("user") : -1;
       const lines = lastUser < 0 ? t.lines : t.lines.slice(0, lastUser);
-      return { lines: [...lines, user], runId, limited: t.limited, image: retrying ? t.image : undefined, draft: retrying ? t.draft : "", loaded: true };
+      return {
+        lines: [...lines, user],
+        runId,
+        limited: t.limited,
+        image: retrying ? t.image : undefined,
+        draft: retrying ? t.draft : "",
+        loaded: true,
+        activities: [],
+        extractedMemoryCount: undefined,
+      };
     });
-    setSessions(current => [
-      current.find(s => s.id === id) ?? { id, threadId: id, title: deriveSnippetTitle(text), createdAt: Date.now() },
-      ...current.filter(s => s.id !== id),
-    ]);
+    setSessions(current => {
+      const session = current.find(s => s.id === id) ?? { id, threadId: id, title: deriveSnippetTitle(text), createdAt: now };
+      return [{ ...session, lastMessageAt: now }, ...current.filter(s => s.id !== id)];
+    });
     let completed = false;
     try {
       await runGeneral({ threadId: id, runId, user, options, modelId: model.id, auth: authHeaders, signal: controller.signal,
@@ -139,6 +193,17 @@ export function useGeneralChat(en: boolean) {
             const lines = last?.id === lineId ? [...t.lines.slice(0, -1), { ...next, content: last.content + delta }] : [...t.lines, next];
             return { ...t, lines };
           });
+        },
+        onToolActivity(activity) {
+          update(id, t => {
+            const prev = t.activities ?? [];
+            const idx = prev.findIndex(item => item.toolCallId === activity.toolCallId);
+            const activities = idx >= 0 ? [...prev.slice(0, idx), activity, ...prev.slice(idx + 1)] : [...prev, activity];
+            return { ...t, activities };
+          });
+        },
+        onMemoryExtracted(count) {
+          update(id, t => ({ ...t, extractedMemoryCount: (t.extractedMemoryCount ?? 0) + count }));
         },
       });
       completed = true;

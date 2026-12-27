@@ -46,7 +46,7 @@ function GenerateDraft(props: Props) {
   useEffect(() => {
     const request = new AbortController();
     let active = true;
-    const timer = setTimeout(() => request.abort(), mode === "standard" ? 185_000 : 125_000);
+    const timer = setTimeout(() => request.abort(), mode === "fast" ? 125_000 : 185_000);
     // Defer past React's development-only effect cleanup to avoid duplicate paid requests.
     queueMicrotask(async () => {
       if (!active) return;
@@ -63,7 +63,12 @@ function GenerateDraft(props: Props) {
   }, [input, attempt, mode]);
 
   if (result) return <ListingForm {...props} result={result} scope={scope} />;
-  const provider = mode === "fast" ? "DeepSeek" : "GPT";
+  const provider = {
+    advanced: t("豆包 Seed 2.1 Lite", "Doubao Seed 2.1 Lite"),
+    standard: t("智谱免费版", "GLM Free"),
+    "standard-qwen": t("百炼千问", "Qwen"),
+    fast: "DeepSeek"
+  }[mode];
   return <section className={css.editor}>
     <div className={css.pending} aria-busy={!error}>
       <h3><FileText size={18} />{pick.product.name} · {sku.spec} · {provider}</h3>
@@ -86,6 +91,8 @@ function ListingForm({ pick, sku, site, samples, t, onBack, onConfirm, result, s
   const jp = site === "JP";
   const language = jp ? "ja" : "en";
   const siteLabel = jp ? t("亚马逊日本站", "Amazon Japan") : t("亚马逊美国站", "Amazon US");
+  const tier = result.mode === "advanced" ? t("高级", "Advanced")
+    : result.mode === "fast" ? t("快速", "Fast") : t("标准", "Standard");
   const money = (amount: number) => amazonMoney(site, amount);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const valid = [draft.title, ...draft.bullets, draft.description, draft.images, draft.video].every(value => value.trim());
@@ -115,7 +122,7 @@ function ListingForm({ pick, sku, site, samples, t, onBack, onConfirm, result, s
           onClick={() => changed ? setLeaving(true) : onBack()}><ArrowLeft size={17} /></button>
         <h2>{t("Amazon Listing 上架方案", "Amazon listing plan")}</h2>
         <span className={css.badge}>{jp ? t("日文", "Japanese") : t("英文", "English")}</span>
-        <span className={css.model}>{result.mode === "fast" ? t("快速", "Fast") : t("标准", "Standard")} · {result.model}</span>
+        <span className={css.model}>{tier} · {result.model}</span>
       </div>
       {leaving ? <div className={css.actions}>
         <button type="button" className={css.secondary} onClick={() => setLeaving(false)}>{t("继续编辑", "Keep editing")}</button>

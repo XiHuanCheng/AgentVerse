@@ -38,6 +38,8 @@ import {
   type FileAssetRefSource,
   type InteractionRecord,
   type JobRecord,
+  type LongTermMemoryRecord,
+  type LongTermMemoryScope,
   type MetadataStore,
   type QueryHistoryRecord,
   type RunRecord,
@@ -53,6 +55,7 @@ import { basename, join, resolve, sep } from "node:path";
 import writeXlsxFile, { type SheetData } from "write-excel-file/node";
 
 import { newSessionKind, resolveEffectiveRunConfig } from "./run-input.js";
+import { containsSensitiveMemoryText } from "./long-term-memory.js";
 import { publicRunErrorMessage } from "./run-error-response.js";
 import {
   llmEnvFingerprint,
@@ -309,6 +312,9 @@ const routeConfigRequest = async (
   }
   if (root === "files") {
     return handleFileRequest(request, segments.slice(1), context);
+  }
+  if (root === "memories") {
+    return handleMemoriesRequest(request, segments.slice(1), context);
   }
   if (root === "skills" && segments[1] === "select" && request.method === "POST") {
     return handleSkillSelectionPreview(request, context);
@@ -3392,12 +3398,59 @@ const parseJsonValue = (value: string): unknown => {
   }
 };
 
-const toolCallPairDtos = (
+// AG-UI journals input as one or more TOOL_CALL_ARGS.delta fragments. Only
+// recover details needed by the activity list, never file bodies, diffs,
+// arbitrary shell/MCP arguments, or provider credentials.
+const activityToolArgs = (name: string | undefined, text: string | undefined, completed: boolean) => {
+  if (!text || !name) return;
+  const input = tryParseRecord(text);
+  if (!input) return;
+  const displayText = (value: unknown, max = 512) => {
+    const s = stringValue(value);
+    if (!s || s.length > max) return;
+    if (/[\0\u001b]|api[_-]?key|authorization|password|secret|token|credential|bearer\s+|sk-[a-z0-9]{12}|:\/\/|-----BEGIN /iu.test(s)) return;
+    return s;
+  };
+  if (name === "run_sql_readonly") {
+    const sql = displayText(input.sql, 32_768);
+    return sql ? { sql } : undefined;
+  }
+  if (name === "run_data_command") {
+    const command = stringValue(input.command);
+    return command && command.length <= 128
+      && /^(?:compare(?:[ \t]+\d{1,12}){4}|change(?:[ \t]+[+-]?\d{1,12}(?:\.\d{1,6})?){2})$/u.test(command)
+      ? { command } : undefined;
+  }
+  if (name === "inspect_schema" && Array.isArray(input.table_names)) {
+    const table_names = input.table_names.slice(0, 100).map(item => displayText(item)).filter(Boolean);
+    return table_names.length ? { table_names } : undefined;
+  }
+  if (name === "preview_table") {
+    const table = displayText(input.table ?? input.table_name);
+    return table ? { table } : undefined;
+  }
+  if (["read_file", "edit_file", "write_file", "file_stat", "list_files", "mkdir",
+    "read_workspace_file", "promote_workspace_file"].includes(name)) {
+    const path = displayText(input.path ?? input.file_path ?? input.filePath);
+    if (!path || /^(?:[a-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)|[\r\n]/iu.test(path)) return;
+    if (!completed || name !== "write_file" || typeof input.content !== "string") return { path };
+    // The resulting length is known. The old contents and real diff are not.
+    const lines = input.content.match(/\r\n?|\n/gu)?.length ?? 0;
+    return {
+      path,
+      ...(typeof input.overwrite === "boolean" ? { overwrite: input.overwrite } : {}),
+      writtenLineCount: lines + (input.content && !/[\n\r]$/u.test(input.content) ? 1 : 0)
+    };
+  }
+};
+
+export const toolCallPairDtos = (
   runId: string,
   events: RunEventRecord[],
   authoritativeToolNames?: Map<string, string>,
   awaitingInteractionToolCallIds?: Set<string>
 ): Array<Record<string, unknown>> => {
+  const fragments = new Map<string, string | null>();
   const calls = new Map<string, {
     args?: unknown;
     callEventSeq?: number;
@@ -3419,7 +3472,21 @@ const toolCallPairDtos = (
     if (!type || !toolCallId) {
       return;
     }
-    const existing = calls.get(toolCallId) ?? { status: "pending" as const, toolCallId };
+    // Events arrive in journal sequence order. Discard a partial previous
+    // attempt on a new START, but never merge different calls or runs.
+    const previous = calls.get(toolCallId);
+    if (type === "TOOL_CALL_ARGS") {
+      const part = event.delta;
+      const buffer = fragments.get(toolCallId);
+      if (typeof part !== "string" || buffer === null || previous?.args !== undefined) return;
+      const length = (buffer?.length ?? 0) + part.length;
+      fragments.set(toolCallId, length <= 1_048_576 ? (buffer ?? "") + part : null);
+      return;
+    }
+    const retry = type === "TOOL_CALL_START" && previous?.callEventSeq !== undefined
+      && !authoritativeToolNames?.has(toolCallId) && previous.status !== "completed";
+    if (retry) fragments.delete(toolCallId);
+    const existing = (!retry && previous) || { status: "pending" as const, toolCallId };
     const toolName = stringValue(event.toolCallName) ?? existing.toolName;
 
     if (type === "TOOL_CALL_START" || type === "TOOL_CALL_END") {
@@ -3452,7 +3519,7 @@ const toolCallPairDtos = (
         ...(resultPreview ? { resultPreview } : {}),
         // R-027: full result (may be large; frontend truncates as needed).
         result: event.content,
-        status: isToolResultError(event.content) ? "failed" : "completed"
+        status: isToolResultError(event.content, toolName) ? "failed" : "completed"
       });
     }
   });
@@ -3462,6 +3529,9 @@ const toolCallPairDtos = (
     // authoritative and override any mislabeled name carried on the AG-UI events.
     const authoritativeName = authoritativeToolNames?.get(call.toolCallId);
     const resolvedToolName = authoritativeName ?? call.toolName;
+    const args = call.args ?? activityToolArgs(
+      resolvedToolName, fragments.get(call.toolCallId) ?? undefined, call.status === "completed"
+    );
     // R-018: authoritative "run is suspended waiting on this HITL tool" flag, from the
     // interactions table — distinguishes "awaiting user" from "still running" without the
     // frontend having to guess from a missing result.
@@ -3474,7 +3544,7 @@ const toolCallPairDtos = (
     status: call.status,
     ...(awaitingInteraction ? { awaitingInteraction: true } : {}),
     ...(resolvedToolName ? { name: resolvedToolName, toolName: resolvedToolName } : {}),
-    ...(call.args !== undefined ? { args: call.args } : {}),
+    ...(args !== undefined ? { args } : {}),
     ...(call.result !== undefined ? { result: call.result } : {}),
     ...(call.callEventSeq !== undefined ? { callEventSeq: call.callEventSeq } : {}),
     ...(call.endEventSeq !== undefined ? { endEventSeq: call.endEventSeq } : {}),
@@ -3553,9 +3623,12 @@ const previewToolResult = (value: unknown): string | undefined => {
     : text;
 };
 
-const isToolResultError = (value: unknown): boolean => {
-  const parsed = typeof value === "string" ? tryParseRecord(value) : recordValue(value);
-  return Boolean(parsed && (parsed.isError === true || typeof parsed.error === "string"));
+const isToolResultError = (value: unknown, name?: string): boolean => {
+  const decoded = typeof value === "string" ? parseJsonValue(value) ?? value : value;
+  if (name === "edit_file" && typeof decoded === "string"
+    && /^The specified text (?:was not found\.|appears \d+ times\.)/u.test(decoded)) return true;
+  const parsed = recordValue(decoded);
+  return Boolean(parsed && (parsed.isError === true || parsed.ok === false || typeof parsed.error === "string"));
 };
 
 const queueArtifactExportJob = (input: {
@@ -4238,6 +4311,103 @@ const configResourceDto = (record: ConfigResourceRecord): Record<string, unknown
   createdAt: record.created_at,
   updatedAt: record.updated_at
 });
+
+const ALLOWED_MANUAL_MEMORY_KINDS = new Set([
+  "shop_profile",
+  "business_rule",
+  "product_fact",
+  "user_preference",
+  "user_constraint",
+  "decision"
+]);
+
+const longTermMemoryDto = (memory: LongTermMemoryRecord): Record<string, unknown> => ({
+  id: memory.id,
+  scope: memory.scope,
+  kind: memory.kind,
+  contentText: memory.content_text,
+  confidence: memory.confidence,
+  ...(memory.source ? { source: memory.source } : {}),
+  ...(memory.session_id ? { sessionId: memory.session_id } : {}),
+  ...(memory.datasource_id ? { datasourceId: memory.datasource_id } : {}),
+  createdAt: memory.created_at,
+  updatedAt: memory.updated_at,
+  ...(memory.last_accessed_at ? { lastAccessedAt: memory.last_accessed_at } : {})
+});
+
+const handleMemoriesRequest = async (
+  request: IncomingMessage,
+  segments: string[],
+  context: Required<ConfigApiContext>
+): Promise<ConfigApiResponse> => {
+  if (segments.length === 0 && request.method === "GET") {
+    const query = new URL(request.url ?? "/", "http://127.0.0.1").searchParams;
+    const rawScope = query.get("scope");
+    if (rawScope && rawScope !== "user" && rawScope !== "session" && rawScope !== "datasource") {
+      return fail(400, "BAD_REQUEST", "无效的记忆作用域筛选参数。");
+    }
+    const rawLimit = query.get("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 50;
+    const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(200, parsedLimit) : 50;
+    const memories = await context.metadataStore.longTermMemories.listByUser({
+      user_id: context.userId,
+      ...(rawScope ? { scope: rawScope as LongTermMemoryScope } : {}),
+      limit
+    });
+    return ok({ memories: memories.map(longTermMemoryDto) });
+  }
+  if (segments.length === 0 && request.method === "POST") {
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonBody(request);
+    } catch (error) {
+      if (messageOf(error) === "REQUEST_BODY_TOO_LARGE") {
+        return fail(413, "BAD_REQUEST", "请求内容过大。");
+      }
+      return fail(400, "BAD_REQUEST", "请求需要有效的 JSON 对象。");
+    }
+    const contentText = typeof body.contentText === "string" ? body.contentText.trim() : "";
+    if (!contentText) {
+      return fail(400, "BAD_REQUEST", "请输入要保存的业务记忆内容。");
+    }
+    if (contentText.length > 900) {
+      return fail(400, "BAD_REQUEST", "单条业务记忆最多支持 900 个字符。");
+    }
+    if (containsSensitiveMemoryText(contentText)) {
+      return fail(400, "BAD_REQUEST", "业务记忆不能包含密钥、密码或访问凭证。");
+    }
+    const rawKind = typeof body.kind === "string" && body.kind.trim() ? body.kind.trim() : "business_rule";
+    if (!ALLOWED_MANUAL_MEMORY_KINDS.has(rawKind)) {
+      return fail(400, "BAD_REQUEST", "不支持的业务记忆分类。");
+    }
+    const created = await context.metadataStore.longTermMemories.upsert({
+      id: `ltm:manual:${randomUUID()}`,
+      user_id: context.userId,
+      scope: "user",
+      kind: rawKind,
+      content_text: contentText,
+      content: { extractor: "manual", text: contentText },
+      confidence: 1,
+      source: "manual"
+    });
+    return ok({ memory: longTermMemoryDto(created) }, 201);
+  }
+  if (segments.length === 1 && request.method === "DELETE") {
+    const id = decodeURIComponent(segments[0] ?? "").trim();
+    if (!id) {
+      return fail(400, "BAD_REQUEST", "缺少要删除的记忆 ID。");
+    }
+    const deleted = await context.metadataStore.longTermMemories.delete({
+      user_id: context.userId,
+      memory_id: id
+    });
+    if (!deleted) {
+      return fail(404, "RESOURCE_NOT_FOUND", "业务记忆不存在或已删除。");
+    }
+    return ok({ deleted: true, id });
+  }
+  return methodNotAllowed();
+};
 
 const knowledgeDocumentDto = (document: {
   id: string;

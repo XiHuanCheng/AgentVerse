@@ -85,6 +85,15 @@ export class MkdirToolObservationAdapter extends BaseToolObservationAdapter {
   }
 }
 
+export class DataCommandToolObservationAdapter extends BaseToolObservationAdapter {
+  readonly toolName = "run_data_command";
+  readonly resultType = "data-command";
+
+  protected project(raw: unknown): unknown {
+    return raw;
+  }
+}
+
 export class ExecuteCommandToolObservationAdapter extends BaseToolObservationAdapter {
   readonly toolName = "execute_command";
   readonly resultType = "workspace-execute-command";

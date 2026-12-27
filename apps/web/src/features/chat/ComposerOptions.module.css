@@ -39,4 +39,4 @@
 .confirm button{padding:7px 14px;border:1px solid #dedfe1;border-radius:10px}
 .confirm button:last-child{background:#232528;color:#fff;border-color:transparent}
 @media(max-width:730px){.trigger{padding:0 3px;gap:4px;font-size:12px}}
-@media(max-width:440px){.trigger:first-of-type span{display:none}}
+@container compose (max-width:490px){.trigger:first-of-type span{display:none}}

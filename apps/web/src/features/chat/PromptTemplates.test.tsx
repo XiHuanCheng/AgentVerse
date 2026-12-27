@@ -13,7 +13,8 @@ let host: HTMLDivElement;
 const pick = vi.fn();
 const close = vi.fn();
 const choices = () => Array.from(document.querySelectorAll<HTMLButtonElement>("[data-template]"));
-const suggestions = () => Array.from(host.querySelectorAll<HTMLButtonElement>(".av-prompts button"));
+const suggestions = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-live="polite"] button'));
+const renderPicker = () => act(() => root.render(<TemplatePicker onPick={pick} onClose={close} />));
 const click = (text: string) => act(() => {
   const button = Array.from(document.querySelectorAll("button")).find(b => b.textContent === text);
   expect(button, text).toBeDefined();
@@ -53,20 +54,27 @@ it.each(["zh-CN", "en"])("rotates through 18 unique %s examples before repeating
   localeState.locale = locale;
   act(() => root.render(<PromptTemplates onPick={pick} />));
   const first = suggestions().map(button => button.textContent);
-  if (locale === "zh-CN") expect(first).toEqual(["优化商品文案", "起草询盘回复", "翻译日语邮件"]);
-  for (let i = 0; i < 6; i++) {
-    expect(suggestions()).toHaveLength(3);
+  if (locale === "zh-CN") expect(first).toEqual(["商品文案", "询盘回复", "日语翻译", "开箱视频", "物流跟进", "转化分析"]);
+  const more = host.querySelector<HTMLButtonElement>(`button[aria-label="${locale === "en" ? "More ideas" : "换一组"}"]`)!;
+  expect(more.querySelector("svg")).not.toBeNull();
+  expect(host.querySelectorAll("button")).toHaveLength(7);
+  for (let i = 0; i < 3; i++) {
+    expect(suggestions()).toHaveLength(6);
+    expect(suggestions().every(button => button.title && !button.querySelector("svg"))).toBe(true);
     for (const button of suggestions()) act(() => button.click());
-    click(locale === "en" ? "More ideas" : "换一组");
+    const strip = suggestions()[0].parentElement!;
+    strip.scrollLeft = 143;
+    act(() => more.click());
+    expect(strip.scrollLeft).toBe(0);
   }
+  expect(pick.mock.calls[0][0]).toContain(locale === "en" ? "Polish this product copy" : "帮我优化这段商品文案");
   expect(pick).toHaveBeenCalledTimes(18);
   expect(new Set(pick.mock.calls.map(([text]) => text)).size).toBe(18);
   expect(suggestions().map(button => button.textContent)).toEqual(first);
 });
 
 it("combines category and search filters, clears an empty result and inserts just one selected prompt", () => {
-  act(() => root.render(<PromptTemplates onPick={pick} />));
-  click("全部模板");
+  renderPicker();
   expect(document.querySelector("dialog")?.open).toBe(true);
   expect(host.querySelector("dialog")).toBeNull();
   expect(choices()).toHaveLength(18);
@@ -81,12 +89,13 @@ it("combines category and search filters, clears an empty result and inserts jus
   expect(pick).not.toHaveBeenCalled();
   act(() => choices()[1].click());
   expect(pick).toHaveBeenCalledExactlyOnceWith("请根据以下客户询盘起草一封专业、简洁的回复：");
-  expect(document.querySelector("dialog")).toBeNull();
+  expect(document.querySelector("dialog")?.open).toBe(false);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it("supports English keyboard search from the standalone picker, respecting IME composition", () => {
   localeState.locale = "en";
-  act(() => root.render(<TemplatePicker onPick={pick} onClose={close} />));
+  renderPicker();
   const field = search("shipping delay");
   expect(choices()).toHaveLength(1);
   key(field, "Enter", true);
@@ -100,13 +109,12 @@ it("supports English keyboard search from the standalone picker, respecting IME 
   expect(close).toHaveBeenCalledOnce();
 });
 
-it("closes on Escape or outside click without touching the draft", () => {
-  act(() => root.render(<PromptTemplates onPick={pick} />));
-  click("全部模板");
-  key(search("广告"), "Escape");
-  expect(document.querySelector("dialog")).toBeNull();
-  click("全部模板");
-  act(() => document.querySelector("dialog")!.click());
-  expect(document.querySelector("dialog")).toBeNull();
+it.each(["Escape", "outside click"])("closes on %s without touching the draft", action => {
+  renderPicker();
+  const dialog = document.querySelector("dialog")!;
+  if (action === "Escape") key(search("广告"), "Escape");
+  else act(() => dialog.click());
+  expect(dialog.open).toBe(false);
+  expect(close).toHaveBeenCalledOnce();
   expect(pick).not.toHaveBeenCalled();
 });

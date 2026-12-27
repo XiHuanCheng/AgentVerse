@@ -1,11 +1,14 @@
 /** @vitest-environment happy-dom */
 import React, { act } from "react";
+import { ROUTE_MODELS } from "@datafoundry/contracts";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { requestAmazonListing } from "../features/marketing";
 import ModuleContent from "./ModuleContent";
 
 vi.mock("./previews/preview.module.css", () => ({ default: {} }));
+vi.mock("../features/guide/guide.module.css", () => ({ default: {} }));
+vi.mock("../features/bizpilot/bizpilot.module.css", () => ({ default: {} }));
 
 vi.mock("../features/marketing/posters.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/marketing.module.css", () => ({ default: {} }));
@@ -14,6 +17,11 @@ vi.mock("../features/marketing/amazonSelection.module.css", () => ({ default: {}
 vi.mock("../features/marketing/amazonListing.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/amazonListingClient", () => ({ requestAmazonListing: vi.fn() }));
 vi.mock("../features/marketing/creativeChat.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/creators/creators.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/creators/details.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/creators/discovery.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/creators/outreach.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/creators/report.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/videoReferences.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/studio.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/media.module.css", () => ({ default: {} }));
@@ -28,7 +36,7 @@ beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("fetch", fetchMock);
   vi.mocked(requestAmazonListing).mockReset().mockImplementation(async ({ mode, product }) => ({
-    mode, model: mode === "fast" ? "deepseek-flash" : "gpt-5",
+    mode, model: ROUTE_MODELS[mode].modelName,
     listing: {
       title: `Door mat ${product.spec}`, bullets: ["Size", "Shape", "Pattern", "Placement", "Use"],
       description: "An entryway mat.", images: "Show the front door.", video: "Show placement.",
@@ -75,7 +83,7 @@ function input(type: string, text: string) {
   });
 }
 
-it.each(["plane", "guide", "bizpilot"] as const)(
+it.each(["plane"] as const)(
   "%s labels every section as sample data, with filterable selectable rows", module => {
     render(module);
     for (const tab of buttons('[role="tab"]')) {
@@ -95,25 +103,29 @@ it.each(["plane", "guide", "bizpilot"] as const)(
   },
 );
 
-it("switches modules and moves between tabs with the keyboard", () => {
+it("switches modules and renders the WhatsApp shopping guide console in English", () => {
   render("plane");
   click("服务监控");
   render("guide", "en");
-  expect(host.textContent).toContain("Preview · Sample data");
-  expect(host.textContent).toContain("Can this bag hold");
-  const first = buttons('[role="tab"]')[0];
-  act(() => { first.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })); });
-  expect(document.activeElement?.textContent).toBe("Tracking");
+  expect(host.textContent).toContain("WhatsApp Business");
+  expect(host.textContent).toContain("Hannah Miller");
+  expect(host.textContent).toContain("+44 7700 900412");
+  click("Tracking");
   expect(host.textContent).toContain("Bangkok");
 });
 
-it("selects the right locale, translation and shipment for a buyer", () => {
+it("filters WhatsApp buyer threads, sends replies, and links tracking back to chat", () => {
   render("guide");
   input("search", "泰国");
+  expect(host.textContent).toContain("Nattapong S.");
   expect(host.textContent).toContain("曼谷分拨中心");
   expect(host.textContent).toContain("TH-2018");
-  click("物流查询");
+  click("直接发送");
+  expect(host.textContent).toContain("人工客服 · Lin");
+  click("运单追踪");
   expect(host.textContent).toContain("等待本地配送");
+  click("打开对应 WhatsApp 会话");
+  expect(host.textContent).toContain("+66 81 924 5530");
 });
 
 it("keeps studio work separate when opening and resetting the creator campaign", () => {
@@ -198,7 +210,35 @@ async function acceptAmazonPick() {
   return vi.mocked(requestAmazonListing).mock.calls[0][0];
 }
 
-it("opens with actionable example results, discloses missing product claims and defaults to standard GPT", async () => {
+it("offers three Listing tiers and two explicit standard providers in English without generating", () => {
+  render("marketing", "en");
+  click("AI product selection");
+  const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing mode"]')!;
+  expect(Array.from(mode.options, option => option.textContent)).toEqual(["Advanced · Doubao", "Standard", "Fast · DeepSeek"]);
+  const provider = host.querySelector<HTMLSelectElement>('select[aria-label="Standard model"]')!;
+  expect(Array.from(provider.options, option => option.textContent)).toEqual(["GLM-4.7-Flash · Free", "Qwen3.7-Plus · Metered"]);
+  expect(requestAmazonListing).not.toHaveBeenCalled();
+});
+
+it.each(["advanced", "standard-qwen"] as const)("only sends the explicitly selected %s route upon acceptance", async route => {
+  render("marketing");
+  click("AI 选品");
+  const selector = route === "advanced" ? "Listing 生成模式" : "标准模型";
+  const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${selector}"]`)!;
+  act(() => { select.value = route; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  if (route === "advanced") {
+    expect(host.querySelector('select[aria-label="标准模型"]')).toBeNull();
+    expect(host.textContent).toContain("豆包 Seed 2.1 Lite 按量计费，试用额度以火山方舟账户为准");
+  } else {
+    expect(select.selectedOptions[0].textContent).toContain("按量计费");
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!.value).toBe("standard");
+  }
+  const request = await acceptAmazonPick();
+  expect(request.mode).toBe(route);
+  expect(host.textContent).toContain(`${route === "advanced" ? "高级" : "标准"} · ${ROUTE_MODELS[route].modelName}`);
+});
+
+it("opens with actionable example results, discloses missing product claims and defaults to free GLM", async () => {
   render("marketing");
   click("AI 选品");
   expect(host.textContent).toContain("模拟竞品");
@@ -211,10 +251,12 @@ it("opens with actionable example results, discloses missing product claims and 
   expect(first.textContent).toContain("RH-ENTRY-4575");
   const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!;
   expect(mode.value).toBe("standard");
-  expect(mode.selectedOptions[0].textContent).toBe("标准 · GPT");
+  expect(mode.selectedOptions[0].textContent).toBe("标准");
+  const provider = host.querySelector<HTMLSelectElement>('select[aria-label="标准模型"]')!;
+  expect(provider.selectedOptions[0].textContent).toBe("智谱 GLM-4.7-Flash · 免费");
   const request = await acceptAmazonPick();
   expect(request).toMatchObject({ mode: "standard", product: { sku: "RH-ENTRY-4575", spec: "45 × 75 cm" } });
-  expect(host.textContent).toContain("标准 · gpt-5");
+  expect(host.textContent).toContain("标准 · glm-4.7-flash");
   const title = host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!;
   expect(title.value).toContain("45 × 75 cm");
   expect(title.value).not.toMatch(/thin|low profile/i);
@@ -256,7 +298,7 @@ it("previews a same-window batch, saves only on confirmation and keeps the chose
     mode: "fast", product: { sku: "RH-ENTRY-6090", spec: "60 × 90 cm" },
     market: [{ bullets: ["Non-slip backing"], positive: ["Collects dirt"], negative: [] }],
   });
-  expect(host.textContent).toContain("快速 · deepseek-flash");
+  expect(host.textContent).toContain("快速 · " + ROUTE_MODELS.fast.modelName);
   expect(host.textContent).toContain("RH-ENTRY-6090");
   const title = host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!;
   expect(title.value).toContain("60 × 90 cm");
@@ -373,13 +415,48 @@ it("regenerates approved copy with the same settings and preserves the saved ver
   }
 });
 
-it("updates the quote without performing any writes", () => {
-  render("bizpilot");
-  click("查货报价");
-  input("number", "200");
-  expect(host.querySelector("output")?.textContent).toContain("$5,600");
-  input("number", "769");
-  expect(host.querySelector("output")?.textContent).toContain("1 至 768");
-  click("保温杯");
-  expect(host.querySelector("output")?.textContent).toContain("$1,200");
+it("renders dedicated BizPilot role subpages with only authorized MCP, sub-agents, skills and A2UI workflows", () => {
+  render("bizpilot-sales");
+  expect(host.textContent).toContain("group:sales_b2b");
+  expect(host.textContent).toContain("CRM-MCP");
+  expect(host.textContent).not.toContain("Finance 财务");
+  expect(host.textContent).not.toContain("越权边界测试");
+  expect(host.textContent).toContain("DDP 报价核算 Agent");
+  expect(host.textContent).toContain("/ddp-quote-sop");
+  expect(host.textContent).toContain("仅供应链/财务");
+
+  // Manual unauthorized prompt in composer is still blocked by ACL
+  const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="BizPilot AI 副驾驶输入框"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "查一下 BP-18 工厂底价");
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  click("执行");
+  expect(host.textContent).toContain("403 ACL_DENIED");
+  expect(host.textContent).toContain("scope:erp.factory_cost");
+
+  click("AI 核算并生成报价单");
+  expect(host.textContent).toContain("A2UI 动态报价单 · SO-1028");
+  click("生成并发送报价单");
+  expect(host.textContent).toContain("已发报价单");
+
+  render("bizpilot-supply");
+  expect(host.textContent).toContain("group:supply_chain");
+  expect(host.textContent).toContain("ERP-Sourcing-MCP");
+  expect(host.textContent).not.toContain("CRM 客户");
+  expect(host.textContent).toContain("断货预测 Agent");
+  expect(host.textContent).toContain("/split-po-optimizer");
+  click("AI 比价并拟采购单");
+  expect(host.textContent).toContain("A2UI 补货采购单 · PO-2026-089");
+  click("提交并挂起 R3 审批");
+  expect(host.textContent).toContain("R3 挂起待主管审批");
+  click("模拟主管批准生效");
+  expect(host.textContent).toContain("已批准下发工厂");
+
+  render("bizpilot-logistics");
+  expect(host.textContent).toContain("TMS-Customs-MCP");
+  expect(host.textContent).toContain("清关异常处置 Agent");
+  render("bizpilot-finance");
+  expect(host.textContent).toContain("Finance-Audit-MCP");
+  expect(host.textContent).toContain("多平台对账稽核 Agent");
 });

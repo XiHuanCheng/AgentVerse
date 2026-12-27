@@ -1,7 +1,8 @@
 "use client";
 
 import { useT } from "../../../../i18n/locale-context";
-import { ChartNoAxesColumn, ReceiptText, TrendingUp } from "lucide-react";
+import { ChartNoAxesColumn, ReceiptText, Store, TrendingUp } from "lucide-react";
+import { PlatformIcon } from "../../operations/PlatformIcon";
 
 function DatabaseIcon({ className }: { className?: string }) {
   return (
@@ -20,27 +21,35 @@ function DatabaseIcon({ className }: { className?: string }) {
   );
 }
 
+export type UseExamplePrompt = (prompt: string, template?: "tiktok-sql" | "shop-review-demo") => void;
+
 export function DataTaskWelcomeScreen({
   onUsePrompt,
+  tikTokAvailable,
+  tikTokSelected,
+  shopReviewSelected,
 }: {
-  onUsePrompt?: (prompt: string) => void;
+  onUsePrompt?: UseExamplePrompt;
+  tikTokAvailable?: boolean;
+  tikTokSelected?: boolean;
+  shopReviewSelected?: boolean;
 }) {
   const t = useT();
   const examplePrompts = [
     {
       title: t("welcome.channelSales"),
       icon: ChartNoAxesColumn,
-      prompt: t("welcome.channelSalesPrompt"),
+      prompt: tikTokSelected ? t("welcome.tkChannelPrompt") : t("welcome.channelSalesPrompt"),
     },
     {
       title: t("welcome.analyzeTrends"),
       icon: TrendingUp,
-      prompt: t("welcome.analyzeTrendsPrompt"),
+      prompt: tikTokSelected ? t("welcome.tkTrendsPrompt") : t("welcome.analyzeTrendsPrompt"),
     },
     {
       title: t("welcome.productRefunds"),
       icon: ReceiptText,
-      prompt: t("welcome.productRefundsPrompt"),
+      prompt: tikTokSelected ? t("welcome.tkRefundPrompt") : t("welcome.productRefundsPrompt"),
     },
   ];
 
@@ -67,13 +76,35 @@ export function DataTaskWelcomeScreen({
           </button>
         ))}
       </div>
-      <p className="mt-5 mb-4 text-xs leading-5 text-muted">
-        {t("welcome.footerBeforeAt")}{" "}
-        <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[11px]">
-          @
-        </kbd>{" "}
-        {t("welcome.footerAfterAt")}
-      </p>
+      <div className="av-prompts" role="group" aria-label={t("welcome.taskTemplates")}>
+        {tikTokAvailable && (
+          <button type="button" disabled={!onUsePrompt} title={t("welcome.tkSqlPrompt")}
+            onClick={() => onUsePrompt?.(t("welcome.tkSqlPrompt"), "tiktok-sql")}>
+            <PlatformIcon platform="tiktok" />{t("welcome.tkTask")}
+          </button>
+        )}
+        <button type="button" disabled={!onUsePrompt} title={t("shopReviewDemo.prompt")}
+          aria-pressed={shopReviewSelected}
+          onClick={() => onUsePrompt?.(t("shopReviewDemo.prompt"), "shop-review-demo")}>
+          <Store aria-hidden />{t("shopReviewDemo.title")}
+        </button>
+      </div>
+      {shopReviewSelected ? (
+        <p className="mt-5 mb-4 text-xs leading-5 text-muted">
+          {t("welcome.demoHint")}{" "}
+          <button type="button" className="underline" onClick={() => onUsePrompt?.("")}>
+            {t("welcome.returnToChat")}
+          </button>
+        </p>
+      ) : (
+        <p className="mt-5 mb-4 text-xs leading-5 text-muted">
+          {t("welcome.footerBeforeAt")}{" "}
+          <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[11px]">
+            @
+          </kbd>{" "}
+          {t("welcome.footerAfterAt")}
+        </p>
+      )}
     </div>
   );
 }

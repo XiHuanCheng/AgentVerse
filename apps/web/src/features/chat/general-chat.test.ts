@@ -21,6 +21,13 @@ function serve(response: Response) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("general conversation transport", () => {
+  it.each(["standard", "standard-qwen", "advanced", "fast"] as const)("pins %s in the outgoing request", async modelRoute => {
+    const stub = serve(new Response(finish));
+    await runGeneral({ ...input(), options: { modelRoute } });
+    const request = JSON.parse(String(stub.mock.calls[0][1]?.body));
+    expect(request.body.forwardedProps.run_config).toMatchObject({ modelRoute, activeLlmProfileId: "workspace-model" });
+  });
+
   it("sends just the current question and model, explicitly excluding DataLab capabilities", async () => {
     const chat = input();
     const fetchStub = serve(new Response(finish));
@@ -135,5 +142,48 @@ describe("general conversation transport", () => {
       { ...message, position: 3, id: "legacy", contentParts: [], contentText: "Legacy text" },
     ]);
     expect(lines.map(l => [l.id, l.content])).toEqual([["mixed", "Hello world!"], ["legacy", "Legacy text"]]);
+  });
+
+  it("forwards opt-in knowledge base IDs on text turns, disables them on image turns, and emits tool & memory events", async () => {
+    const onToolActivity = vi.fn();
+    const onMemoryExtracted = vi.fn();
+    const streamBody = [
+      event({ type: "RUN_STARTED" }),
+      event({ type: "TOOL_CALL_START", toolCallId: "tc-1", toolCallName: "retrieve_knowledge" }),
+      event({ type: "TOOL_CALL_ARGS", toolCallId: "tc-1", delta: "{\"collection_id\":\"kb-1\"," }),
+      event({ type: "TOOL_CALL_ARGS", toolCallId: "tc-1", delta: "\"query\":\"退货政策\"}" }),
+      event({ type: "TOOL_CALL_RESULT", toolCallId: "tc-1", content: JSON.stringify({ chunks: [{ id: "c1" }, { id: "c2" }] }) }),
+      event({ type: "TEXT_MESSAGE_START", messageId: "ans-1" }),
+      event({ type: "TEXT_MESSAGE_CONTENT", messageId: "ans-1", delta: "根据知识库退货政策…" }),
+      event({ type: "CUSTOM", name: "memory.long-term.extracted", value: { count: 2, memory_ids: ["m1", "m2"] } }),
+      finish,
+    ].join("");
+    const stub = serve(new Response(streamBody));
+    await runGeneral({
+      ...input(),
+      options: { enabledKnowledgeIds: ["kb-1"] },
+      onToolActivity,
+      onMemoryExtracted,
+    });
+    const reqBody = JSON.parse(String(stub.mock.calls[0][1]?.body));
+    expect(reqBody.body.forwardedProps.run_config.enabledKnowledgeIds).toEqual(["kb-1"]);
+    expect(onToolActivity).toHaveBeenLastCalledWith({
+      toolCallId: "tc-1",
+      toolName: "retrieve_knowledge",
+      status: "completed",
+      collectionId: "kb-1",
+      query: "退货政策",
+      chunkCount: 2,
+    });
+    expect(onMemoryExtracted).toHaveBeenCalledWith(2);
+
+    // Image turn automatically suppresses enabledKnowledgeIds
+    const stubImg = serve(new Response(finish));
+    await runGeneral({
+      ...input(),
+      options: { enabledKnowledgeIds: ["kb-1"], image: { name: "a.png", mimeType: "image/png", data: "YWJj" } },
+    });
+    const imgReqBody = JSON.parse(String(stubImg.mock.calls[0][1]?.body));
+    expect(imgReqBody.body.forwardedProps.run_config.enabledKnowledgeIds).toEqual([]);
   });
 });

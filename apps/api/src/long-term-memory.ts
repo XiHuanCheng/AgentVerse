@@ -89,11 +89,30 @@ export class LongTermMemoryService {
 
 export class DeterministicLongTermMemoryExtractor implements LongTermMemoryExtractor {
   readonly kind = "deterministic-long-term-memory";
+  private readonly businessChat: boolean;
+
+  constructor(options: { businessChat?: boolean | undefined } = {}) {
+    this.businessChat = Boolean(options.businessChat);
+  }
 
   extract(input: LongTermMemoryExtractionInput): LongTermMemoryCandidate[] {
     const candidates: LongTermMemoryCandidate[] = [];
     const userText = input.currentUserRecord?.content_text.trim() ?? "";
-    if (isDurableUserPreference(userText)) {
+    if (this.businessChat && isCrossBorderBusinessRule(userText)) {
+      candidates.push({
+        scope: "user",
+        kind: "business_rule",
+        content_text: userText,
+        confidence: 0.85
+      });
+    } else if (this.businessChat && isCrossBorderShopProfile(userText)) {
+      candidates.push({
+        scope: "user",
+        kind: "shop_profile",
+        content_text: userText,
+        confidence: 0.8
+      });
+    } else if (isDurableUserPreference(userText)) {
       candidates.push({
         scope: "user",
         kind: "user_preference",
@@ -149,7 +168,14 @@ const isLongTermMemoryScope = (value: unknown): value is LongTermMemoryScope =>
 const isDurableUserPreference = (text: string): boolean =>
   /记住|以后|后续|我希望|我偏好|我喜欢|不要|默认|always|prefer|remember/u.test(text);
 
-const containsSensitiveMemoryText = (text: string): boolean =>
+const isCrossBorderBusinessRule = (text: string): boolean =>
+  /严禁|禁止|绝不|一律|必须用|敬语|不要承诺|不能虚构|禁用词|合规红线/u.test(text);
+
+const isCrossBorderShopProfile = (text: string): boolean =>
+  /我们|我店|本店|主营|主力|主要做|站点是/u.test(text)
+  && /亚马逊|amazon|日本站|美国站|欧洲站|英国站|东南亚|越南|泰国|shopee|tiktok|temu|shopify|独立站|fba|海外仓/iu.test(text);
+
+export const containsSensitiveMemoryText = (text: string): boolean =>
   /api[_-]?key|secret|password|credential|token|密钥|密码|凭证/u.test(text.toLowerCase());
 
 const boundText = (text: string, maxChars: number): string =>

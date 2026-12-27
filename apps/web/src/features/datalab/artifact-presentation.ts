@@ -17,6 +17,48 @@ export function presentArtifacts(artifacts: DataArtifact[], sessionTitle: string
   });
 }
 
+export function isReportArtifact(artifact: DataArtifact): boolean {
+  if (artifact.type === "report") return true;
+  const path = artifact.detail?.type === "file" ? artifact.detail.path : artifact.sourcePath;
+  return artifact.type === "file" && /\.(?:md|mdx|markdown)$/iu.test(path || artifact.title);
+}
+
+export function latestReport(artifacts: DataArtifact[], runId?: string) {
+  let latest: DataArtifact | undefined;
+  for (const artifact of artifacts) {
+    if (!isReportArtifact(artifact) || !(artifact.fileId || artifact.previewAvailable || artifact.detail)) continue;
+    if (latest && runId && (latest.runId === runId) !== (artifact.runId === runId)) {
+      if (artifact.runId === runId) latest = artifact;
+    } else if (!latest || (artifact.recordedAtMs ?? 0) >= (latest.recordedAtMs ?? 0)) {
+      latest = artifact;
+    }
+  }
+  return latest;
+}
+
+// Resolve only output names from this conversation. Never open arbitrary local paths.
+export function reportLinks(artifacts: DataArtifact[]) {
+  const byPath = new Map<string, DataArtifact | null>();
+  for (const artifact of artifacts) {
+    if (!isReportArtifact(artifact)) continue;
+    const path = artifact.detail?.type === "file" ? artifact.detail.path : artifact.sourcePath;
+    for (const name of new Set([path, artifact.title, path?.split(/[\\/]/u).at(-1)])) {
+      if (!name) continue;
+      byPath.set(name, byPath.has(name) ? null : artifact);
+    }
+  }
+  return byPath;
+}
+
+export function linkReportMentions(content: string, links: ReturnType<typeof reportLinks>) {
+  if (!links.size) return content;
+  // Leave fenced code and unrecognised inline code untouched.
+  return content.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`([^`\r\n]+)`/gu, (match, name?: string) => {
+    if (!name || !links.get(name)) return match;
+    return `[${name.replace(/[\\[\]]/gu, "\\$&")}](#report-${encodeURIComponent(name).replaceAll(")", "%29").replaceAll("(", "%28")})`;
+  });
+}
+
 export function artifactFilename(filename: string, title: string): string {
   const match = sqlResultName.exec(filename.split(/[\\/]/u).at(-1) ?? "");
   if (!match || sqlResultName.test(title)) return filename;

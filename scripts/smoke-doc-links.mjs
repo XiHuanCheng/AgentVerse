@@ -1,7 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 
-const roots = ["README.md", "README_zh.md", "CONTRIBUTING.md", "docs", "apps/web/README.md", "apps/tui/README.md"].filter(existsSync);
+const roots = [
+  "README.md", "README_zh.md", "CONTRIBUTING.md", "docs",
+  "apps/web/README.md", "apps/tui/README.md", "apps/desktop/README.md",
+  "extensions/amazon-selection/README.md", "extensions/amazon-selection/workspace.html"
+].filter(existsSync);
 const files = roots.flatMap((root) => collectDocFiles(root)).sort();
 
 const brokenLinks = [];
@@ -84,6 +88,7 @@ function scanLinks(file, text) {
 
 function scanSensitiveContent(file, text) {
   const checks = [
+    { label: "legacy product name", pattern: /data[\s._-]*foundry/i },
     { label: "source-sensitive product reference", pattern: /\bDB-GPT(?:-like)?\b/i },
     { label: "source-sensitive reference repo", pattern: /\bReference repo\b/i },
     { label: "source-sensitive wording", pattern: /借鉴|对标|复刻/ },

@@ -45,7 +45,8 @@ import { createAsyncMemoByKey, createStartupTimer } from "./async-memo.js";
 import {
   builtinDtcGrowthFilterValueAliases,
   DTC_GROWTH_DATASOURCE_ID,
-  ensureBuiltinDtcGrowthDatasource
+  ensureBuiltinDtcGrowthDatasource,
+  ensureBuiltinTikTokShopDatasource
 } from "./builtin-dtc-growth-datasource.js";
 import { reclaimOrphanedQueuedAndRunningRuns } from "./stale-active-runs.js";
 import { loadPasswordAuthConfig } from "./auth/config.js";
@@ -161,7 +162,7 @@ const persistEarlyFailedUserMessage = async (input: {
     });
   } catch (error) {
     // Keep the transport error visible even if best-effort history persistence fails.
-    console.warn("[data-foundry] failed to persist early failed user message", error);
+    console.warn("[AgentVerse] failed to persist early failed user message", error);
   }
 };
 
@@ -785,6 +786,25 @@ class DataFoundryAgUiAgent extends AbstractAgent {
         const filterValueAliases = effectiveRunConfig.enabledDatasourceIds.includes(DTC_GROWTH_DATASOURCE_ID)
           ? await builtinDtcGrowthFilterValueAliases(this.input.metadataStore, this.input.user.id)
           : [];
+        const enabledKnowledgeBases = (await Promise.all(
+          effectiveRunConfig.enabledKnowledgeIds.map(async (id) => {
+            const resource = await this.input.metadataStore.configResources.find({
+              id,
+              workspace_id: this.input.workspaceId,
+              user_id: this.input.user.id,
+              kind: "knowledge-base"
+            });
+            if (!resource) return undefined;
+            const description = typeof resource.payload.description === "string" && resource.payload.description.trim()
+              ? resource.payload.description.trim()
+              : undefined;
+            return {
+              id: resource.id,
+              name: resource.name,
+              ...(description ? { description } : {})
+            };
+          })
+        )).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
         const agentAssembly = await createRunAgentAssembly({
           abortSignal: runAbortController.signal,
           ...(filterValueAliases.length > 0
@@ -814,6 +834,7 @@ class DataFoundryAgUiAgent extends AbstractAgent {
           ...(checkpointResumeSeed ? { initialContextPackage: checkpointResumeSeed.contextPackage } : {}),
           ...(identity.suspendedContext ? { initialContextPackage: identity.suspendedContext } : {}),
           ...(interactionResume ? { interactionResume } : {}),
+          ...(enabledKnowledgeBases.length > 0 ? { enabledKnowledgeBases } : {}),
           knowledgeService: this.input.knowledgeService,
           longTermMemories,
           mcpRuntime,
@@ -1283,11 +1304,9 @@ const ensureBuiltinConfigResources = async (
 ): Promise<void> => {
   const common = { workspace_id: workspaceId, user_id: userId };
   await ensureServerDefaultModelProfile(metadataStore, userId, workspaceId, serverModelEnv);
-  await ensureBuiltinDtcGrowthDatasource({
-    metadataStore,
-    userId,
-    workspaceId
-  });
+  const datasourceScope = { metadataStore, userId, workspaceId };
+  await ensureBuiltinDtcGrowthDatasource(datasourceScope);
+  await ensureBuiltinTikTokShopDatasource(datasourceScope);
 
   for (const source of BUILTIN_SKILL_SOURCES) {
     const content = readFileSync(source.path);

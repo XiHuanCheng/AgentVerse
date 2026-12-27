@@ -294,6 +294,50 @@ it("opens the saved creative prompt in the studio and preserves the language and
   }));
 });
 
+it("plays the three approved edits without substituting their original storyboard captions or changing shared samples", () => {
+  const state = seed(0, w.t);
+  const stories = [
+    ["d65b5081-e1ae-43a4-b1be-110e4828be7c", "rug"],
+    ["RH-1259", "jute"],
+    ["RH-1257", "throw"],
+  ];
+  const shots = [1, 2, 3].map(i => ({ title: "Shot " + i, seconds: 5, prompt: "", caption: "Old copy " + i }));
+  state.jobs = stories.map(([id, productId]) => ({
+    id, draft: { ...draft, kind: "video", productId, shots, variant: productId === "rug" ? "animate" : "showcase" },
+    created: 0, duration: 9000, retries: 0, outcome: "done",
+  }));
+  const { assets, products, tasks } = present(state, w.t);
+  const workspace = { ...w, assets, products, tasks: tasks.map(task => ({ ...task, status: "done" as const, progress: 100 })) };
+  vi.stubGlobal("VTTCue", class {});
+  for (const [id, product] of stories) {
+    const assetId = "asset-" + id;
+    const path = "/marketing/stories/" + product;
+    expect(assets.find(a => a.id === assetId)?.draft?.shots).toEqual(shots);
+    act(() => root.render(<Assets w={workspace} assetId={assetId} close={close} />));
+    expect(cards().filter(card => card.textContent?.includes("00:20"))).toHaveLength(3);
+    const video = dialog().querySelector("video")!;
+    expect(video.getAttribute("src")).toBe(path + ".mp4");
+    expect(video.getAttribute("poster")).toBe(path + ".webp");
+    expect(video.autoplay).toBe(true);
+    expect(video.controls).toBe(true);
+    expect(video.muted).toBe(false);
+    expect(video.textTracks.length).toBe(0);
+    expect(dialog().querySelector("a[download]")?.getAttribute("href")).toBe(path + ".mp4");
+    expect(assets.find(a => a.id === "video-" + product)?.url).toBe("/marketing/" + product + ".mp4");
+  }
+  expect(assets.find(a => a.id === "clip-rug")?.url).toBe("/marketing/rug.mp4");
+  act(() => root.render(<Tasks w={workspace} close={close} />));
+  expect(cards().filter(card => card.textContent?.includes("20 秒"))).toHaveLength(3);
+});
+
+it("keeps ordinary gallery videos muted during autoplay", () => {
+  act(() => root.render(<Assets w={gallery()} assetId="video-rug" close={close} />));
+  const video = dialog().querySelector("video")!;
+  expect(video.autoplay).toBe(true);
+  expect(video.controls).toBe(true);
+  expect(video.muted).toBe(true);
+});
+
 it("shows a clip interval and keeps the file available on playback error", () => {
   act(() => root.render(<Assets w={w} assetId={clip.id} close={close} />));
   expect(host.querySelector("dialog")?.textContent).toContain("00:42 – 00:57");

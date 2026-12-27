@@ -71,6 +71,6 @@ export const loadServerModelEnv = (env: Environment = process.env): ServerModelE
   if (configured.LLM_API_KEY?.trim() || !path) return configured;
 
   const imported = readWorkBuddyModel(path, env);
-  if (!imported) console.warn("[data-foundry] WORKBUDDY_MODEL_CONFIG does not provide a usable DeepSeek Flash model.");
+  if (!imported) console.warn("[AgentVerse] WORKBUDDY_MODEL_CONFIG does not provide a usable DeepSeek Flash model.");
   return imported ?? configured;
 };

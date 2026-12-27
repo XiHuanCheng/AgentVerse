@@ -320,12 +320,54 @@ export type EnvVariableSpec = {
 export type ReasoningEffort = "off" | "high" | "max";
 
 export type GeneralChatOptions = {
+  modelRoute?: ModelRoute;
   reasoningEffort?: ReasoningEffort;
   image?: { mimeType: "image/png" | "image/jpeg" | "image/webp"; data: string };
 };
 
+// Exact API model and endpoint pair. FlashX and other providers have different tariffs.
+export const FREE_STANDARD_MODEL = {
+  modelName: "glm-4.7-flash",
+  baseUrl: "https://open.bigmodel.cn/api/paas/v4"
+} as const;
+
 export const isDeepSeekFlashModel = (model: string): boolean =>
   /^(?:deepseek-ai\/)?(?:deepseek-flash|deepseek-v4\.1-flash(?:-1017)?)$/iu.test(model);
+
+// Keep "standard" bound to free GLM for existing clients and saved selections.
+// Qwen is a separate, explicit choice within the same tier.
+export const MODEL_ROUTES = ["advanced", "standard", "standard-qwen", "fast"] as const;
+export type ModelRoute = typeof MODEL_ROUTES[number];
+export const ROUTE_MODELS = {
+  advanced: {
+    modelName: "doubao-seed-2-1-lite-260915",
+    baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    label: "火山方舟 豆包 Seed 2.1 Lite"
+  },
+  standard: { ...FREE_STANDARD_MODEL, label: "智谱 GLM-4.7-Flash" },
+  "standard-qwen": {
+    modelName: "qwen3.7-plus",
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    label: "阿里云百炼 千问 3.7 Plus"
+  },
+  fast: {
+    modelName: "deepseek-flash",
+    baseUrl: "https://api.deepseek.com",
+    label: "DeepSeek V4.1 Flash"
+  }
+} as const satisfies Record<ModelRoute, { modelName: string; baseUrl: string; label: string }>;
+
+export function matchesModelRoute(route: ModelRoute, model: string, baseUrl: string): boolean {
+  const expected = ROUTE_MODELS[route];
+  const url = baseUrl.trim().replace(/\/$/u, "");
+  if (route === "fast") {
+    return isDeepSeekFlashModel(model) && (url === expected.baseUrl || url === expected.baseUrl + "/v1");
+  }
+  return model.trim() === expected.modelName && url === expected.baseUrl;
+}
+
+export const isFreeStandardModel = (model: string, baseUrl: string) =>
+  matchesModelRoute("standard", model, baseUrl);
 
 export type EnvConfig = {
   api: {

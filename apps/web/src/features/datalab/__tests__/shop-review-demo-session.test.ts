@@ -16,12 +16,12 @@ const scope = "shop-review-demo-test";
 afterEach(() => window.localStorage.clear());
 
 describe("shop review demo task entry", () => {
-  it("offers a blank task and routes the demo template to its own conversation", () => {
+  it("opens the chat directly and keeps the demo workflow available from the welcome screen", () => {
     const source = readFileSync(resolve("src/features/datalab/data-tasks-app.tsx"), "utf8");
 
-    expect(source).toMatch(/aria-expanded=\{templatesOpen\}[\s\S]*?t\("sidebar\.newTask"\)/);
-    expect(source).toMatch(/onClick=\{\(\) => chooseTask\(\)\}[\s\S]*?t\("shopReviewDemo\.blankTask"\)/);
-    expect(source).toMatch(/onClick=\{\(\) => chooseTask\("shop-review-demo"\)\}[\s\S]*?t\("shopReviewDemo\.title"\)/);
+    expect(source).toMatch(/if \(target === "task"\) \{\s*createSession\(\);\s*return;/);
+    expect(source).not.toContain("av-task-choices");
+    expect(source).toContain("createChatSession(defaultSessionTitle)");
     expect(source).toContain('activeSession?.taskTemplate === "shop-review-demo"');
     expect(source).toMatch(/shopReviewDemoOpen && activeThreadId \? \(\s*<ShopReviewDemoConversation/);
   });

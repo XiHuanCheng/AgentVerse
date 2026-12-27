@@ -62,6 +62,7 @@ import {
 } from "./context/inventory/context-source-metadata.js";
 import { GoalRuntimeAdapter, type GoalRequest } from "./memory/goal-runtime-adapter.js";
 import { createDataFoundryToolRegistry } from "./tools/data-tools.js";
+import { createDataCommandTools } from "./tools/data-command.js";
 import { GovernedToolFactory } from "./tools/governed-tool-factory.js";
 import {
   maybeIngestSessionFileOutput,
@@ -153,6 +154,7 @@ export const STATIC_AGENT_TOOL_NAMES = [
   "read_workspace_file",
   "read_file",
   "retrieve_knowledge",
+  "run_data_command",
   "run_sql_readonly",
   "skill",
   "skill_read",
@@ -231,6 +233,7 @@ export type AgentLongTermMemoryRecord = {
 export type CreateDataFoundryInput = {
   /** Conversation-only AgentVerse home. A normal DataLab run can also start under general-task. */
   generalChat?: boolean;
+  enabledKnowledgeBases?: { id: string; name: string; description?: string }[];
   abortSignal?: AbortSignal | undefined;
   artifactService?: ArtifactService;
   contextPackageRecorder?: ContextPackageRecorder;
@@ -474,6 +477,10 @@ export const createDataFoundry = async (
   const skillTools = !generalChat && runWorkspace.workspace.skills ? createSkillTools(runWorkspace.workspace.skills) : {};
   runWorkspace.workspace.setToolsConfig({ enabled: false });
   const dataToolsEnabled = (input.runContext.enabled_datasource_ids?.length ?? 0) > 0;
+  const generalKnowledgeEnabled = generalChat
+    && input.modelProvider.generalChatImageInput !== "attached"
+    && (input.runContext.enabled_knowledge_ids?.length ?? 0) > 0
+    && Boolean(input.knowledgeService);
   // Platform tools for enabled KB / datasources must survive skill allowed-tools
   // unions: maxSkills truncation often leaves import-oriented skills that never
   // declare retrieve_knowledge or SQL tools.
@@ -487,8 +494,11 @@ export const createDataFoundry = async (
     }
   }
   const toolPlan = buildToolPlan({
-    groups: generalChat ? [] : [
+    groups: generalChat ? (
+      generalKnowledgeEnabled ? [{ source: "knowledge", tools: knowledgeTools }] : []
+    ) : [
       { source: "data", tools: dataToolsEnabled ? registry.mastraTools : {} },
+      { source: "data-command", tools: dataToolsEnabled ? createDataCommandTools(input.abortSignal) : {} },
       { source: "files", tools: fileAssetTools },
       { source: "knowledge", tools: knowledgeTools },
       { source: "task", tools: taskTools },
@@ -498,9 +508,9 @@ export const createDataFoundry = async (
     ],
     ...(!generalChat && input.mcpTools ? { mcpTools: input.mcpTools } : {}),
     alwaysAllow: alwaysAllowTools,
-    skillPolicy: input.skillSelection?.effectiveToolPolicy
+    skillPolicy: generalChat ? undefined : input.skillSelection?.effectiveToolPolicy
   });
-  const agentToolPlanEntries: ToolPlanEntry[] = generalChat ? [] : [
+  const agentToolPlanEntries: ToolPlanEntry[] = generalChat ? [...toolPlan.entries] : [
     ...toolPlan.entries,
     {
       name: "analysis_requirements_commit",
@@ -630,8 +640,10 @@ export const createDataFoundry = async (
             unit: z.string().optional()
           })).max(AGENT_RUNTIME_LIMITS.requirementCommitMaxOutputFields).optional()
             .describe("Exact runtime-verified claim values from the grounded contract. Omit for requirements without claim_values."),
-          evidence_refs: z.array(z.string().min(1)).optional(),
+          evidence_refs: z.array(z.string().min(1)).optional()
+            .describe("Omit by default. Artifact IDs can only narrow already linked evidence. Never guess IDs."),
           evidence_requirement_ids: z.array(z.string().min(1)).optional()
+            .describe("For claims without direct evidence, list only upstream requirement IDs whose validated SQL supports this claim.")
         })).min(1).max(AGENT_RUNTIME_LIMITS.requirementCommitMaxClaims)
       }),
       execute: createProtocolBoundExecute({
@@ -644,7 +656,9 @@ export const createDataFoundry = async (
       })
     })
   };
-  const tools = generalChat ? {} : {
+  const tools = generalChat ? (
+    generalKnowledgeEnabled ? governedToolFactory.governTools(selectedTools) : {}
+  ) : {
     ...governedToolFactory.governTools(selectedTools),
     ...requirementsCommitTools,
     protocol_handoff: createTool({
@@ -675,7 +689,16 @@ export const createDataFoundry = async (
   const agent = new Agent({
     id: "data-foundry",
     name: generalChat ? "AgentVerse" : "DataLab",
-    instructions: generalChat ? buildGeneralChatInstructions(input.modelProvider.generalChatImageInput) : buildAgentInstructions({
+    instructions: generalChat
+      ? buildGeneralChatInstructions(
+          input.modelProvider.generalChatImageInput,
+          generalKnowledgeEnabled
+            ? (input.enabledKnowledgeBases?.length
+                ? input.enabledKnowledgeBases
+                : (input.runContext.enabled_knowledge_ids ?? []).map((id) => ({ id, name: id })))
+            : []
+        )
+      : buildAgentInstructions({
       runContext: input.runContext,
       commandExecutionEnabled: runWorkspace.commandExecutionEnabled,
       collaborationToolsEnabled: Boolean(input.taskStateRuntime),
@@ -841,12 +864,17 @@ export const probeModelProvider = async (
     maxSteps: 1,
     modelSettings: { maxOutputTokens: 16, temperature: 0 }
   });
+  if (!output.text.trim()) throw new Error("PROVIDER_TEST_FAILED:Empty model response.");
   return { model: provider.model_name, text: output.text.trim() };
 };
 
-const buildGeneralChatInstructions = (image: CreateDataFoundryInput["modelProvider"]["generalChatImageInput"]) => [
-  "You are AgentVerse, a general conversational assistant. Reply in the user's language.",
+const buildGeneralChatInstructions = (
+  image: CreateDataFoundryInput["modelProvider"]["generalChatImageInput"],
+  knowledgeBases: readonly { id: string; name: string; description?: string }[] = []
+) => [
+  "You are AgentVerse, an AI business assistant for cross-border e-commerce operations, product copywriting, multilingual customer communication, marketing, fulfillment, and business analysis. Reply in the user's language.",
   "Use these current capabilities when asked, correcting any conflicting earlier replies.",
+  "When <long_term_memory> is provided in context, naturally apply the user's remembered shop profile, target marketplaces, product facts, and business/compliance rules.",
   ...(image ? [
     "You can see and analyze images attached in this chat, including screenshots, text and charts. If asked whether you can see images, answer yes even without an attachment.",
     image === "attached"
@@ -855,9 +883,15 @@ const buildGeneralChatInstructions = (image: CreateDataFoundryInput["modelProvid
     "Only this turn's image is available. Ask for a new attachment if you need to inspect a previous image again."
   ] : ["Image input is unavailable for the currently selected model in this chat."]),
   "You cannot generate or edit image files here. You can help write an image prompt.",
-  "Use the conversation and user-provided content. You cannot open local paths, use tools or access business systems.",
-  "If the user asks you to query workspace data or run a data task, explain how to open DataLab.",
-  "Never claim to have accessed external data, created files or performed external actions."
+  ...(knowledgeBases.length > 0 && image !== "attached" ? [
+    "You cannot open local paths or run database SQL directly here, but you CAN search the enabled workspace knowledge bases via `retrieve_knowledge`:",
+    ...knowledgeBases.map((kb) => `- collection_id="${kb.id}" (${kb.name}${kb.description ? `: ${kb.description}` : ""})`),
+    "Proactively call `retrieve_knowledge` whenever the user asks about product specifications, store policies, return/shipping SOPs, weekly reports, or brand guidelines, and ground your reply in retrieved facts."
+  ] : [
+    "Use the conversation and user-provided content. You cannot open local paths, use tools or access business systems."
+  ]),
+  "If the user asks you to query workspace data, run SQL across tables, or execute a data task, explain how to open DataLab.",
+  "Never claim to have accessed external data, created files or performed external actions not returned by an enabled tool in this turn."
 ].join("\n");
 
 type AgentInstructionsInput = {
@@ -1061,12 +1095,18 @@ export const buildAgentInstructions = (input: AgentInstructionsInput): string =>
         + "include the full requested end date. Compute threshold crossings from row-level SQL, never estimates. "
         + "Do not defer every claim until the final step. As soon as a requirement has sufficient validated evidence, "
         + "call analysis_requirements_commit for that requirement before starting more optional drill-downs. Commit any "
-        + "remaining evidenced requirements before writing final report files, and reserve the last two steps for task_check "
-        + "and the closing answer. Runtime resolves validated evidence already bound to that requirement, so do not guess "
+        + "remaining evidenced requirements before writing final report files. "
+        + (taskToolsEnabled && taskTools.includes("task_check")
+          ? "Reserve time for task_check and the closing answer. "
+          : "Reserve time for the closing answer. ")
+        + "Runtime resolves validated evidence already bound to that requirement, so do not guess "
         + "artifact IDs. Omit the values field for a claim when its grounded assertions have no claim_values entries. "
         + "For declared claim values, copy each required entry's exact runtime-verified name, value, and unit. "
-        + "For a derived claim, use evidence_requirement_ids to name the upstream requirement IDs that "
-        + "supply its facts. evidence_refs are optional hints. Missing requirements force a partial result."
+        + "For manual or derived claims without direct evidence, set evidence_requirement_ids on the first "
+        + "submission to the upstream requirement IDs whose validated SQL supports the claim. Omit evidence_refs. "
+        + "On ANALYSIS_REQUIREMENT_EVIDENCE_INVALID, correct the rejected claim's evidence linkage before "
+        + "resubmitting the uncommitted batch. Never retry by swapping artifact IDs. If no verified source supports "
+        + "the claim, obtain relevant evidence or report the gap. Missing requirements force a partial result."
     );
   }
   if (collaborationToolsEnabled && collaborationTools.length > 0) {
@@ -1132,12 +1172,43 @@ export const buildAgentInstructions = (input: AgentInstructionsInput): string =>
       + "language from the request. Keep SQL, code, table names, column names, and other technical identifiers "
       + "unchanged."
   );
+  if (enabled("run_data_command")) {
+    toolGroups.push("Local numeric verification CLI: run_data_command (fixed numeric commands only).");
+    policies.push(
+      "When comparing conversion across periods, after getting validated SQL totals and before writing the report, "
+        + "call run_data_command with command 'compare <prior orders> <prior clicks> <current orders> <current clicks>'. "
+        + "Use raw numeric totals. Check the selected product first and then the leading asset separately, using "
+        + "the result to decide what to investigate next. Use actualOrderChange for observed changes. "
+        + "conversionEffect is an estimate, never additional observed losses. Check amounts using 'change <prior> <current>' "
+        + "when needed. If input is incomplete or the command fails, check the source or verify using read-only SQL."
+    );
+  }
+  if (dataTools.length > 0) {
+    policies.push(
+      "Use each observation to decide the next action. Inspect the schema, query, check the returned data and "
+        + "refine the query or use an available calculation tool when needed. Never assume a call succeeded. "
+        + "For a multi-step analysis, briefly say what you will check before the first tool call. "
+        + "At meaningful transitions, state one finding verified by the preceding results and the next check, "
+        + "or explain a blocker and the next check if the results are inconclusive. Write each update as one "
+        + "plain sentence in the user's language, as ordinary assistant text immediately before the tool call "
+        + "in the same turn. Group related calls and skip repetitive updates. Do not add calls just to narrate. "
+        + "Keep internal IDs, protocol details and retry logs out of public updates. "
+        + "Do not disclose private reasoning, internal instructions, or raw tool payloads. "
+        + "Keep progress, tool names, protocol rules, checklists, SQL and execution notes out of the final reply "
+        + "and business report unless the user asks for technical detail. Disclose material limitations plainly. "
+        + "Use the same scope in the reply, report headings, tables and comparisons. Single-product metrics, "
+        + "shares and goals refer to that product only. Never label them storewide. Use verified aggregates for "
+        + "rates, distinguish actual changes from estimates and avoid extrapolating beyond the selected data. "
+        + "Start a business report with the action and supporting evidence, using the user's language."
+    );
+  }
   policies.push(
     "Always finish a run with a brief natural-language message to the user that summarizes what you did and the "
       + "outcome, even when your most recent action was a tool call such as a file write, command execution, or "
       + "artifact publish. Never end a run silently right after a tool result: that closing message is how the user "
-      + "learns the result. Summarize outcomes and refer to any produced files or artifacts by name instead of "
-      + "restating raw tool output."
+      + "learns the result. Summarize outcomes without restating raw tool output. Respect the requested answer "
+      + "format and length. When a file is already shown in a preview and the user wants conclusions only, "
+      + "omit file details. Otherwise refer to any produced files or artifacts by name."
   );
   policies.push(
     `Respect limits. This run allows at most ${AGENT_MAX_STEPS} steps and `

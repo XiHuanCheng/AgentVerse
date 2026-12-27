@@ -60,7 +60,7 @@ When creating resources through REST API, put credentials in resource configurat
 
 ## Identity and sessions
 
-AgentVerse only supports cookie-based password sessions. Dev tokens, `/api/v1/dev/*`, and `DATAFOUNDRY_AUTH_MODE` are removed.
+AgentVerse only supports cookie-based password sessions. Dev tokens, `/api/v1/dev/*`, and the legacy authentication mode switch have been removed.
 
 Required settings:
 
@@ -83,9 +83,9 @@ Two formal environments share the same start commands:
 
 `/api/v1/auth/*` covers registration, login, email verification, password reset, logout, session listing, and password change. Unsafe requests require `X-CSRF-Token` from the `df_csrf` cookie. The session cookie is `df_session`. Cookie `Path` / `Secure` follow `AUTH_PUBLIC_BASE_URL` (HTTPS ⇒ `Secure`; pathname prefix becomes cookie path). `AUTH_EMAIL_DELIVERY=test` is rejected unless `AUTH_PUBLIC_BASE_URL` is loopback.
 
-Leave `NEXT_PUBLIC_AGENT_RUNTIME_URL` / `NEXT_PUBLIC_CONFIG_API_URL` empty so the browser uses the same-origin Next BFF; point the upstream API with `API_PROXY_TARGET` in `apps/web/.env.local`. Start with `npm run build && npm run build:web && npm run start:api && npm run start:web`. Real-production reverse-proxy sample: `deploy/nginx.datafoundry.conf.example`.
+Leave `NEXT_PUBLIC_AGENT_RUNTIME_URL` / `NEXT_PUBLIC_CONFIG_API_URL` empty so the browser uses the same-origin Next BFF; point the upstream API with `API_PROXY_TARGET` in `apps/web/.env.local`. Start with `npm run build && npm run build:web && npm run start:api && npm run start:web`. Real-production reverse-proxy sample: `deploy/nginx.agentverse.conf.example`.
 
-If an old `.env` still has `DATAFOUNDRY_AUTH_MODE=password`, the API ignores that value; `./deploy.sh deploy` strips it from written config. `DATAFOUNDRY_AUTH_MODE=dev` fails startup.
+When upgrading, remove the legacy authentication mode settings ending in `_AUTH_MODE` from `.env`. The API ignores the old value `password` and refuses to start with `dev`. Running `./deploy.sh deploy` removes these legacy settings automatically.
 
 Password-only does **not** migrate Metadata databases that still have `users.dev_token`. Opening such a DB fails with `METADATA_SCHEMA_INCOMPATIBLE`. Stop the stack, reset `STORAGE_ROOT_DIR` / `METADATA_DB_PATH` / `MASTRA_STORAGE_PATH` / `FILE_ASSET_STORAGE_ROOT` / `WORKSPACE_ROOT` (or point them at empty paths), restart, and register again. There is no in-place schema upgrade for this cutover.
 

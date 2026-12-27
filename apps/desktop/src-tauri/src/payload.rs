@@ -46,7 +46,7 @@ pub fn prepare(services: &Services, resources: &Path, data_dir: &Path) -> Result
     Ok(destination)
 }
 
-fn runtime_is_complete(directory: &Path) -> bool {
+pub(crate) fn runtime_is_complete(directory: &Path) -> bool {
     [
         MARKER,
         "node.exe",
@@ -87,7 +87,7 @@ fn extract(
         .stderr(Stdio::from(stderr))
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     services
-        .unpack(command, staging)
+        .run_startup_job(command, staging, "runtime extractor")
         .map_err(|error| format!("{error}\nExtraction log: {}", log.display()))
 }
 

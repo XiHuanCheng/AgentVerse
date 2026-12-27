@@ -79,7 +79,8 @@ describe("quick start guide integration", () => {
     const page = source("src/features/datalab/data-tasks-app.tsx");
 
     expect(page).toContain("clearDraftPromptRequest");
-    expect(page).toContain("onCreateSession={createSession}");
+    const createSession = page.slice(page.indexOf("const createSession ="), page.indexOf("const renameSession ="));
+    expect(createSession).toMatch(/setDraftPromptRequest\([^;]*text: ""/);
     expect(page).toContain("clearDraftPromptRequest();");
   });
 

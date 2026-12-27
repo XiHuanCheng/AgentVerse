@@ -16,9 +16,9 @@ import {
   useFrontendTool,
   useRenderTool,
 } from "@copilotkit/react-core/v2";
-import type { EvidenceRef } from "@datafoundry/contracts";
+import { matchesModelRoute, MODEL_ROUTES, ROUTE_MODELS, type EvidenceRef } from "@datafoundry/contracts";
 import nextDynamic from "next/dynamic";
-import { Children, cloneElement, isValidElement, useCallback, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useCallback, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ComponentType, MouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { z } from "zod";
 import {
@@ -34,7 +34,10 @@ import {
   deleteChatSession,
   deriveSnippetTitle,
   emptyPerRunFileSelection,
+  getDataChatHistory,
+  isTaskThread,
   sortChatSessions,
+  sessionRunnableDatasourceIds,
   togglePinChatSession,
   emptyPerRunSelection,
   fileMentionFromArtifact,
@@ -43,7 +46,6 @@ import {
   filterWorkspaceAssetFiles,
   getEnabledLlmItems,
   hasCapability,
-  toolDisplayTitle,
   loadActiveLlmId,
   loadChatSessions,
   mergeServerChatSessions,
@@ -82,23 +84,10 @@ import {
 } from "../../workbench/workspace-state";
 import { configApi } from "../../lib/config-api/client";
 import { ConfigApiError } from "../../lib/config-api";
-import {
-  hasMeaningfulText,
-  isOrphanPreambleMergedIntoFollowingToolStep,
-  mergeMessagesForStepContext,
-  messageTextContent,
-  reasoningMessageAbsorbedByFollowingToolStep,
-  resolveToolStepThoughtContent,
-} from "./assistant-thought-content";
+import { mergeMessagesForStepContext, messageTextContent } from "./assistant-thought-content";
+import { buildTurnActivity, separateAnswer, visibleAssistantText } from "./turn-activity";
+import { TurnActivityView } from "./components/chat/TurnActivityView";
 import { createChatTextareaKeyDownHandler } from "./chat-textarea-submit";
-import {
-  isDisplayableToolName,
-  resolveCollaborationCompletedStepLabel,
-  resolveCollaborationStepLabel,
-  resolveStepBadgePresentation,
-  resolveStepSummaryText,
-  resolveToolStepActionLabel,
-} from "./step-display-label";
 import { JobProgressBanner } from "./components/JobProgressBanner";
 import {
   formatConfigTestError,
@@ -146,8 +135,6 @@ const DataLinkPanel = nextDynamic(
   () => import("./components/DataLinkPanel").then((m) => m.DataLinkPanel),
   { ssr: false, loading: () => null },
 );
-const isTaskThread = (session: ChatSession) => session.taskTemplate !== "platform-ops-demo";
-
 const OperationsPanel = nextDynamic(
   () => import("./operations/OperationsPanel"),
   { ssr: false },
@@ -174,15 +161,17 @@ const DatasourceTypeGallery = nextDynamic(
 );
 import { DatasourceTypeIcon } from "./components/DatasourceTypeIcon";
 import { OperationsMenu, useOperationsNavigation, type OperationsNav } from "./operations/Navigation";
+import { TikTokMonitorProvider, useTikTokIncident, MonitorNotice } from "./operations/TikTokMonitor";
+import { TK_DATASOURCE_ID } from "./operations/tiktok-prompt";
+import TikTokConversation from "./operations/TikTokConversation";
 import type { ShellProps } from "../../workbench/contract";
-import { DataLabGuide, DataSidebarGeneralHistory, ModuleLinks, SidebarSearch, useDataLabActive } from "../../workbench/Sidebar";
-import { DataHistoryFolder } from "../../workbench/DataHistoryFolder";
+import { DataLabGuide, History, ModuleLinks } from "../../workbench/Sidebar";
 import {
-  Activity, BookOpen, ChevronDown, Cpu, Database, FilePlus2, FolderOpen,
-  MessageSquare, Network, Plus, Store, Wrench,
+  Activity, BookOpen, ChartNoAxesCombined, Cpu, Database, FolderInput, FolderOpen,
+  Network, Plus, Store, Wrench,
 } from "lucide-react";
 import { ChatHeader } from "../../workbench/chat/ChatHeader";
-import { presentArtifacts } from "./artifact-presentation";
+import { latestReport, linkReportMentions, presentArtifacts, reportLinks } from "./artifact-presentation";
 import { DataTaskChatInput } from "./components/chat/DataTaskChatInput";
 import { ChatArtifactsPopover } from "./components/chat/ChatArtifactsPopover";
 import {
@@ -262,15 +251,6 @@ import {
   useDataTaskIdentity,
 } from "../../workbench/identity";
 import type { LiveRun } from "./live-run-state";
-import {
-  buildCollapsedStepSummary,
-  buildStepToolSummaries,
-  buildToolChipSummaries,
-  stepElapsedLabel,
-  type StepToolStatus,
-  type StepToolSummaryInput,
-  type ToolChipSummary,
-} from "./step-tool-summary";
 import { ToolFormattedParams, ToolFailureResult, ToolFormattedResult } from "./tool-result-format";
 import { parseSchemaToolResult } from "./tool-result-normalize";
 import {
@@ -291,6 +271,7 @@ import { PanelResizeHandle } from "./components/layout/PanelResizeHandle";
 import {
   ChatInitializingState,
   DataTaskWelcomeScreen,
+  type UseExamplePrompt,
 } from "./components/chat/DataTaskWelcome";
 import { SessionSchemaMenu } from "./components/chat/SessionResourceSummary";
 import { SessionConversationRestore } from "./components/chat/SessionConversationRestore";
@@ -308,10 +289,8 @@ import {
 } from "./components/chat/collaboration-responses";
 import { RichMarkdown } from "../../workbench/chat/ArtifactMarkdownPreview";
 import {
-  findPendingCollaborationToolCall,
   messageHostsPendingCollaborationSlot,
   shouldShowCollaborationRecapOnMessage,
-  shouldShowPendingInterruptOnMessage,
 } from "./collaboration-recap";
 import {
   AgentMessageRenderSync,
@@ -319,10 +298,7 @@ import {
   useAgentMessageRenderSnapshot,
 } from "./agent-message-render-sync";
 import {
-  resolveAssistantLiveToolCalls,
-  resolveAssistantToolStepNumber,
   resolveStepAssistantFlags,
-  shouldHideProcessStepForTimelineCollapse,
 } from "./step-assistant-state";
 import { btnSecondaryClass, panelTitleClass } from "./ui-tokens";
 import {
@@ -1043,6 +1019,16 @@ export function DataLab({ shell }: { shell: ComponentType<ShellProps> }) {
   );
 }
 
+// Scope the ordinary conversation to the read-only shop database, including follow-ups.
+function tikTokChatConfig(store: WorkspaceConfigStore): ChatSession["config"] {
+  return { disabled: {
+    db: store.db.filter(item => item.id !== TK_DATASOURCE_ID).map(item => item.id),
+    kb: store.kb.map(item => item.id),
+    mcp: store.mcp.map(item => item.id),
+    skill: [],
+  } };
+}
+
 function DataTaskWorkspace({
   shell: Shell,
   identityScopeKey,
@@ -1090,7 +1076,6 @@ function DataTaskWorkspace({
   }, []));
   const closeOperations = operations.close;
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<TaskSelection>(null);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
   const [userSidebarCollapsed, setUserSidebarCollapsed] = useState(false);
@@ -1189,13 +1174,14 @@ function DataTaskWorkspace({
     setSelectedEvidenceRefs([]);
   }, []);
 
-  const filePreviewBlocked = Boolean(configPanel) || xhsWorkbenchOpen || Boolean(operations.location);
+  const layoutEnabled = !configPanel && !xhsWorkbenchOpen;
+  const filePreviewBlocked = !layoutEnabled || Boolean(operations.location);
   const showFilePreview = !filePreviewBlocked && filePreview.isOpen;
   const {
     containerRef: gridRef,
     viewportWidth: workspaceViewportWidth,
     isViewportResizing,
-  } = useWorkspaceViewportWidth(!filePreviewBlocked);
+  } = useWorkspaceViewportWidth(layoutEnabled);
 
   const {
     width: leftPanelWidth,
@@ -1203,7 +1189,7 @@ function DataTaskWorkspace({
     onResizeStart: onLeftPanelResizeStart,
     resetWidth: resetLeftPanelWidth,
   } = useLeftPanelResize({
-    enabled: !filePreviewBlocked && !userSidebarCollapsed,
+    enabled: layoutEnabled && !userSidebarCollapsed,
   });
 
   // Cap the right panel drag to what still fits *alongside the current left
@@ -1222,7 +1208,7 @@ function DataTaskWorkspace({
     onResizeStart: onRightPanelResizeStart,
     resetWidth: resetRightPanelWidth,
   } = usePanelResize({
-    enabled: !filePreviewBlocked,
+    enabled: layoutEnabled,
     maxWidth: rightPanelDockableMaxWidth,
   });
 
@@ -1236,7 +1222,7 @@ function DataTaskWorkspace({
     userRightPanelOpen: showFilePreview,
     rightPanelWidth,
     leftPanelWidth,
-    enabled: !filePreviewBlocked && layoutHydrated,
+    enabled: layoutEnabled && layoutHydrated,
   });
 
   useEffect(() => {
@@ -1419,7 +1405,15 @@ function DataTaskWorkspace({
   );
 
   const activeAgentId = activeThreadId ? dataTaskSessionAgentId(activeThreadId) : runtimeAgentId;
-  const sessionThreadIds = useMemo(() => sessions.filter(isTaskThread).map((session) => session.threadId), [sessions]);
+  const monitor = useTikTokIncident(identityScopeKey, { location: operations.location, open: openOperations });
+  const chatThreads = useMemo(() => getDataChatHistory(sessions), [sessions]);
+  // An empty local draft needs a thread for the composer, but isn't a recent task yet.
+  const dataChatHistory = useMemo(() => {
+    const history = chatThreads.filter(s => s.lastMessageAt != null || s.titleSource !== "default"
+      || s.taskTemplate || s.pinned || s.title !== defaultSessionTitle);
+    return monitor?.session ? sortChatSessions([monitor.session, ...history]) : history;
+  }, [chatThreads, defaultSessionTitle, monitor?.session]);
+  const sessionThreadIds = useMemo(() => chatThreads.map((session) => session.threadId), [chatThreads]);
   const sessionAgentsReady = useSessionAgentRegistry(sessionThreadIds);
   const activeDatasourceId = resolveActiveDatasourceId(
     workspaceConfig,
@@ -1583,25 +1577,14 @@ function DataTaskWorkspace({
     });
   }, [cancelCurrentRun]);
 
-  const orderedSessions = useMemo(() => sortChatSessions(sessions), [sessions]);
-  const filteredSessions = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-    return normalizedQuery
-      ? orderedSessions.filter((session) =>
-          session.title.toLowerCase().includes(normalizedQuery),
-        )
-      : orderedSessions;
-  }, [query, orderedSessions]);
-
   useEffect(() => {
     if (pendingBranchRun && activeThreadId && pendingBranchRun.sessionId !== activeThreadId) {
       setPendingBranchRun(null);
     }
   }, [activeThreadId, pendingBranchRun]);
 
-  const demoSessionTitle = t("shopReviewDemo.title");
-  const createSession = useCallback((taskTemplate?: ChatSession["taskTemplate"]) => {
-    const next = createChatSession(taskTemplate ? demoSessionTitle : defaultSessionTitle, taskTemplate);
+  const createSession = useCallback(() => {
+    const next = createChatSession(defaultSessionTitle);
     setSessions((current) => sortChatSessions([next, ...current]));
     setActiveSessionId(next.id);
     setSelection(null);
@@ -1609,8 +1592,8 @@ function DataTaskWorkspace({
     setWorkspaceFilesPanelOpen(false);
     closeOperations();
     setXhsWorkbenchOpen(false);
-    clearDraftPromptRequest();
-  }, [clearDraftPromptRequest, defaultSessionTitle, demoSessionTitle]);
+    setDraftPromptRequest(current => ({ id: (current?.id ?? 0) + 1, text: "" }));
+  }, [closeOperations, defaultSessionTitle]);
 
   const renameSession = useCallback((sessionId: string, title: string) => {
     setSessions((current) => renameChatSession(current, sessionId, title));
@@ -1784,7 +1767,7 @@ function DataTaskWorkspace({
             : session;
         return {
           ...titled,
-          lastMessageAt: titled.lastMessageAt ?? now,
+          lastMessageAt: now,
           updatedAt: now,
         };
       }),
@@ -2043,10 +2026,22 @@ function DataTaskWorkspace({
       kind: "artifact",
       artifact,
       sessionId: activeThreadId,
-      runId: liveRun.runId,
+      runId: artifact.runId ?? liveRun.runId,
     }]);
     setSelection({ type: "artifact", id: artifact.id });
   }, [activeThreadId, liveRun.runId, openFileTabs]);
+
+  const report = latestReport(visibleArtifacts, liveRun.runId);
+  const openedReports = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!activeThreadId || !report || filePreviewBlocked || workspaceFilesPanelOpen) return;
+    if (liveRun.runStatus === "running" || liveRun.runStatus === "suspended") return;
+    // Only a newly generated version or first restore may override a manual collapse.
+    const key = JSON.stringify([report.id, report.fileId, report.version]);
+    if (openedReports.current.get(activeThreadId) === key) return;
+    openedReports.current.set(activeThreadId, key);
+    openArtifact(report);
+  }, [activeThreadId, report, filePreviewBlocked, workspaceFilesPanelOpen, liveRun.runStatus, openArtifact]);
 
   const openMockReport = (report: MockOperationsReportDto) => {
     openFileTabs([{
@@ -2136,19 +2131,19 @@ function DataTaskWorkspace({
   };
 
   const leaveData = useCallback(() => setIsTraceOpen(false), []);
-  const dataSearch = () => {
-    setUserSidebarCollapsed(false);
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".av-datalab .av-find-data")?.click());
-  };
-  const openOperations: OperationsNav["open"] = (where) => {
+  function openOperations(where: Parameters<OperationsNav["open"]>[0]) {
     setSelection(null);
     setIsTraceOpen(false);
     setConfigPanel(null);
     setWorkspaceFilesPanelOpen(false);
     setXhsWorkbenchOpen(false);
     operations.open(where);
-  };
+  }
   const selectDataSession = (sessionId: string) => {
+    if (monitor?.session?.id === sessionId) {
+      monitor.open("chat");
+      return;
+    }
     const selected = sessions.find(session => session.id === sessionId);
     if (selected?.taskTemplate === "platform-ops-demo") {
       openOperations({view: "overview", sessionId: selected.threadId});
@@ -2165,13 +2160,37 @@ function DataTaskWorkspace({
     setXhsWorkbenchOpen(false);
     clearDraftPromptRequest();
   };
+  const rightResizeHandle = (label: string) => (
+    <PanelResizeHandle
+      edge="left"
+      width={rightPanelWidth}
+      minWidth={RIGHT_PANEL_MIN_WIDTH}
+      maxWidth={rightPanelDockableMaxWidth}
+      label={label}
+      isResizing={isRightPanelResizing}
+      onResizeStart={onRightPanelResizeStart}
+      onReset={resetRightPanelWidth}
+    />
+  );
   return (
     <Shell models={getEnabledLlmItems(workspaceConfig)} modelId={activeLlmId}
       onModel={setActiveLlmId} loading={workspaceLoading}
-      sidebarWidth={leftPanelWidth} toggleData={toggleSidebar} dataSearch={dataSearch} leaveData={leaveData}
-      dataSessions={orderedSessions} onDataSession={(id) => {
+      sidebarWidth={leftPanelWidth} toggleData={toggleSidebar} dataSearch={() => setUserSidebarCollapsed(false)} leaveData={leaveData}
+      unavailableShortcuts={(["files", "kb", "skill", "mcp"] as const).filter(target =>
+        !capabilitiesReady || !(target === "files" ? hasCapability("files") : isResourcePanelSupported(target)))}
+      openShortcut={target => {
         setUserSidebarCollapsed(false);
-        setQuery("");
+        if (target === "task") {
+          createSession();
+          return;
+        }
+        closeOperations();
+        setXhsWorkbenchOpen(false);
+        setWorkspaceFilesPanelOpen(target === "files");
+        setConfigPanel(target === "files" ? null : target);
+      }}
+      dataSessions={dataChatHistory} onDataSession={(id) => {
+        setUserSidebarCollapsed(false);
         selectDataSession(id);
       }}
       configure={() => {
@@ -2180,6 +2199,8 @@ function DataTaskWorkspace({
         setXhsWorkbenchOpen(false);
         setConfigPanel("llm");
       }}>
+    <TikTokMonitorProvider value={monitor}>
+    <DataLabGuide><MonitorNotice/></DataLabGuide>
     <BackendToolRuntimeProvider runtime={backendToolRuntime}>
       <DataTaskToolRenderers onSelectToolAction={handleSelectToolAction} />
       <div
@@ -2205,7 +2226,7 @@ function DataTaskWorkspace({
         }}
       >
       <SessionPane
-        activeSessionId={operations.location ? operations.location.sessionId ?? null : activeSession?.id ?? null}
+        activeSessionId={monitor?.inChat ? monitor.session?.id ?? null : operations.location ? operations.location.sessionId ?? null : activeSession?.id ?? null}
         activeConfigPanel={configPanel}
         activeFilesPanel={workspaceFilesPanelOpen}
         activeXhsWorkbench={xhsWorkbenchOpen}
@@ -2214,21 +2235,26 @@ function DataTaskWorkspace({
         isLeftPanelResizing={isLeftPanelResizing}
         onLeftPanelResizeStart={onLeftPanelResizeStart}
         onResetLeftPanelWidth={resetLeftPanelWidth}
-        filteredSessions={filteredSessions}
-        query={query}
-        sessionCount={sessions.length}
+        sessionCount={dataChatHistory.length}
         runningThreadIds={runningThreadIds}
         capabilitiesReady={capabilitiesReady}
-        onCreateSession={createSession}
         onOpenConfigPanel={openConfigPanel}
-        operationsNav={{ location: operations.location, open: openOperations }}
+        operationsNav={{
+          location: operations.location,
+          open: openOperations,
+          xhsActive: xhsWorkbenchOpen,
+          openXhs: openXhsWorkbench,
+        }}
         onOpenXhsWorkbench={openXhsWorkbench}
-        onQueryChange={setQuery}
         onToggleCollapse={toggleSidebar}
         onSelectSession={selectDataSession}
-        onRenameSession={renameSession}
-        onDeleteSession={deleteSession}
-        onTogglePinSession={togglePinSession}
+        onRenameSession={(id, title) => id === monitor?.session?.id ? monitor.rename(title) : renameSession(id, title)}
+        onDeleteSession={(id) => {
+          if (id !== monitor?.session?.id) return deleteSession(id);
+          monitor.remove();
+          if (monitor.inChat) closeOperations();
+        }}
+        onTogglePinSession={id => id === monitor?.session?.id ? monitor.togglePin() : togglePinSession(id)}
         workspaceConfig={workspaceConfig}
         quickStartGuide={!operations.location &&
           <DataLabGuide>
@@ -2252,10 +2278,14 @@ function DataTaskWorkspace({
         }
       />
 
-      {operations.location ? (
+      {operations.location?.monitor === "chat" ? (
+        <TikTokConversation onBack={() => { closeOperations(); if (!activeSession) createSession(); }}/>
+      ) : operations.location ? (
         <OperationsPanel
           key={operations.visit}
           initial={operations.location}
+          panelWidth={rightPanelWidth}
+          resizeHandle={rightResizeHandle(t("sidebar.resizeOperationsAssistant"))}
           onLocation={operations.update}
           onRemember={operations.remember}
           history={historyReady ? sessions : undefined}
@@ -2384,18 +2414,38 @@ function DataTaskWorkspace({
         onOpenLocalFiles={openLocalFilePicker}
         onOpenWorkspaceFiles={openWorkspaceFilesPanel}
         fileSidebarOpen={showFilePreview}
-        onToggleFileSidebar={() => setFileSidebarOpen(!showFilePreview)}
+        onToggleFileSidebar={() => {
+          if (!showFilePreview && !filePreview.tabs.length && report) openArtifact(report);
+          else setFileSidebarOpen(!showFilePreview);
+        }}
         localFileError={localFileError?.sessionId === activeThreadId ? localFileError?.message : undefined}
         onViewMockReport={openMockReport}
         onViewShopReviewReport={openShopReviewReport}
         onOpenXhsRectification={openXhsRectification}
         onChatColumnWidthChange={setChatColumnWidth}
-        onUseExamplePrompt={(text) =>
+        onUseExamplePrompt={(text, template) => {
+          const demo = template === "shop-review-demo";
+          if (template || activeSession?.taskTemplate === "shop-review-demo") {
+            setSessions(current => current.map(session => {
+              if (session.id !== activeSessionId) return session;
+              return {
+                ...session,
+                taskTemplate: demo ? "shop-review-demo" : undefined,
+                title: session.titleSource === "user" ? session.title
+                  : demo ? t("shopReviewDemo.title") : defaultSessionTitle,
+                config: template === "tiktok-sql" ? tikTokChatConfig(workspaceConfig) : session.config,
+              };
+            }));
+          }
+          if (demo) {
+            clearDraftPromptRequest();
+            return;
+          }
           setDraftPromptRequest((current) => ({
             id: (current?.id ?? 0) + 1,
             text,
-          }))
-        }
+          }));
+        }}
         capabilitiesReady={capabilitiesReady}
         pendingBranchRun={pendingBranchRun}
         onPendingBranchRunDispatched={() => setPendingBranchRun(null)}
@@ -2426,18 +2476,7 @@ function DataTaskWorkspace({
       />
       {showFilePreview ? (
         <div className={rightPanelOpen ? "relative isolate flex h-full min-h-0 min-w-0" : "contents"}>
-          {rightPanelOpen ? (
-            <PanelResizeHandle
-              edge="left"
-              width={rightPanelWidth}
-              minWidth={RIGHT_PANEL_MIN_WIDTH}
-              maxWidth={rightPanelDockableMaxWidth}
-              label={t("filePreview.resize")}
-              isResizing={isRightPanelResizing}
-              onResizeStart={onRightPanelResizeStart}
-              onReset={resetRightPanelWidth}
-            />
-          ) : null}
+          {rightPanelOpen && rightResizeHandle(t("filePreview.resize"))}
           <WorkspaceFilePreview
             key={activeThreadId}
             tabs={previewTabs}
@@ -2473,6 +2512,7 @@ function DataTaskWorkspace({
       />
     </div>
     </BackendToolRuntimeProvider>
+    </TikTokMonitorProvider>
     </Shell>
   );
 }
@@ -3005,50 +3045,6 @@ const ToolActionSelectionContext = createContext<
 const ChatArtifactOpenContext = createContext<((artifact: DataArtifact) => void) | null>(null);
 
 const ConversationBranchActionsContext = createContext<ConversationBranchActions | null>(null);
-const ProcessTimelineCollapseContext = createContext<{
-  collapsed: boolean;
-  toggle: () => void;
-}>({
-  collapsed: false,
-  toggle: () => {},
-});
-
-type AssistantToolCallLike = {
-  id?: string;
-  function?: { name?: string };
-};
-
-function buildStepElapsedInput(input: {
-  toolCalls: AssistantToolCallLike[];
-  liveRun: LiveRun | null;
-  isActive: boolean;
-}): { status: StepToolStatus; startedAtMs?: number; finishedAtMs?: number } {
-  const liveById = new Map(input.liveRun?.toolCalls.map((call) => [call.id, call]) ?? []);
-  const liveCalls = input.toolCalls
-    .map((call) => (call.id ? liveById.get(call.id) : undefined))
-    .filter((call): call is LiveRun["toolCalls"][number] => Boolean(call));
-  if (liveCalls.length === 0) {
-    return { status: input.isActive ? "running" : "success" };
-  }
-  const status: StepToolStatus = liveCalls.some((call) => call.status === "failed")
-    ? "failed"
-    : liveCalls.some((call) => call.status === "running")
-      ? "running"
-      : "success";
-  const starts = liveCalls
-    .map((call) => call.startedAtMs)
-    .filter((value): value is number => value !== undefined);
-  const finishes = liveCalls
-    .map((call) => call.finishedAtMs)
-    .filter((value): value is number => value !== undefined);
-  return {
-    status,
-    ...(starts.length > 0 ? { startedAtMs: Math.min(...starts) } : {}),
-    ...(status !== "running" && finishes.length > 0
-      ? { finishedAtMs: Math.max(...finishes) }
-      : {}),
-  };
-}
 
 function AssistantReplyFooter({ messageId, content, dateTime }: {
   messageId: string;
@@ -3065,17 +3061,6 @@ function AssistantReplyFooter({ messageId, content, dateTime }: {
   );
 }
 
-function AssistantAnswerStatus({ active }: { active: boolean }) {
-  const t = useT();
-  if (!active) return <span className="sr-only">{t("chat.answer")}</span>;
-  return (
-    <div className="mb-2 inline-flex items-center gap-1.5 text-xs text-muted" role="status">
-      <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
-      {t("chat.answering")}
-      <span className="sr-only">{t("chat.generating")}</span>
-    </div>
-  );
-}
 
 type CopilotChatUserMessageProps = ComponentProps<typeof CopilotChatUserMessage>;
 
@@ -3110,30 +3095,8 @@ type ConversationBranchActions = {
   onSwitchBranch: (sessionId: string, options?: { preserveScroll?: boolean }) => void;
 };
 
-/** Hide reasoning bubbles that belong inside the next tool step card. */
-function StepReasoningMessage({
-  message,
-  messages,
-  ...props
-}: ComponentProps<typeof CopilotChatReasoningMessage>) {
-  useAgentMessageRenderGeneration();
-  const chatConfig = useCopilotChatConfiguration();
-  const { agent } = useAgent({ agentId: chatConfig?.agentId ?? runtimeAgentId });
-  const allMessages = mergeMessagesForStepContext(
-    agent.messages ?? [],
-    messages ?? [],
-  );
-  if (reasoningMessageAbsorbedByFollowingToolStep(message, allMessages)) {
-    return null;
-  }
-  return (
-    <CopilotChatReasoningMessage
-      message={message}
-      messages={messages}
-      header={{ className: "chat-reasoning-header" }}
-      {...props}
-    />
-  );
+function StepReasoningMessage() {
+  return null;
 }
 
 /** Host pending HITL cards below the user turn when suspend lands before assistant bubble. */
@@ -3321,1060 +3284,96 @@ function StepUserMessage(props: CopilotChatUserMessageProps) {
         </div>
       </div>
       <CollaborationPendingInterruptSlot message={props.message} />
+      <TurnStatus key={props.message.id} userId={props.message.id} />
     </>
   );
 }
 
-/**
- * Renders one assistant turn as a process step in the ReAct loop:
- * - turns with tool calls become ReAct steps with Thinking and Tool calls panels;
- * - trailing plain-text turns stream as Answering, then settle as Answer;
- * - intermediate plain-text turns are shown as thinking/observation steps.
- * Completed steps collapse by default. The active block expands automatically,
- * then returns to default collapse when the next step takes over.
- */
+function AssistantAnswer({ content }: { content: string }) {
+  const liveRun = useContext(ChatLiveRunContext);
+  const openArtifact = useContext(ChatArtifactOpenContext);
+  const links = useMemo(() => reportLinks(liveRun?.artifacts ?? []), [liveRun?.artifacts]);
+  const renderLocalLink = useCallback((href: string, label: ReactNode) => {
+    if (!openArtifact || /^(?:[a-z]+:|\/)/iu.test(href)) return null;
+    let name: string;
+    try { name = decodeURIComponent(href.replace(/^(?:#report-|\.\/)/u, "")); } catch { return null; }
+    const artifact = links.get(name);
+    if (!artifact) return null;
+    return <button type="button" className="cursor-pointer break-all text-left font-medium text-primary underline underline-offset-2"
+      onClick={() => openArtifact(artifact)}>{label}</button>;
+  }, [openArtifact, links]);
+  return <RichMarkdown content={openArtifact ? linkReportMentions(content, links) : content}
+    density="chat" className="[&_p]:whitespace-pre-line" renderLocalLink={renderLocalLink} />;
+}
+
+function TurnStatus({ userId }: { userId: string }) {
+  useAgentMessageRenderGeneration();
+  const config = useCopilotChatConfiguration();
+  const { agent } = useAgent({ agentId: config?.agentId ?? runtimeAgentId });
+  const conversation = useConversationBranchSnapshot(config?.threadId);
+  const live = useContext(ChatLiveRunContext);
+  const selectTool = useContext(ToolActionSelectionContext);
+  const activity = buildTurnActivity(userId, agent.messages ?? [], live, conversation, Boolean(agent.isRunning));
+  if (!activity) return null;
+  return (
+    <TurnActivityView activity={activity} onSelectTool={selectTool}>
+      <DataMessageHeader role="assistant" />
+    </TurnActivityView>
+  );
+}
+
+// One activity list per user turn. Tool observations come from the runtime;
+// provider reasoning parts never become chat messages or progress notes.
 function StepAssistantMessage({
   message,
   messages,
   isRunning: propIsRunning,
 }: CopilotChatAssistantMessageProps) {
   useAgentMessageRenderGeneration();
-  const t = useT();
   const chatConfig = useCopilotChatConfiguration();
   const conversation = useConversationBranchSnapshot(chatConfig?.threadId);
   const answeredAt = conversation?.messages.find((item) => (item.messageId ?? item.id) === message.id)?.createdAt;
   const { agent } = useAgent({ agentId: chatConfig?.agentId ?? runtimeAgentId });
   const liveRunStatus = useContext(ChatRunStatusContext);
   const liveRun = useContext(ChatLiveRunContext);
-  const processTimelineCollapse = useContext(ProcessTimelineCollapseContext);
-  const selectToolAction = useContext(ToolActionSelectionContext);
   const collaborationResponses = useThreadCollaborationResponsesForChat(chatConfig?.threadId);
-  const pendingCollaborationInterrupt = usePendingCollaborationInterrupt(chatConfig?.threadId);
-  const allMessages = mergeMessagesForStepContext(
-    agent.messages ?? [],
-    messages ?? [],
-  );
-  const isRunning = agent.isRunning ?? propIsRunning;
-  const isOrphanPreamble = isOrphanPreambleMergedIntoFollowingToolStep(message, allMessages);
-
-  const content = resolveToolStepThoughtContent(message, allMessages);
-  const {
-    isWaitingForUser,
-    isCollaborationStep,
-    isCollaborationComplete,
-    isCollaborationFollowUpAnswer,
-    isFollowUpAnswerActive,
-    isLastAssistantInRun,
-    isActive,
-    isFinalAnswer,
-    isFinalAnswerComplete,
-    isThought,
-    linkedCollaboration,
-  } = resolveStepAssistantFlags({
-    message,
+  const pending = usePendingCollaborationInterrupt(chatConfig?.threadId);
+  const allMessages = mergeMessagesForStepContext(agent.messages ?? [], messages ?? []);
+  const source = allMessages.find(item => item.id === message.id) ?? message;
+  const content = visibleAssistantText(source.content);
+  const flags = resolveStepAssistantFlags({
+    message: source,
     messages: allMessages,
     content,
-    isRunning: Boolean(isRunning),
+    isRunning: Boolean(agent.isRunning ?? propIsRunning),
     liveRunStatus,
     liveRun,
     collaborationResponses,
   });
-  const hostsPendingSlot = messageHostsPendingCollaborationSlot(
-    message,
-    pendingCollaborationInterrupt?.toolCallId,
-    allMessages,
-    liveRun,
-    liveRunStatus,
-  );
-  const toolCalls = Array.isArray(message.toolCalls) ? message.toolCalls : [];
-  const linkedLiveToolCall =
-    linkedCollaboration && liveRun
-      ? liveRun.toolCalls.find((call) => call.id === linkedCollaboration.toolCallId)
-      : undefined;
-  const authoritativeCollaborationToolName = linkedCollaboration?.toolName;
-  const linkedToolCallId = linkedLiveToolCall?.id ?? linkedCollaboration?.toolCallId;
-  const linkedToolCallName =
-    authoritativeCollaborationToolName ?? linkedLiveToolCall?.name;
-  const linkedToolCallEntry =
-    linkedToolCallId && linkedToolCallName
-      ? [
-          {
-            id: linkedToolCallId,
-            type: "function" as const,
-            function: {
-              name: linkedToolCallName,
-              arguments: "{}",
-            },
-          },
-        ]
-      : [];
-  const correctedToolCalls =
-    authoritativeCollaborationToolName && toolCalls.length > 0
-      ? toolCalls.map((call) => {
-          if (
-            call.id !== linkedCollaboration?.toolCallId ||
-            call.function?.name === authoritativeCollaborationToolName
-          ) {
-            return call;
-          }
-          return {
-            ...call,
-            function: {
-              ...call.function,
-              name: authoritativeCollaborationToolName,
-              arguments: call.function?.arguments ?? "{}",
-            },
-          };
-        })
-      : toolCalls;
-  const liveToolCallEntries =
-    correctedToolCalls.length === 0
-      ? resolveAssistantLiveToolCalls({
-          message,
-          messages: allMessages,
-          liveRun,
-        }).map((call) => ({
-          id: call.id,
-          type: "function" as const,
-          function: {
-            name: call.name,
-            arguments: "{}",
-          },
-        }))
-      : [];
-  const effectiveToolCalls =
-    isCollaborationComplete && linkedToolCallEntry.length > 0
-      ? linkedToolCallEntry
-      : correctedToolCalls.length > 0
-        ? correctedToolCalls
-        : linkedToolCallEntry.length > 0
-          ? linkedToolCallEntry
-          : liveToolCallEntries;
-  const displayHasToolCalls = effectiveToolCalls.length > 0;
-  const hasLiveToolCallsForCurrentMessage =
-    toolCalls.length === 0 && liveToolCallEntries.length > 0;
-  const currentMessageIndex = allMessages.findIndex((item) => item.id === message.id);
-  const lastUserIndex =
-    currentMessageIndex >= 0
-      ? (allMessages
-          .slice(0, currentMessageIndex + 1)
-          .map((item, index) => ({ item, index }))
-          .filter(({ item }) => item.role === "user")
-          .at(-1)?.index ?? -1)
-      : -1;
-  const nextUserIndex =
-    currentMessageIndex >= 0
-      ? allMessages.findIndex(
-          (item, index) => index > currentMessageIndex && item.role === "user",
-        )
-      : -1;
-  const currentRunMessages =
-    currentMessageIndex >= 0
-      ? allMessages.slice(lastUserIndex + 1, nextUserIndex > -1 ? nextUserIndex : undefined)
-      : allMessages;
-  const pendingCollaborationToolCall = findPendingCollaborationToolCall(
-    liveRun,
-    collaborationResponses,
-    liveRunStatus,
-  );
-  const lastAssistantInRunId = [...currentRunMessages]
-    .reverse()
-    .find((item) => item.role === "assistant")?.id;
-  const processMessagesInRun = currentRunMessages.filter((item) => {
-    if (item.role !== "assistant") return false;
-    if (isOrphanPreambleMergedIntoFollowingToolStep(item, allMessages)) {
-      return false;
-    }
-    const hasTools = ((item as { toolCalls?: unknown[] }).toolCalls?.length ?? 0) > 0;
-    const hasContent = hasMeaningfulText(
-      messageTextContent((item as { content?: unknown }).content),
-    );
-    if (hasTools) return true;
-    if (item.id === message.id && hasLiveToolCallsForCurrentMessage) return true;
-    // The run's trailing content-only assistant message is the final answer; it
-    // renders as a separate Answer (isProcessStep excludes isFinalAnswer), so it
-    // must not inflate the "Work process N steps" count.
-    if (hasContent && item.id === lastAssistantInRunId) return false;
-    if (hasContent) return true;
-    if (
-      pendingCollaborationToolCall &&
-      shouldShowPendingInterruptOnMessage(
-        item,
-        pendingCollaborationToolCall.id,
-        allMessages,
-        liveRun,
-        liveRunStatus,
-      )
-    ) {
-      return true;
-    }
-    return false;
-  });
-  const isProcessStep =
-    (displayHasToolCalls ||
-      isWaitingForUser ||
-      hostsPendingSlot ||
-      (isThought && !isCollaborationComplete)) &&
-    !isFinalAnswer &&
-    (!isCollaborationStep || isWaitingForUser || isCollaborationComplete);
-  const isFirstProcessStep =
-    isProcessStep && processMessagesInRun[0]?.id === message.id;
-  const processStepCount = processMessagesInRun.length;
-  const hideProcessStepForTimelineCollapse =
-    shouldHideProcessStepForTimelineCollapse({
-      isProcessStep,
-      timelineCollapsed: processTimelineCollapse.collapsed,
-    });
-
-  const stepNumber = resolveAssistantToolStepNumber({
-    message,
-    messages: allMessages,
-    liveRun,
-    collaborationResponses,
-  });
-
-  const defaultCollapsed = !isActive && (displayHasToolCalls || isThought);
-  const [manualCollapsed, setManualCollapsed] = useState<boolean | null>(null);
-  const collapsed =
-    isProcessStep && processTimelineCollapse.collapsed && !isActive
-      ? true
-      : manualCollapsed ?? defaultCollapsed;
-  const wasActiveRef = useRef(isActive);
-
-  useEffect(() => {
-    if (isActive) {
-      setManualCollapsed(null);
-    } else if (wasActiveRef.current) {
-      // This block just finished streaming/executing; reset to default collapse.
-      setManualCollapsed(null);
-    }
-    wasActiveRef.current = isActive;
-  }, [isActive]);
-
-  if (isOrphanPreamble) {
-    return null;
-  }
-
-  if (!content && !displayHasToolCalls && !isWaitingForUser && !hostsPendingSlot) {
-    if (isActive) {
-      return <ChatAssistantLoadingRow />;
-    }
-    return null;
-  }
-
-  const rawToolNames = effectiveToolCalls
-    .map((call) => call?.function?.name ?? "")
-    .filter((name) => isDisplayableToolName(name));
-  const processContent = isCollaborationFollowUpAnswer ? "" : content;
-  const showSplitAnswerBlock = isCollaborationFollowUpAnswer && content.length > 0;
-  const matchingRecaps = collaborationResponses.filter((response) =>
+  const showInterrupt = flags.isCollaborationStep || flags.isWaitingForUser ||
+    messageHostsPendingCollaborationSlot(message, pending?.toolCallId, allMessages, liveRun, liveRunStatus);
+  const recaps = collaborationResponses.filter(response =>
     shouldShowCollaborationRecapOnMessage(message, response, allMessages),
   );
-  const toolNames = rawToolNames
-    .map((call) => toolDisplayTitle(call, t))
-    .filter(Boolean)
-    .join("、");
-  const toolSummaries = buildStepToolSummaries({
-    toolCalls: effectiveToolCalls,
-    liveRun,
-    isActive,
-    t,
-  });
-  const stepElapsed = stepElapsedLabel(
-    buildStepElapsedInput({
-      toolCalls: effectiveToolCalls,
-      liveRun,
-      isActive,
-    }),
-    t,
-  );
-  const collapsedStepSummary = buildCollapsedStepSummary({
-    thinking: processContent,
-    tools: toolSummaries,
-  });
-  const collapsedToolChips = buildToolChipSummaries(toolSummaries, 3);
-  const firstToolCallId = effectiveToolCalls[0]?.id;
-  const toolActionLabel = isCollaborationComplete
-    ? resolveCollaborationCompletedStepLabel(rawToolNames, linkedCollaboration?.toolName)
-    : resolveToolStepActionLabel(rawToolNames);
-  const collaborationStepLabel = resolveCollaborationStepLabel(
-    rawToolNames,
-    isActive,
-    linkedCollaboration?.toolName,
-  );
-
-  const pendingToolName = pendingCollaborationToolCall?.name;
-  const waitingToolNames =
-    rawToolNames.length > 0
-      ? rawToolNames
-      : hostsPendingSlot && pendingToolName
-        ? [pendingToolName]
-        : rawToolNames;
-
-  const kindLabel = isCollaborationComplete && displayHasToolCalls
-    ? toolActionLabel
-    : isWaitingForUser || hostsPendingSlot
-      ? resolveToolStepActionLabel(waitingToolNames)
-      : isCollaborationStep
-        ? collaborationStepLabel
-        : isFinalAnswer
-          ? isActive
-            ? t("chat.answering")
-            : t("chat.answer")
-          : displayHasToolCalls
-            ? toolActionLabel
-            : t("chat.thinking");
-  const stepHeaderLabel = isProcessStep
-    ? isWaitingForUser || hostsPendingSlot || isCollaborationStep
-      ? kindLabel
-      : displayHasToolCalls
-        ? null
-        : kindLabel
-    : kindLabel;
-
-  const summary = resolveStepSummaryText({
-    content: processContent,
-    hasToolCalls: displayHasToolCalls,
-    displayToolNames: toolNames,
-    toolActionLabel,
-    isThought,
-  });
-  const theme = getStepCardTheme({
-    hasToolCalls: displayHasToolCalls,
-    isActive,
-    isFinalAnswer,
-    isFinalAnswerComplete,
-    isThought,
-    isCollaborationStep,
-    isWaitingForUser,
-  });
-
-  const toggleCollapsed = () => {
-    const next = !collapsed;
-    setManualCollapsed(next);
-  };
-
-  const openStepDetails = () => {
-    if (collapsed) {
-      setManualCollapsed(false);
-    }
-    if (firstToolCallId) selectToolAction?.(firstToolCallId);
-  };
-
-  const handleStepHeaderClick = () => {
-    if (firstToolCallId && selectToolAction) {
-      openStepDetails();
-      return;
-    }
-    toggleCollapsed();
-  };
-
-  if (isFinalAnswer) {
-    return (
-      <div
-        data-copilotkit
-        className="copilotKitMessage copilotKitAssistantMessage av-assistant step-enter relative mb-7 min-w-0 break-words text-sm"
-      >
-        {processStepCount === 0 ? <DataMessageHeader role="assistant" /> : null}
-        <AssistantAnswerStatus active={isActive} />
-        {content ? (
-          <div className="max-w-none">
-            <RichMarkdown content={content} density="chat" />
-            {isActive && (
-              <span
-                className={`caret-blink ml-0.5 inline-block h-4 w-[2px] -translate-y-[1px] align-middle ${theme.caret}`}
-              />
-            )}
-          </div>
-        ) : null}
-        {content && isFinalAnswerComplete ? (
-          <AssistantReplyFooter messageId={message.id} content={content} dateTime={answeredAt} />
-        ) : null}
-      </div>
-    );
-  }
-
-  const showInterrupt = hostsPendingSlot || isCollaborationStep || (isWaitingForUser && !isCollaborationComplete);
-  if (hideProcessStepForTimelineCollapse && !isFirstProcessStep && !showInterrupt && !showSplitAnswerBlock && !matchingRecaps.length) return null;
-
+  const answer = flags.isFinalAnswer || flags.isCollaborationFollowUpAnswer
+    ? separateAnswer(content).answer : "";
+  const streaming = flags.isCollaborationFollowUpAnswer ? flags.isFollowUpAnswerActive : flags.isActive;
+  if (!answer && !showInterrupt && !recaps.length) return null;
   return (
-    <div className="copilotKitMessage av-assistant relative min-w-0 text-sm">
-    {showSplitAnswerBlock && processStepCount === 0 ? (
-      <DataMessageHeader role="assistant" />
-    ) : null}
-    {isFirstProcessStep ? (
-      <DataMessageHeader role="assistant">
-        <button
-          type="button"
-          onClick={processTimelineCollapse.toggle}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-2.5 py-1 text-xs text-muted transition-colors hover:bg-[#ffecde] hover:text-[#a83709] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-          aria-expanded={!processTimelineCollapse.collapsed}
-        >
-          <span>{t("chat.workProcess")}</span>
-          <span className="tabular">
-            {t(processStepCount === 1 ? "chat.stepCount" : "chat.stepCountPlural", {
-              count: processStepCount,
-            })}
-          </span>
-          <StepChevron expanded={!processTimelineCollapse.collapsed} />
-        </button>
-      </DataMessageHeader>
-    ) : null}
-    {!hideProcessStepForTimelineCollapse && <div
-      data-copilotkit
-      style={theme.glowVar}
-      className={[
-        "copilotKitMessage copilotKitAssistantMessage step-enter relative mb-0 pl-7 pr-1 py-1.5 transition-colors duration-200",
-        isProcessStep ? "" : `rounded-xl border p-3 shadow-[var(--shadow-card)] ${theme.card}`,
-      ].join(" ")}
-    >
-      {isProcessStep ? (
-        <>
-          <span className="absolute left-[9px] top-0 bottom-0 w-px bg-border" aria-hidden />
-          <span className="absolute left-0 top-2.5">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                if (displayHasToolCalls) {
-                  openStepDetails();
-                } else {
-                  toggleCollapsed();
-                }
-              }}
-              className="cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-              title={
-                displayHasToolCalls
-                  ? t("chat.viewStepDetails")
-                  : collapsed
-                    ? t("chat.expandStep")
-                    : t("chat.collapseStep")
-              }
-              aria-label={
-                displayHasToolCalls
-                  ? t("chat.viewStepDetails")
-                  : collapsed
-                    ? t("chat.expandStep")
-                    : t("chat.collapseStep")
-              }
-            >
-              <StepBadge
-                stepNumber={stepNumber}
-                isFinalAnswer={false}
-                isStreamingAnswer={false}
-                isActive={isActive}
-                isThought={isThought}
-                isCollaboration={isCollaborationStep || isWaitingForUser}
-                isWaitingForUser={isWaitingForUser}
-              />
-            </button>
-          </span>
-        </>
-      ) : null}
-      <div
-        role="button"
-        tabIndex={0}
-        aria-expanded={!collapsed}
-        onClick={handleStepHeaderClick}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            handleStepHeaderClick();
-          }
-        }}
-        className={[
-          "flex w-full cursor-pointer items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
-          isProcessStep ? "px-2 py-1 hover:bg-surface-subtle" : "",
-        ].join(" ")}
-      >
-        {!isProcessStep ? (
-          <StepBadge
-            stepNumber={stepNumber}
-            isFinalAnswer={isFinalAnswerComplete}
-            isStreamingAnswer={isFinalAnswer && isActive}
-            isActive={isActive}
-            isThought={isThought}
-            isCollaboration={isCollaborationStep || isWaitingForUser}
-            isWaitingForUser={isWaitingForUser}
-          />
-        ) : null}
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {stepHeaderLabel ? (
-            <span className={`shrink-0 text-xs font-semibold ${theme.label}`}>
-              {stepHeaderLabel}
-            </span>
-          ) : null}
-          {displayHasToolCalls ? (
-            <span
-              className={[
-                "min-w-0 truncate text-[10px]",
-                stepHeaderLabel ? "text-muted-light" : `font-semibold ${theme.label}`,
-              ].join(" ")}
-            >
-              {t(
-                effectiveToolCalls.length === 1 ? "chat.toolCount" : "chat.toolCountPlural",
-                { count: effectiveToolCalls.length, elapsed: stepElapsed },
-              )}
-            </span>
-          ) : null}
-        </div>
-        {isActive && (
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${theme.statusPill}`}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${theme.statusDot}`} />
-            {isFinalAnswer ? t("chat.generating") : isWaitingForUser ? t("chat.waitingForInput") : isCollaborationStep ? t("chat.collaborating") : t("common.running")}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-0.5">
-          {hasMeaningfulText(processContent) ? (
-            <span onClick={(event) => event.stopPropagation()}>
-              <CopyContentButton content={processContent} />
-            </span>
-          ) : null}
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              toggleCollapsed();
-            }}
-            className="cursor-pointer rounded-md p-0.5 text-muted-light transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-            title={collapsed ? t("chat.expandStep") : t("chat.collapseStep")}
-            aria-label={collapsed ? t("chat.expandStep") : t("chat.collapseStep")}
-          >
-            <StepChevron expanded={!collapsed} />
-          </button>
-        </div>
-      </div>
-
-      {collapsed ? (
-        <div
-          className={[
-            "grid gap-1.5 rounded-lg text-left text-xs",
-            isProcessStep ? "px-2 pb-1 text-muted" : "mt-1.5 text-muted-light",
-          ].join(" ")}
-        >
-          {collapsedStepSummary.thinkingPreview ? (
-            <button
-              type="button"
-              onClick={openStepDetails}
-              className="line-clamp-2 cursor-pointer text-left leading-5 transition-colors duration-150 hover:text-foreground"
-              title={collapsedStepSummary.thinkingPreview}
-            >
-              {collapsedStepSummary.thinkingPreview}
-            </button>
-          ) : null}
-          {displayHasToolCalls ? (
-            <div className="flex min-w-0 flex-wrap gap-1.5">
-              {collapsedToolChips.map((chip) => (
-                <ToolSummaryChip
-                  key={chip.id}
-                  chip={chip}
-                  onSelectToolAction={selectToolAction}
-                />
-              ))}
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={openStepDetails}
-              className="block w-full truncate rounded-lg text-left transition-colors duration-150 hover:text-foreground"
-              title={summary}
-            >
-              {summary}
-            </button>
-          )}
-        </div>
-      ) : (
-        <>
-          {processContent && displayHasToolCalls ? (
-            <>
-              <StepSubPanel
-                title={t("chat.thinking")}
-                tone="thought"
-                streaming={isActive}
-                onHeaderClick={displayHasToolCalls ? openStepDetails : undefined}
-              >
-                <div className="text-sm leading-6 text-muted [&_code]:rounded [&_code]:bg-surface-subtle [&_code]:px-1 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5">
-                  <CopilotChatAssistantMessage.MarkdownRenderer content={processContent} />
-                  {isActive && (
-                    <span className="caret-blink ml-0.5 inline-block h-4 w-[2px] -translate-y-[1px] bg-muted align-middle" />
-                  )}
-                </div>
-              </StepSubPanel>
-              <StepSubPanel
-                title={t("chat.toolCalls")}
-                tone="tool"
-                badge={effectiveToolCalls.length}
-                busy={isActive}
-                onHeaderClick={openStepDetails}
-              >
-                <div className="flex min-w-0 flex-wrap gap-1.5">
-                  {toolSummaries.map((chip) => (
-                    <ToolSummaryChip
-                      key={chip.id}
-                      chip={chip}
-                      onSelectToolAction={selectToolAction}
-                    />
-                  ))}
-                </div>
-              </StepSubPanel>
-            </>
-          ) : processContent ? (
-            <div className="mt-2 text-sm leading-6 text-muted [&_code]:rounded [&_code]:bg-surface-subtle [&_code]:px-1 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5">
-              <CopilotChatAssistantMessage.MarkdownRenderer content={processContent} />
-              {isActive && (
-                <span
-                  className={`caret-blink ml-0.5 inline-block h-4 w-[2px] -translate-y-[1px] align-middle ${theme.caret}`}
-                />
-              )}
-            </div>
-          ) : displayHasToolCalls ? (
-            <StepSubPanel
-              title={t("chat.toolCalls")}
-              tone="tool"
-              badge={effectiveToolCalls.length}
-              busy={isActive}
-              onHeaderClick={openStepDetails}
-            >
-              <div className="flex min-w-0 flex-wrap gap-1.5">
-                {toolSummaries.map((chip) => (
-                  <ToolSummaryChip
-                    key={chip.id}
-                    chip={chip}
-                    onSelectToolAction={selectToolAction}
-                  />
-                ))}
-              </div>
-            </StepSubPanel>
-          ) : null}
-        </>
-      )}
-    </div>}
-    {showInterrupt ? (
-      <CollaborationPendingInterruptSlot message={message} />
-    ) : null}
-    {matchingRecaps.map((response) => (
-      <CollaborationChoiceBubble key={response.id} response={response} />
-    ))}
-    {showSplitAnswerBlock ? (
-      <div
-        data-copilotkit
-        className={[
-          "copilotKitMessage copilotKitAssistantMessage step-enter break-words",
-          isLastAssistantInRun ? "mb-7" : "mb-4",
-        ].join(" ")}
-      >
-        <AssistantAnswerStatus active={isFollowUpAnswerActive} />
-        <div className="max-w-none">
-          <RichMarkdown content={content} density="chat" />
-          {isFollowUpAnswerActive ? (
-            <span className="caret-blink ml-0.5 inline-block h-4 w-[2px] -translate-y-[1px] align-middle bg-primary" />
-          ) : null}
-        </div>
-        {!isFollowUpAnswerActive && isLastAssistantInRun ? (
-          <AssistantReplyFooter messageId={message.id} content={content} dateTime={answeredAt} />
-        ) : null}
-      </div>
-    ) : null}
-    </div>
-  );
-}
-
-function StepSubPanel({
-  title,
-  tone,
-  badge,
-  streaming,
-  busy,
-  onHeaderClick,
-  children,
-}: {
-  title: string;
-  tone: "thought" | "tool";
-  badge?: number;
-  streaming?: boolean;
-  busy?: boolean;
-  onHeaderClick?: () => void;
-  children: ReactNode;
-}) {
-  const t = useT();
-  const styles =
-    tone === "thought"
-      ? {
-          shell: "border-border bg-surface",
-          header: "border-border bg-surface-subtle",
-          label: "text-muted",
-          dot: "bg-muted-light",
-        }
-      : {
-          shell: "border-border bg-surface",
-          header: "border-border bg-surface-subtle",
-          label: "text-muted",
-          dot: "bg-muted-light",
-        };
-
-  return (
-    <section className={`mt-2 overflow-hidden rounded-xl border ${styles.shell}`}>
-      <button
-        type="button"
-        onClick={onHeaderClick}
-        disabled={!onHeaderClick}
-        className={[
-          `flex w-full items-center gap-2 border-b px-3 py-2 ${styles.header}`,
-          onHeaderClick
-            ? "cursor-pointer transition-colors duration-150 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-            : "cursor-default",
-        ].join(" ")}
-        title={onHeaderClick ? t("chat.viewStepDetails") : undefined}
-      >
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${styles.dot}`} />
-        <span
-          className={`text-[11px] font-semibold uppercase tracking-[0.06em] ${styles.label}`}
-        >
-          {title}
-        </span>
-        {badge !== undefined && badge > 0 ? (
-          <span className="rounded-full border border-border bg-surface px-1.5 py-0.5 text-[10px] font-bold text-muted-light">
-            {badge}
-          </span>
-        ) : null}
-        {(streaming || busy) && (
-          <span
-            className={`ml-auto inline-flex items-center gap-1 text-[10px] font-medium ${styles.label}`}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${styles.dot}`} />
-            {streaming ? t("chat.generating") : t("common.running")}
-          </span>
-        )}
-      </button>
-      <div className="px-3 py-2.5">{children}</div>
-    </section>
-  );
-}
-
-function ToolSummaryChip({
-  chip,
-  onSelectToolAction,
-}: {
-  chip: ToolChipSummary;
-  onSelectToolAction: ((toolCallId: string) => void) | null;
-}) {
-  const t = useT();
-  const tone =
-    chip.status === "failed"
-      ? "border-step-error/25 bg-step-error/8 text-step-error"
-      : chip.status === "running"
-        ? "border-border bg-surface text-foreground"
-        : "border-border bg-surface text-muted";
-  const dot =
-    chip.status === "failed"
-      ? "bg-step-error"
-      : chip.status === "running"
-        ? "bg-step-warning"
-        : "bg-step-success";
-  const content = (
     <>
-      {!chip.overflow ? (
-        <span
-          className={[
-            "h-1.5 w-1.5 shrink-0 rounded-full",
-            dot,
-            chip.status === "running" ? "animate-pulse" : "",
-          ].join(" ")}
-        />
-      ) : null}
-      <span className="truncate">{chip.label}</span>
-      {!chip.overflow && chip.durationLabel ? (
-        <span className="shrink-0 font-mono text-[10px] text-muted-light">
-          {chip.durationLabel}
-        </span>
-      ) : null}
+      {showInterrupt && <CollaborationPendingInterruptSlot message={message} />}
+      {recaps.map(response => <CollaborationChoiceBubble key={response.id} response={response} />)}
+      {answer && (
+        <div data-copilotkit data-testid="turn-answer"
+          className="copilotKitMessage copilotKitAssistantMessage av-assistant step-enter relative mb-7 min-w-0 break-words text-sm">
+          {!allMessages.some(item => item.role === "user") && <DataMessageHeader role="assistant" />}
+          <AssistantAnswer content={answer} />
+          {streaming
+            ? <span className="caret-blink ml-0.5 inline-block h-4 w-[2px] -translate-y-[1px] align-middle bg-primary" />
+            : flags.isLastAssistantInRun && <AssistantReplyFooter messageId={message.id} content={answer} dateTime={answeredAt} />}
+        </div>
+      )}
     </>
-  );
-
-  if (chip.overflow || !onSelectToolAction) {
-    return (
-      <span
-        className={[
-          "inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium",
-          tone,
-        ].join(" ")}
-      >
-        {content}
-      </span>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        onSelectToolAction(chip.id);
-      }}
-      className={[
-        "inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
-        tone,
-      ].join(" ")}
-      title={t("chat.viewStepDetails")}
-    >
-      {content}
-    </button>
-  );
-}
-
-function getStepCardTheme({
-  hasToolCalls,
-  isActive,
-  isFinalAnswer,
-  isFinalAnswerComplete,
-  isThought,
-  isCollaborationStep,
-  isWaitingForUser,
-}: {
-  hasToolCalls: boolean;
-  isActive: boolean;
-  isFinalAnswer: boolean;
-  isFinalAnswerComplete: boolean;
-  isThought: boolean;
-  isCollaborationStep?: boolean;
-  isWaitingForUser?: boolean;
-}) {
-  if (isWaitingForUser || (isCollaborationStep && isActive)) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-foreground",
-      statusPill: "border border-border bg-surface-subtle text-foreground",
-      statusDot: "bg-foreground",
-      caret: "bg-primary",
-      glowVar: { ["--step-glow" as string]: "rgb(13 13 13 / 0.12)" },
-    };
-  }
-  if (isCollaborationStep) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-muted",
-      statusPill: "border border-border bg-surface-subtle text-muted",
-      statusDot: "bg-muted",
-      caret: "bg-primary",
-      glowVar: undefined,
-    };
-  }
-  if (isFinalAnswerComplete) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-foreground",
-      statusPill: "border border-border bg-surface-subtle text-muted",
-      statusDot: "bg-muted",
-      caret: "bg-primary",
-      glowVar: undefined,
-    };
-  }
-  if (isFinalAnswer && isActive) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-foreground",
-      statusPill: "border border-border bg-surface-subtle text-foreground",
-      statusDot: "bg-foreground",
-      caret: "bg-primary",
-      glowVar: { ["--step-glow" as string]: "rgb(13 13 13 / 0.12)" },
-    };
-  }
-  if (hasToolCalls && isActive) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-foreground",
-      statusPill: "border border-border bg-surface-subtle text-foreground",
-      statusDot: "bg-foreground",
-      caret: "bg-primary",
-      glowVar: { ["--step-glow" as string]: "rgb(13 13 13 / 0.1)" },
-    };
-  }
-  if (hasToolCalls) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-muted",
-      statusPill: "border border-border bg-surface-subtle text-muted",
-      statusDot: "bg-muted-light",
-      caret: "bg-primary",
-      glowVar: undefined,
-    };
-  }
-  if (isThought && isActive) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-foreground",
-      statusPill: "border border-border bg-surface-subtle text-foreground",
-      statusDot: "bg-foreground",
-      caret: "bg-primary",
-      glowVar: { ["--step-glow" as string]: "rgb(13 13 13 / 0.1)" },
-    };
-  }
-  if (isThought) {
-    return {
-      card: "border-border bg-surface",
-      label: "text-muted",
-      statusPill: "border border-border bg-surface-subtle text-muted",
-      statusDot: "bg-muted-light",
-      caret: "bg-primary",
-      glowVar: undefined,
-    };
-  }
-  return {
-    card: "border-border bg-surface-subtle/80",
-    label: "text-muted-light",
-    statusPill: "bg-surface-subtle text-muted",
-    statusDot: "bg-muted-light",
-    caret: "bg-muted",
-    glowVar: undefined,
-  };
-}
-
-function StepChevron({ expanded }: { expanded: boolean }) {
-  return (
-    <span
-      data-expanded={expanded}
-      className="step-chevron flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-light"
-      aria-hidden
-    >
-      <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor">
-        <path
-          fillRule="evenodd"
-          d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 10.94l3.71-3.71a.75.75 0 1 1 1.06 1.06l-4.24 4.25a.75.75 0 0 1-1.06 0L5.21 8.29a.75.75 0 0 1 .02-1.08Z"
-          clipRule="evenodd"
-        />
-      </svg>
-    </span>
-  );
-}
-
-function ChatAssistantLoadingRow() {
-  return (
-    <div
-      data-copilotkit
-      className="copilotKitMessage copilotKitAssistantMessage mb-4 flex items-center gap-2.5"
-      role="status"
-      aria-live="polite"
-      aria-label="Agent thinking"
-    >
-      <StepBadge
-        stepNumber={0}
-        isFinalAnswer={false}
-        isStreamingAnswer={false}
-        isActive={true}
-        isThought={true}
-      />
-      <span className="chat-assistant-loading-pill inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-sm font-medium">
-        <span className="chat-assistant-loading-dot h-1.5 w-1.5 rounded-full" />
-        <span className="chat-assistant-loading-dot h-1.5 w-1.5 rounded-full" />
-        <span className="chat-assistant-loading-dot h-1.5 w-1.5 rounded-full" />
-      </span>
-    </div>
-  );
-}
-
-function StepBadge({
-  stepNumber,
-  isFinalAnswer,
-  isStreamingAnswer,
-  isActive,
-  isThought,
-  isCollaboration,
-  isWaitingForUser,
-}: {
-  stepNumber: number;
-  isFinalAnswer: boolean;
-  isStreamingAnswer: boolean;
-  isActive: boolean;
-  isThought?: boolean;
-  isCollaboration?: boolean;
-  isWaitingForUser?: boolean;
-}) {
-  const presentation = resolveStepBadgePresentation({
-    stepNumber,
-    isFinalAnswer,
-    isStreamingAnswer,
-    isActive,
-    isThought,
-    isCollaboration,
-    isWaitingForUser,
-  });
-
-  if (presentation.kind === "waiting") {
-    return (
-      <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-foreground">
-        <span className="absolute inset-0 rounded-full bg-muted-light/45 animate-ping" />
-        <span className="relative text-[9px] font-bold text-white">?</span>
-      </span>
-    );
-  }
-  if (presentation.kind === "collaboration") {
-    return (
-      <span className="flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface-subtle text-muted">
-        <svg viewBox="0 0 20 20" className="h-3 w-3" fill="currentColor" aria-hidden>
-          <path d="M10 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4 17v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1H4Z" />
-        </svg>
-      </span>
-    );
-  }
-  if (presentation.kind === "final") {
-    return (
-      <span className="flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface-subtle text-muted">
-        <svg viewBox="0 0 20 20" className="h-3 w-3" fill="currentColor" aria-hidden>
-          <path
-            fillRule="evenodd"
-            d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.1 3.1 6.8-6.8a1 1 0 0 1 1.4 0Z"
-            clipRule="evenodd"
-          />
-        </svg>
-      </span>
-    );
-  }
-  if (presentation.kind === "streaming") {
-    return (
-      <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-foreground">
-        <span className="absolute inset-0 rounded-full bg-muted-light/60 animate-ping" />
-        <span className="relative h-1.5 w-1.5 rounded-full bg-white" />
-      </span>
-    );
-  }
-  if (presentation.kind === "number") {
-    return (
-      <span
-        className={`relative flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-medium ${
-          isActive
-            ? "bg-[#c74512] text-white"
-            : "border border-border bg-surface-subtle text-muted"
-        }`}
-      >
-        {isActive && (
-          <span className="absolute inset-0 rounded-full bg-muted-light/60 animate-ping" />
-        )}
-        <span className="relative">{presentation.value}</span>
-      </span>
-    );
-  }
-  if (presentation.kind === "thought") {
-    return (
-      <span
-        className={`relative flex h-5 w-5 items-center justify-center rounded-full ${
-          isActive ? "bg-foreground" : "border border-border bg-surface"
-        }`}
-      >
-        {isActive && (
-          <span className="absolute inset-0 rounded-full bg-muted-light/60 animate-ping" />
-        )}
-        <span
-          className={`relative h-1.5 w-1.5 rounded-full ${isActive ? "bg-white" : "bg-muted"}`}
-        />
-      </span>
-    );
-  }
-  return (
-    <span className="flex h-5 w-5 items-center justify-center">
-      <span className="h-1.5 w-1.5 rounded-full bg-muted-light" />
-    </span>
   );
 }
 
@@ -4556,12 +3555,14 @@ function TrashMenuIcon() {
 function SessionActionMenu({
   session,
   forceVisible,
+  onMove,
   onRename,
   onDelete,
   onTogglePin,
 }: {
   session: ChatSession;
   forceVisible?: boolean;
+  onMove: () => void;
   onRename: () => void;
   onDelete: () => void;
   onTogglePin: () => void;
@@ -4644,6 +3645,11 @@ function SessionActionMenu({
             <PinMenuIcon />
             {session.pinned ? t("session.unpin") : t("session.pin")}
           </button>
+          <button type="button" role="menuitem" className={menuItemClass}
+            onClick={event => { event.stopPropagation(); runMenuAction(onMove); }}>
+            <FolderInput size={16} aria-hidden/>
+            {t("sidebar.moveToGroup")}
+          </button>
           <button
             type="button"
             role="menuitem"
@@ -4703,6 +3709,7 @@ function SessionListItem({
   session,
   active,
   running,
+  onMove,
   onSelect,
   onRename,
   onDelete,
@@ -4711,6 +3718,7 @@ function SessionListItem({
   session: ChatSession;
   active: boolean;
   running: boolean;
+  onMove: () => void;
   onSelect: () => void;
   onRename: (title: string) => void;
   onDelete: () => void;
@@ -4764,6 +3772,7 @@ function SessionListItem({
       role="button"
       tabIndex={0}
       data-testid={`session-item-${session.id}`}
+      data-unread={session.unread || undefined}
       data-active={active}
       aria-current={active ? "true" : undefined}
       onClick={onSelect}
@@ -4777,11 +3786,7 @@ function SessionListItem({
       title={session.title}
       className="av-data-session group"
     >
-      {iconSlots.leading === "running" ? (
-        <SessionRunningIcon />
-      ) : iconSlots.leading === "session" ? (
-        <MessageSquare size={14} aria-hidden/>
-      ) : null}
+      {iconSlots.leading === "running" ? <SessionRunningIcon /> : <ChartNoAxesCombined aria-hidden/>}
       <span className="min-w-0 flex-1 truncate">
         {session.title}
       </span>
@@ -4796,6 +3801,7 @@ function SessionListItem({
       )}
       <SessionActionMenu
         session={session}
+        onMove={onMove}
         forceVisible={active}
         onRename={() => setEditing(true)}
         onDelete={onDelete}
@@ -4815,18 +3821,14 @@ type SessionPaneProps = {
   isLeftPanelResizing: boolean;
   onLeftPanelResizeStart: (event: ReactPointerEvent<HTMLElement>) => void;
   onResetLeftPanelWidth: () => void;
-  filteredSessions: ChatSession[];
-  query: string;
   sessionCount: number;
   runningThreadIds: ReadonlySet<string>;
   workspaceConfig: WorkspaceConfigStore;
   quickStartGuide?: ReactNode;
   capabilitiesReady: boolean;
-  onCreateSession: (taskTemplate?: ChatSession["taskTemplate"]) => void;
   onOpenConfigPanel: (panel: WorkspaceConfigPanelKey) => void;
   operationsNav: OperationsNav;
   onOpenXhsWorkbench: () => void;
-  onQueryChange: (value: string) => void;
   onToggleCollapse: () => void;
   onSelectSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, title: string) => void;
@@ -4844,18 +3846,14 @@ function SessionPane({
   isLeftPanelResizing,
   onLeftPanelResizeStart,
   onResetLeftPanelWidth,
-  filteredSessions,
-  query,
   sessionCount,
   runningThreadIds,
   workspaceConfig,
   quickStartGuide,
   capabilitiesReady,
-  onCreateSession,
   onOpenConfigPanel,
   operationsNav,
   onOpenXhsWorkbench,
-  onQueryChange,
   onToggleCollapse,
   onSelectSession,
   onRenameSession,
@@ -4888,18 +3886,14 @@ function SessionPane({
               activeConfigPanel={activeConfigPanel}
               activeFilesPanel={activeFilesPanel}
               activeXhsWorkbench={activeXhsWorkbench}
-              filteredSessions={filteredSessions}
-              query={query}
               sessionCount={sessionCount}
               runningThreadIds={runningThreadIds}
               workspaceConfig={workspaceConfig}
               quickStartGuide={quickStartGuide}
               capabilitiesReady={capabilitiesReady}
-              onCreateSession={onCreateSession}
               onOpenConfigPanel={onOpenConfigPanel}
               operationsNav={operationsNav}
               onOpenXhsWorkbench={onOpenXhsWorkbench}
-              onQueryChange={onQueryChange}
               onToggleCollapse={onToggleCollapse}
               onSelectSession={onSelectSession}
               onRenameSession={onRenameSession}
@@ -4945,18 +3939,14 @@ function SessionPane({
         activeConfigPanel={activeConfigPanel}
         activeFilesPanel={activeFilesPanel}
         activeXhsWorkbench={activeXhsWorkbench}
-        filteredSessions={filteredSessions}
-        query={query}
         sessionCount={sessionCount}
         runningThreadIds={runningThreadIds}
         workspaceConfig={workspaceConfig}
         quickStartGuide={quickStartGuide}
         capabilitiesReady={capabilitiesReady}
-        onCreateSession={onCreateSession}
         onOpenConfigPanel={onOpenConfigPanel}
         operationsNav={operationsNav}
         onOpenXhsWorkbench={onOpenXhsWorkbench}
-        onQueryChange={onQueryChange}
         onToggleCollapse={onToggleCollapse}
         onSelectSession={onSelectSession}
         onRenameSession={onRenameSession}
@@ -4983,18 +3973,14 @@ function SessionPaneContent({
   activeConfigPanel,
   activeFilesPanel,
   activeXhsWorkbench,
-  filteredSessions,
-  query,
   sessionCount,
   runningThreadIds,
   workspaceConfig,
   quickStartGuide,
   capabilitiesReady,
-  onCreateSession,
   onOpenConfigPanel,
   operationsNav,
   onOpenXhsWorkbench,
-  onQueryChange,
   onToggleCollapse,
   onSelectSession,
   onRenameSession,
@@ -5003,34 +3989,10 @@ function SessionPaneContent({
   preview = false,
 }: SessionPaneContentProps) {
   const t = useT();
-  const [pinnedOnly, setPinnedOnly] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const [historyOpen, setHistoryOpen] = useState(true);
-  const [searching, setSearching] = useState(Boolean(query));
-  const inData = useDataLabActive();
-  const visibleSessions = pinnedOnly ? filteredSessions.filter(session => session.pinned) : filteredSessions;
-  const findData = () => {
-    setHistoryOpen(true);
-    setSearching(true);
-    requestAnimationFrame(() => searchRef.current?.focus());
-  };
-  useEffect(() => {
-    if (!inData) return;
-    setHistoryOpen(true);
-    setPinnedOnly(false);
-  }, [inData]);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-  const templateOptionsId = useId();
-  const newTaskButton = useRef<HTMLButtonElement>(null);
-  const chooseTask = (taskTemplate?: ChatSession["taskTemplate"]) => {
-    setTemplatesOpen(false);
-    setHistoryOpen(true);
-    setPinnedOnly(false);
-    setSearching(false);
-    onQueryChange("");
-    onCreateSession(taskTemplate);
-    newTaskButton.current?.focus();
-  };
+  const currentId = activeConfigPanel || activeFilesPanel || activeXhsWorkbench ? null : activeSessionId;
+  const activeShortcut = activeFilesPanel ? "files"
+    : activeConfigPanel === "kb" || activeConfigPanel === "skill" || activeConfigPanel === "mcp"
+      ? activeConfigPanel : undefined;
   const previewClassNames = getCollapsedWorkspacePreviewClassNames();
   const sidebarResourceNavGroups = getWorkspaceResourceNavGroups({
     t,
@@ -5041,7 +4003,12 @@ function SessionPaneContent({
     supportsKnowledge: isResourcePanelSupported("kb"),
     supportsMcp: isResourcePanelSupported("mcp"),
     supportsSkills: isResourcePanelSupported("skill"),
-  });
+  }).filter(group =>
+    group.id !== "knowledge" &&
+    group.id !== "agent-tools" &&
+    group.id !== "xhs-workbench" &&
+    group.id !== "models",
+  );
 
   const handleResourceAction = (action: WorkspaceResourceNavAction) => {
     if (action.type === "xhs-workbench") {
@@ -5056,32 +4023,7 @@ function SessionPaneContent({
       <div className="av-data-scroll">
         <span className="sr-only">{t("sidebar.brand")} · {t("sidebar.sessionCount", { count: sessionCount })}</span>
         {preview && <button type="button" className="av-expand-rail" onClick={onToggleCollapse}>{t("sidebar.expandToSidebar")}</button>}
-        <ModuleLinks dataSearch={findData} dataFilter={() => { setHistoryOpen(true); setPinnedOnly(p => !p); }} filtered={pinnedOnly}>
-          <div className="av-task-picker" onKeyDown={(event) => {
-            if (event.key !== "Escape" || !templatesOpen) return;
-            event.stopPropagation();
-            setTemplatesOpen(false);
-            newTaskButton.current?.focus();
-          }}>
-            <button
-              ref={newTaskButton}
-              type="button"
-              className="av-task-trigger"
-              aria-expanded={templatesOpen}
-              aria-controls={templateOptionsId}
-              onClick={() => setTemplatesOpen((open) => !open)}
-            >
-              <Plus aria-hidden/>{t("sidebar.newTask")}<ChevronDown aria-hidden/>
-            </button>
-            <div id={templateOptionsId} hidden={!templatesOpen} className="av-task-choices">
-              <button type="button" onClick={() => chooseTask()}>
-                <FilePlus2 aria-hidden/>{t("shopReviewDemo.blankTask")}
-              </button>
-              <button type="button" onClick={() => chooseTask("shop-review-demo")}>
-                <Store aria-hidden/>{t("shopReviewDemo.title")}
-              </button>
-            </div>
-          </div>
+        <ModuleLinks activeShortcut={activeShortcut}>
           <nav className="av-nav-list av-resources" data-guide-id="workspace-resources" aria-label={t("sidebar.workspaceResources")}>
             <OperationsMenu {...operationsNav} />
             {sidebarResourceNavGroups.map((group) => (
@@ -5090,28 +4032,21 @@ function SessionPaneContent({
           </nav>
         </ModuleLinks>
 
-        <DataHistoryFolder count={visibleSessions.length} open={historyOpen} onToggle={() => setHistoryOpen(v => !v)} onSearch={findData}>
-          {searching && <SidebarSearch inputRef={searchRef} query={query} onChange={onQueryChange} onClose={() => setSearching(false)}/>}
-          <div className={preview ? "av-session-tree " + previewClassNames.sessionList : "av-session-tree"}>
-            {!visibleSessions.length ? (
-              <p>{t("sidebar.noMatchingSessions")}</p>
-            ) : (
-              visibleSessions.map((session) => (
-                <SessionListItem
-                  key={session.id}
-                  session={session}
-                  active={session.id === activeSessionId && !activeConfigPanel && !activeFilesPanel && !activeXhsWorkbench}
-                  running={runningThreadIds.has(session.threadId)}
-                  onSelect={() => onSelectSession(session.id)}
-                  onRename={(title) => onRenameSession(session.id, title)}
-                  onDelete={() => onDeleteSession(session.id)}
-                  onTogglePin={() => onTogglePinSession(session.id)}
-                />
-              ))
-            )}
-          </div>
-        </DataHistoryFolder>
-        <DataSidebarGeneralHistory query={query} pinsOnly={pinnedOnly}/>
+        <History dataPane={{
+          activeId: currentId,
+          renderRow: (session, onMove) => (
+            <SessionListItem
+              session={session}
+              active={session.id === currentId}
+              running={runningThreadIds.has(session.threadId)}
+              onMove={onMove}
+              onSelect={() => onSelectSession(session.id)}
+              onRename={(title) => onRenameSession(session.id, title)}
+              onDelete={() => onDeleteSession(session.id)}
+              onTogglePin={() => onTogglePinSession(session.id)}
+            />
+          ),
+        }}/>
       </div>
       {!preview ? (
         <DataTaskUserBar
@@ -6631,7 +5566,13 @@ function ConfigItemDetailView({
                 item.settings ?? defaultSettingsForKind(panel, item.name),
               )
             : (item.settings ?? defaultSettingsForKind(panel, item.name));
-  const fields = renderableConfigFields(panel, settings);
+  const selectedRoute = panel === "llm" ? MODEL_ROUTES.find(route =>
+    matchesModelRoute(route, settings.modelName ?? "", settings.baseUrl ?? "")
+  ) : undefined;
+  const tierPreset = selectedRoute && selectedRoute !== "fast";
+  const fields = renderableConfigFields(panel, settings).filter(field =>
+    !tierPreset || field.key !== "fallbackProfileId" || settings.fallbackProfileId
+  );
   const fieldOptionsContext = {
     workspaceConfig,
     currentItemId: item.id,
@@ -6667,6 +5608,7 @@ function ConfigItemDetailView({
 
   const createDisabledFinal =
     Boolean(createDisabled) ||
+    (tierPreset && !settings.apiKey?.trim()) ||
     !isWorkspaceConfigItemValid(panel, item, settings);
   const createLabel = panel === "skill" ? t("configPanel.importSkill") : t("configPanel.createItem");
   const isDirty =
@@ -6728,6 +5670,37 @@ function ConfigItemDetailView({
 
       <div className="rounded-xl border border-border bg-white px-5 py-4">
         <div className="space-y-3">
+          {panel === "llm" && mode === "create" && !item.hasSecret && !settings.apiKey && (
+            <div className="flex flex-wrap gap-2">
+              {[
+                {
+                  name: "GLM-4.7-Flash",
+                  ...ROUTE_MODELS.standard,
+                  label: t("configPanel.useGlmFlashPreset"),
+                },
+                {
+                  name: t("configPanel.qwenPlusName"),
+                  ...ROUTE_MODELS["standard-qwen"],
+                  label: t("configPanel.useQwenPlusPreset"),
+                },
+                {
+                  name: "Doubao Seed 2.1 Lite",
+                  ...ROUTE_MODELS.advanced,
+                  label: t("configPanel.useArkPreset"),
+                },
+              ].map(({ name, label, modelName, baseUrl }) => (
+                <ActionButton
+                  key={modelName}
+                  label={label}
+                  disabled={createDisabled}
+                  onClick={() => onUpdate({
+                    name,
+                    settings: { provider: "openai-compatible", baseUrl, modelName, apiKey: "", fallbackProfileId: "" },
+                  })}
+                />
+              ))}
+            </div>
+          )}
           <EditableField
             label={t("common.name")}
             value={item.name}
@@ -6757,6 +5730,23 @@ function ConfigItemDetailView({
           </h4>
           {panel === "llm" && (
             <LlmConfigProtocolHint builtin={!!item.builtin && mode === "edit"} />
+          )}
+          {selectedRoute === "advanced" && (
+            <p className="text-sm leading-6 text-slate-700">
+              {t("configPanel.arkHelp")}{" "}
+              <a className="font-medium text-blue-700 underline" href="https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
+                target="_blank" rel="noopener noreferrer">{t("configPanel.arkKeys")}</a>
+            </p>
+          )}
+          {selectedRoute === "standard-qwen" && (
+            <p className="text-sm leading-6 text-slate-700">{t("configPanel.qwenHelp")}</p>
+          )}
+          {selectedRoute === "standard" && (
+            <p className="text-sm leading-6 text-slate-700">
+              {t("configPanel.glmFlashHelp")}{" "}
+              <a className="font-medium text-blue-700 underline" href="https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
+                target="_blank" rel="noopener noreferrer">{t("configPanel.glmKeyLink")}</a>
+            </p>
           )}
           {panel === "mcp" && <McpConfigProtocolHint />}
           {panel === "mcp" && mode === "edit" ? (
@@ -6821,7 +5811,7 @@ function ConfigItemDetailView({
                   lockField ? (value) => isSelectOptionPending(field, value) : undefined
                 }
                 fullWidth={field.fullWidth}
-                required={field.required && !pending}
+                required={(field.required && !pending) || (tierPreset && mode === "create" && field.key === "apiKey")}
                 readOnly={lockField ? (field.readOnly?.(item) ?? false) : false}
                 disabled={disabled}
                 pending={pending}
@@ -7429,12 +6419,25 @@ function WorkspaceResourceIcon({ icon }: { icon: WorkspaceResourceNavGroup["icon
   return <Icon size={16} strokeWidth={1.7} aria-hidden/>;
 }
 
+function ChatPromptTemplates({ onUsePrompt }: { onUsePrompt: UseExamplePrompt }) {
+  const { workspaceConfig, activeSession } = useDataTaskChatInputBindings();
+  const dbs = sessionRunnableDatasourceIds(workspaceConfig, activeSession);
+  return (
+    <DataTaskWelcomeScreen
+      onUsePrompt={onUsePrompt}
+      tikTokAvailable={sessionRunnableDatasourceIds(workspaceConfig, null).includes(TK_DATASOURCE_ID)}
+      tikTokSelected={dbs.length === 1 && dbs[0] === TK_DATASOURCE_ID}
+      shopReviewSelected={activeSession?.taskTemplate === "shop-review-demo"}
+    />
+  );
+}
+
 function ChatWelcomeOverlay({
   liveRunStatus,
   onUseExamplePrompt,
 }: {
   liveRunStatus: LiveRun["runStatus"];
-  onUseExamplePrompt: (prompt: string) => void;
+  onUseExamplePrompt: UseExamplePrompt;
 }) {
   const t = useT();
   const chatConfig = useCopilotChatConfiguration();
@@ -7464,7 +6467,7 @@ function ChatWelcomeOverlay({
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 bottom-32 z-10 overflow-y-auto">
       <div className="pointer-events-auto flex min-h-full">
-        <DataTaskWelcomeScreen onUsePrompt={onUseExamplePrompt} />
+        <ChatPromptTemplates onUsePrompt={onUseExamplePrompt} />
       </div>
     </div>
   );
@@ -7546,7 +6549,7 @@ function SessionChatRuntime({
   onPendingBranchRunDispatched: () => void;
   getRunForwardedProps: () => ReturnType<typeof buildRunForwardedProps>;
   onUserMessageSubmitted: (text: string) => void;
-  onUseExamplePrompt: (prompt: string) => void;
+  onUseExamplePrompt: UseExamplePrompt;
 }) {
   const agentId = dataTaskSessionAgentId(threadId);
   const { liveRun } = useLiveRun(threadId);
@@ -7614,7 +6617,15 @@ function SessionChatRuntime({
               StepAssistantMessage as unknown as typeof CopilotChatAssistantMessage,
             reasoningMessage:
               StepReasoningMessage as unknown as typeof CopilotChatReasoningMessage,
-            cursor: { className: "chat-stream-cursor" },
+            // A turn can contain 50+ internal events. The default virtual list
+            // reserves space for null tool rows and remounts expanded activity.
+            // Lay out the visible turns in normal flow, including any interrupt.
+            children: ({ messageElements, interruptElement }) => (
+              <div data-copilotkit data-testid="copilot-message-list" className="copilotKitMessages flex flex-col">
+                {messageElements}
+                {interruptElement}
+              </div>
+            ),
           }}
           input={(isActive ? ChatInput : HiddenSessionChatInput) as typeof CopilotChatInput}
           className={chatPaneClassName}
@@ -7673,7 +6684,7 @@ function ChatPane({
   onViewShopReviewReport: (report: ShopReviewReport) => void;
   onOpenXhsRectification: (taskId: string, simulation?: boolean) => void;
   onChatColumnWidthChange: (width: number) => void;
-  onUseExamplePrompt: (prompt: string) => void;
+  onUseExamplePrompt: UseExamplePrompt;
   capabilitiesReady: boolean;
   pendingBranchRun: PendingBranchRun | null;
   onPendingBranchRunDispatched: () => void;
@@ -7703,7 +6714,6 @@ function ChatPane({
   const shopReviewOpen = Boolean(!shopReviewDemoOpen && activeThreadId && shopReviewThreadId === activeThreadId && !mock.visible);
   const hasSpecializedConversation = shopReviewDemoOpen || shopReviewOpen || mock.visible;
   const { containerRef, chatColumnWidth } = useChatColumnWidth();
-  const [processTimelineCollapsed, setProcessTimelineCollapsed] = useState(true);
   const [schemaPreviewDatasourceId, setSchemaPreviewDatasourceId] = useState<string | null>(null);
   const [mountedThreadIds, setMountedThreadIds] = useState<string[]>([]);
   const schemaPreviewRootRef = useRef<HTMLDivElement>(null);
@@ -7731,13 +6741,6 @@ function ChatPane({
         ? workspaceConfig.db.find((item) => item.id === schemaPreviewDatasourceId) ?? null
         : null,
     [schemaPreviewDatasourceId, workspaceConfig.db],
-  );
-  const processTimelineCollapse = useMemo(
-    () => ({
-      collapsed: processTimelineCollapsed,
-      toggle: () => setProcessTimelineCollapsed((value) => !value),
-    }),
-    [processTimelineCollapsed],
   );
 
   useEffect(() => {
@@ -7788,7 +6791,6 @@ function ChatPane({
     >
       <ChatRunStatusContext.Provider value={liveRunStatus}>
       <ChatLiveRunContext.Provider value={liveRun}>
-      <ProcessTimelineCollapseContext.Provider value={processTimelineCollapse}>
       <ChatHeader
         key={activeThreadId}
         title={shopReviewOpen ? t("shopReview.title") : mock.visible ? t("mockOperations.title") : title}
@@ -7889,6 +6891,12 @@ function ChatPane({
           <ShopReviewDemoConversation
             key={activeThreadId}
             threadId={activeThreadId}
+            renderWelcome={refill => (
+              <ChatPromptTemplates onUsePrompt={(text, template) => {
+                if (template === "shop-review-demo") refill(text);
+                else onUseExamplePrompt(text, template);
+              }} />
+            )}
             onViewReport={onViewShopReviewReport}
             onReportChange={saveReviewReport}
             onOpenRectification={(taskId) => onOpenXhsRectification(taskId, true)}
@@ -7945,7 +6953,6 @@ function ChatPane({
           <ChatInitializingState />
         ) : null}
       </div>
-      </ProcessTimelineCollapseContext.Provider>
       </ChatLiveRunContext.Provider>
       </ChatRunStatusContext.Provider>
     </main>

@@ -96,8 +96,9 @@ export const createRunMemoryAssembly = async (
     summaryRepository: input.metadataStore.conversationSummaries,
     userId: input.userId
   });
-  const longTermMemoryWriter = input.generalChat ? undefined : new LongTermMemoryService({
+  const longTermMemoryWriter = new LongTermMemoryService({
     extractor: createMastraLongTermMemoryExtractor({
+      businessChat: Boolean(input.generalChat),
       model: input.model,
       temperature: 0
     }),
@@ -135,7 +136,7 @@ export const createRunMemoryAssembly = async (
   }
 
   const conversationMemoryObserver = conversationMemory.createEventObserver({ runId: input.runId });
-  const longTermMemories = input.generalChat ? [] : await resolveLongTermMemories({
+  const longTermMemories = await resolveLongTermMemories({
     ...(input.selectedDatasourceId ? { datasourceId: input.selectedDatasourceId } : {}),
     metadataStore: input.metadataStore,
     sessionId: input.sessionId,

@@ -139,7 +139,7 @@ const availableCommands: Command[] = React.useMemo(() => {
 ## 参考实现
 
 本实现参考了 OpenCode v1.17.14 的 `slash-popover.tsx` 组件设计：
-- 文件位置：`/data2/zhangh/code/dev_datafoundry/ref/opencode-v1.17.14/packages/app/src/components/prompt-input/slash-popover.tsx`
+- OpenCode 仓库中的路径为 `packages/app/src/components/prompt-input/slash-popover.tsx`
 - 主要借鉴：
   - 弹窗布局和样式设计
   - 命令列表展示方式
@@ -165,8 +165,8 @@ const availableCommands: Command[] = React.useMemo(() => {
 
 运行测试脚本：
 ```bash
-cd /data2/zhangh/code/dev_datafoundry/datafoundry/apps/tui
-tsx test-slash-popover.tsx
+# 在仓库根目录执行
+npx tsx apps/tui/test-slash-popover.tsx
 ```
 
 测试要点：
@@ -201,8 +201,4 @@ tsx test-slash-popover.tsx
 - `src/ui/theme.ts` - 主题配色
 - `test-slash-popover.tsx` - 测试脚本
 
-## 截图位置
-
-参考截图：
-- 当前实现：`/home/zhangh/code/dev_datafoundry/slash命令的补全提示.png`
-- 期望效果：`/home/zhangh/code/dev_datafoundry/slash命令补全参考_opencode.png`
+补全菜单的显示效果见[改进对比](SLASH_COMMAND_COMPARISON.md)。

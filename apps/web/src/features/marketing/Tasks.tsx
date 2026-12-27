@@ -214,7 +214,7 @@ export function Tasks({ w, taskId, filter, close }: {
         const feedbackId = result.feedbackId ?? result.id;
         const down = w.feedback?.[feedbackId] === "down";
         const preview = t("预览", "Preview ") + kindLabel(draft.kind, t);
-        const seconds = draft.shots.reduce((total, shot) => total + shot.seconds, 0);
+        const seconds = result.renderedSeconds ?? draft.shots.reduce((total, shot) => total + shot.seconds, 0);
         return <article key={id} className={css.row} data-kind={draft.kind} data-disliked={down} aria-label={task.title}>
           <span className={css.kind} data-output-kind={draft.kind}>
             <Icon size={17} aria-hidden />{kindLabel(draft.kind, t)}

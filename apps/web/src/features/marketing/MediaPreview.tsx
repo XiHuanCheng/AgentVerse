@@ -55,8 +55,8 @@ export function PreviewImage({ url, label, t }: { url: string; label: string; t:
 }
 
 // Captions follow the edited shot timings. The downloadable MP4 remains a reusable sample.
-export function SampleVideo({ url, poster, label, draft, fallback, autoPlay }: {
-  url: string; poster: string; label: string; draft?: Draft; fallback: string; autoPlay?: boolean;
+export function SampleVideo({ url, poster, label, draft, fallback, autoPlay, muted = autoPlay }: {
+  url: string; poster: string; label: string; draft?: Draft; fallback: string; autoPlay?: boolean; muted?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
@@ -76,7 +76,7 @@ export function SampleVideo({ url, poster, label, draft, fallback, autoPlay }: {
   }, [draft, label]);
   return failed || !url
     ? <span className={css.fallback} role="status">{fallback}</span>
-    : <video ref={video} src={url} aria-label={label} controls playsInline autoPlay={autoPlay} muted={autoPlay} preload="metadata"
+    : <video ref={video} src={url} aria-label={label} controls playsInline autoPlay={autoPlay} muted={muted} preload="metadata"
         poster={poster} onError={() => setFailed(true)} />;
 }
 
@@ -84,7 +84,8 @@ export function Preview({ asset, t, autoPlay }: { asset: Asset; t: Translate; au
   if (asset.kind === "copy") return <blockquote className={css.quote} lang={asset.language}>{asset.copy}</blockquote>;
   return <div className={css.preview}>
     {asset.kind === "clip" || asset.kind === "video"
-      ? <SampleVideo key={asset.url} autoPlay={autoPlay} url={asset.url} poster={asset.poster} label={asset.title} draft={asset.draft}
+      ? <SampleVideo key={asset.url} autoPlay={autoPlay} url={asset.url} poster={asset.poster} label={asset.title}
+          muted={autoPlay && asset.renderedSeconds == null} draft={asset.renderedSeconds == null ? asset.draft : undefined}
           fallback={t("无法预览视频，可下载后观看。", "Video unavailable. Download to watch.")} />
       : <a href={asset.url} target="_blank" rel="noreferrer" aria-label={t("打开原图", "Open full image")}>
           <PreviewImage key={asset.url} url={asset.url} label={asset.title} t={t} />

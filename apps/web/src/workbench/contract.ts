@@ -8,9 +8,13 @@ export type Models = {
   configure(): void;
   loading: boolean;
 };
+export type WorkspaceShortcut = "task" | "files" | "kb" | "skill" | "mcp";
+
 export type ShellProps = Models & {
   children: ReactNode;
   sidebarWidth: number;
+  openShortcut?(target: WorkspaceShortcut): void;
+  unavailableShortcuts?: WorkspaceShortcut[];
   dataSessions: ChatSession[];
   onDataSession(id: string): void;
   toggleData(): void;

@@ -26,8 +26,10 @@ FROM dependencies AS shared
 COPY tsconfig*.json ./
 COPY packages packages
 COPY apps/api apps/api
+COPY apps/web/src/features/datalab/operations/tiktok-data.ts apps/web/src/features/datalab/operations/
 COPY scripts scripts
-RUN npm run build && SKIP_DTC_GROWTH_REGISTER=1 node scripts/seed-dtc-growth-demo.mjs
+RUN npm run build && SKIP_DTC_GROWTH_REGISTER=1 node scripts/seed-dtc-growth-demo.mjs \
+    && node scripts/seed-tiktok-datalab.mjs
 
 FROM shared AS api
 RUN mkdir -p /data && chown node:node /data

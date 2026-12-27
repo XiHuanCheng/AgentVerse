@@ -18,10 +18,10 @@ Point at a specific runtime URL:
 npm run start:tui -- --runtime-url http://127.0.0.1:8787/api/copilotkit
 ```
 
-Set default data source and agent name:
+Select a default data source with `--datasource-id`.
 
 ```bash
-npm run start:tui -- --datasource-id dtc-growth-demo --agent dataFoundry
+npm run start:tui -- --datasource-id dtc-growth-demo
 ```
 
 Resume the latest server session:

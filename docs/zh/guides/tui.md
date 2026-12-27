@@ -18,10 +18,10 @@ npm run start:tui
 npm run start:tui -- --runtime-url http://127.0.0.1:8787/api/copilotkit
 ```
 
-指定默认数据源和 Agent 名称：
+使用 `--datasource-id` 指定默认数据源。
 
 ```bash
-npm run start:tui -- --datasource-id dtc-growth-demo --agent dataFoundry
+npm run start:tui -- --datasource-id dtc-growth-demo
 ```
 
 恢复最近的服务端会话：

@@ -46,6 +46,7 @@ export function WindowBar({ actions }: { actions?: BarActions }) {
   useEffect(() => {
     const dismiss = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setMenu(null); };
     const press = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("dialog")) return;
       if (e.key === "Escape") { setMenu(null); setAbout(false); }
       if (actions && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
         const key = e.key.toLowerCase();

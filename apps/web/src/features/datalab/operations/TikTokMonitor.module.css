@@ -1,0 +1,68 @@
+.notice {
+  position:fixed; z-index:45; top:46px; right:16px; width:min(345px,calc(100% - 32px)); display:flex;
+  border:1px solid #eed9c6; background:#fffdf9; border-radius:12px; box-shadow:0 6px 28px #5030141c;
+  align-items:flex-start; color:#625953; font-size:12px; line-height:1.6;
+}
+.notice button:first-child { text-align:left; display:grid; gap:5px; padding:14px 0 14px 16px; flex:1; }
+.notice strong { color:#372d28; display:flex; gap:7px; align-items:center; font-size:13px; }
+.notice span { color:#b33a0b; }
+.notice button:last-child { padding:12px; }
+.page {
+  min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; background:white;
+  color:#302d2a; border:1px solid #ede7e1; border-width:1px 0 0 1px; border-radius:11px 0 0;
+  font-size:14px; line-height:1.75; container-type:inline-size; font-variant-numeric:tabular-nums;
+}
+.header, .header button, .steps, .steps li, .subject, .message footer, .message button {
+  display:flex; align-items:center; gap:8px;
+}
+.header { padding:9px 16px; flex-wrap:wrap; border-bottom:1px solid #efe9e4; }
+.header h1 { font-size:15px; font-weight:620; }
+.header span { color:#ac430e; background:#ffecde; border-radius:5px; font-size:11px; padding:1px 7px; }
+.header button { color:#5e5651; font-size:12.5px; padding:5px; border-radius:7px; }
+.header button:last-child { margin-left:auto; }
+.header button:hover { background:#f8f4ef; }
+.steps { justify-content:center; padding:12px; flex-wrap:wrap; background:#fcfaf7; gap:6px; }
+.steps li { color:#7c716b; font-size:12px; }
+.steps li:not(:last-child)::after { content:""; width:clamp(8px,4cqi,52px); height:1px; background:#e2d9ce; }
+.steps b { display:grid; place-items:center; width:18px; height:18px; font-size:11px; background:#efeae4; border-radius:50%; }
+.steps li[data-done=true] b { background:#dbefe8; color:#18745f; }
+.steps li[aria-current] { color:#b33a0b; font-weight:600; }
+.steps li[aria-current] b { background:#cf480e; color:white; }
+.scroll { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.messages { max-width:792px; padding:24px clamp(12px,3cqi,28px); margin:auto; }
+.user { width:fit-content; max-width:85%; margin:24px 0 24px auto; background:#f6f3ef; border-radius:14px; padding:10px 16px; }
+.message { margin-top:10px; border:1px solid #eae4de; border-radius:14px; padding:clamp(12px,2.4cqi,22px); }
+.subject { gap:12px; margin-bottom:10px; }
+.subject img { width:46px; height:46px; object-fit:cover; border-radius:8px; }
+.subject small, .hint, .metrics dt { color:#736961; font-size:12px; }
+.subject h3 { font-size:17px; font-weight:650; }
+.message h4 { margin-top:12px; font-weight:600; }
+.message p + p { margin-top:10px; }
+.message ol { list-style:decimal; padding-left:1.5em; }
+.message li::marker { color:#b44116; }
+.metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin-block:16px 10px; background:#fff8f2; border-radius:10px; }
+.metrics div { padding:12px; }
+.metrics dd { font-size:clamp(14px,2.6cqi,20px); font-weight:620; line-height:1.6; overflow-wrap:anywhere; }
+.metrics div:first-child dd { color:#bb4012; }
+.message details { font-size:12px; line-height:1.7; color:#716761; }
+.message summary { cursor:pointer; }
+.receipt { display:grid; grid-template-columns:auto 1fr; gap:5px 16px; border-radius:9px; padding:14px; margin-top:14px; background:#faf8f6; font-size:13px; }
+.receipt dt,.receipt del { color:#796f67; }
+.message[data-status="3"] .receipt,.message[data-status="4"] { background:#f3faf6; }
+.message[data-status="3"] h3,.message[data-status="4"] h3 { color:#1b7057; }
+.message footer { margin-top:16px; flex-wrap:wrap; }
+.message button { gap:6px; font-size:13px; padding:6px 12px; border-radius:8px; border:1px solid #e8dfd7; background:white; }
+.message button:hover { color:#ac3607; border-color:#f1b48f; }
+.message button.primary { border-color:#cf480e; color:white; background:#cf480e; }
+.message button.primary:hover { color:white; background:#ad3709; }
+.hint { text-align:center; padding:10px; border-top:1px solid #f2eee9; }
+.page button:focus-visible, .notice button:focus-visible { outline:2px solid #e3652d; outline-offset:1px; }
+@container (width < 530px) {
+  .steps li { gap:4px; font-size:11px; }
+  .steps li:not(:last-child)::after { display:none; }
+  .metrics div { padding:7px; }
+  .metrics dt { font-size:10px; }
+  .messages { padding-block:12px; }
+  .header { padding:6px; gap:4px; }
+  .header h1 { font-size:13px; }
+}

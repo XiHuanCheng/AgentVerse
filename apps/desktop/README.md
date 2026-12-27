@@ -30,15 +30,31 @@ Tauri 2 提供可拖动、缩放的无边框桌面窗口，Next.js 页面和 Typ
 
 ## 跨境平台运营演练
 
-展开「DataLab → 跨境平台运营」，从经营总览查看瑞和科技 8 家店铺的 90 天模拟数据。可按店铺、国家、品类、渠道或客户人群筛选，右侧 AI 助手可收起，窗口变窄时改为抽屉。
+展开「DataLab → 跨境平台运营」，从经营总览查看瑞和科技 8 家店铺的 90 天模拟数据。可按店铺、国家、品类、渠道或客户人群筛选。
 
-从「今日关注」选择 Amazon 广告、TikTok Shop 视频、Temu 补货或 Shopify 结账预警。发送预填的问题，让支持工具调用的工作区模型诊断。编辑复盘报告并确认当前版本后，点击「模拟执行」，核对回执，再点击「模拟七天后复验」。结果仅供演练，所有变更都保存在本地数据会话中。可从侧栏重新打开报告，或重新演练并保留原记录。
+点击「AI 助手」，可以在右侧提问，同时操作左侧图表。拖动分隔线调整宽度，双击恢复默认宽度。空间不足时，看板和助手上下排列。收起助手再打开，未发送的问题仍会保留。
+
+查看已有报告时，追问沿用该报告的数据范围。要按看板上的新筛选条件提问，点击右栏的「新一轮分析」。
+
+从「今日关注」选择 Amazon 广告、Temu 补货或 Shopify 结账预警，或在 TikTok Shop 预警下选择「向 AI 追问」。发送预填的问题，让支持工具调用的工作区模型诊断。编辑复盘报告并确认当前版本后，点击「模拟执行」，核对回执，再点击「模拟七天后复验」。结果仅供演练。在「跨境平台运营 → 经营总览 → 复盘报告」中可以重新打开报告并继续追问。报告关联的对话不显示在侧栏的「DataLab 数据对话记录」中。
+
+### TikTok Shop 预警与多表分析
+
+在「DataLab 数据对话记录」中打开「TikTok · 泰国店转化预警」。内置样本对比 2026 年 11 月 30 日至 12 月 6 日和 12 月 7 日至 13 日。两周点击量均不低于 500、播放量上升且点击成交率下降至少 1 个百分点时，DataLab 会主动显示一条未读预警。预警按本机账号和样本周期去重。
+
+点击「生成复盘」查看达人和素材对比，按「确认整改 → 重新上架」完成演练。消息里的「查看数据看板」直接打开 TikTok Shop 看板的「多表分析」，可在 30 条关联明细与 6 张源表间切换。回到对话后可用「七天复验」查看独立的模拟数据。演练进度保存在本机，无需调用模型，不连接真实店铺。
+
+点击「新建数据任务」进入空白对话，再点击输入框上方的「TikTok 多表分析」模板。输入框会填入可编辑的问题，并为该对话单独选中「TikTok Shop 泰国店 · 经营与达人合作」只读 SQLite 库。选择支持工具调用的模型，发送后可以在同一对话中继续追问。
+
+模板面向店铺运营。聊天先说该改哪条视频、影响多少订单和今天怎么做，报告展开对比数据与七天复验建议。生成 Markdown 报告后，右侧自动显示正文。点击聊天里标出的报告文件名可以重新打开。
+
+数据库中，`performance` 和 `settlements` 通过 `id` 关联，再连接素材、达人、商品和店铺表，得到浴室吸水地垫两周的 30 条明细。查询全店渠道排名和退款时使用 `sku_channel_weekly`，其中 48 行覆盖 6 款商品、4 个渠道和 2 周。按 `shopId` 和 `productId` 联合关联商品。该表已包含地垫数据，不能再累加明细。
 
 [查看四个平台的示例及截图](../../README.md#跨境平台运营)
 
 ## 小红书店铺复盘（演练）
 
-登录并选择可用的模型后，点击「DataLab → 新建数据任务 → 小红书店铺复盘（演练）」。发送问题后，Agent 会按需调用工具，诊断内置模拟店铺的支付订单和访客变化，并生成可编辑的复盘报告。确认当前版本后，点击「执行模拟整改」更新演练的模拟推广计划，再通过「查看整改任务」进入「小红书运营」查看素材变更记录。 [查看桌面操作演示](../../README.md#小红书店铺复盘与模拟整改)
+登录并选择可用的模型后，在 DataLab 点击「新建数据任务」，再点击输入框上方的「小红书店铺复盘（演练）」模板。编辑并发送问题后，Agent 会按需调用工具，诊断内置模拟店铺的支付订单和访客变化，并生成可编辑的复盘报告。确认当前版本后，点击「执行模拟整改」更新演练的模拟推广计划，再通过「查看整改任务」进入「小红书运营」查看素材变更记录。 [查看桌面操作演示](../../README.md#小红书店铺复盘与模拟整改)
 
 ## 运行模拟监控
 
@@ -66,7 +82,7 @@ npm run dev
 npx --yes @tauri-apps/cli@2.13.0 dev
 ```
 
-窗口默认连接 `127.0.0.1:3000`。如果仓库的 `WEB_PORT` 使用其他端口，在第二个终端先设置 `$env:DATAFOUNDRY_DESKTOP_WEB_PORT = "<WEB_PORT>"`。
+窗口默认连接 `127.0.0.1:3000`。如果仓库的 `WEB_PORT` 使用其他端口，在第二个终端启动桌面端前设置 `$env:AGENTVERSE_DESKTOP_WEB_PORT = "<WEB_PORT>"`。
 
 ## 构建安装包
 
@@ -84,7 +100,14 @@ npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.conf.jso
 
 升级前退出旧桌面端，按原安装范围选择一个包。当前用户版沿用原程序路径 `DataLab\datalab-desktop.exe`，开始菜单显示 AgentVerse。两种安装范围各自保留原来的 MSI 升级标识。重复构建同一版本时用 `-OutputDirectory` 指定新目录。要单独核验安装包，可以运行 `.\verify-per-user.ps1 -Installer <当前用户版 MSI 路径>`。
 
-应用使用本机回环端口 `48786` 和 `48787`。首次启动会用 Windows 自带的 `tar.exe` 解包运行环境。工作区和启动日志位于 `%LOCALAPPDATA%\io.github.datagallery-lab.datafoundry`。请保留其中的 `storage`、`runtime-secrets` 和 `EBWebView`，分别用于业务数据、解密凭据和浏览器登录状态。登录过期时使用原账号重新登录即可。
+应用使用本机回环端口 `48786` 和 `48787`。首次启动会用 Windows 自带的 `tar.exe` 解包运行环境。工作区和启动日志保存在当前用户的本地应用数据目录中。在 `apps/desktop` 下用 PowerShell 运行以下命令即可打开该目录。
+
+```powershell
+$appId = (Get-Content -Raw .\src-tauri\tauri.conf.json | ConvertFrom-Json).identifier
+Invoke-Item -LiteralPath (Join-Path $env:LOCALAPPDATA $appId)
+```
+
+请保留其中的 `storage`、`runtime-secrets` 和 `EBWebView`，分别用于业务数据、解密凭据和浏览器登录状态。登录过期时使用原账号重新登录即可。
 
 首次使用时，打开 AgentVerse 并注册本地账号，把页面提供的验证码粘贴到验证框，再登录并配置模型。
 
@@ -106,4 +129,4 @@ pwsh -NoProfile -File ./verify-tray.ps1 -Scratch (Join-Path $env:TEMP 'agentvers
 
 若已在 WorkBuddy 配置自己的 DeepSeek Flash API，可以在启动 AgentVerse 前，将 `WORKBUDDY_MODEL_CONFIG` 设为该自定义 `models.json` 的绝对路径。API 读取其中的模型 ID、HTTPS `/chat/completions` 地址和 `apiKey`。`apiKey` 可以是部署环境中的 `${DEEPSEEK_API_KEY}` 引用。部署环境已有 `LLM_API_KEY` 时优先使用 `LLM_*` 配置。
 
-也可以在当前 Windows 用户的数据目录 `%LOCALAPPDATA%\io.github.datagallery-lab.datafoundry` 创建空文件 `use-workbuddy-model` 并重启桌面端。这样未设置上述环境变量时，本机 API 会读取 `%USERPROFILE%\.workbuddy\models.json`。该模型供本机服务上的账号使用，移除空文件并重启即可取消此选项。
+也可以在[本地应用数据目录](#构建安装包)创建空文件 `use-workbuddy-model` 并重启桌面端。这样未设置上述环境变量时，本机 API 会读取 `%USERPROFILE%\.workbuddy\models.json`。该模型供本机服务上的账号使用，移除空文件并重启即可取消此选项。

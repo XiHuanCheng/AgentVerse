@@ -90,7 +90,7 @@ function render() {
   $("title").textContent = preview ? "确认导入竞品" : "亚马逊竞品采集";
   $("intro").hidden = preview;
   $("help").textContent = preview
-    ? "请在本机浏览器打开 DataFoundry 的亚马逊选品页。确认只发送所选商品，页面收到后仍可检查样本。"
+    ? "请在本机浏览器打开 AgentVerse 的亚马逊选品页。确认只发送所选商品，页面收到后仍可检查样本。"
     : "点击「补充详情与评价」后，插件按顺序打开所选商品，读取页面可见卖点与好差评。每批最多 20 件。每站最多保留 100 件。";
   $("tabs").hidden = $("selection").hidden = $("preview").hidden = preview;
   $("confirm").hidden = !preview;

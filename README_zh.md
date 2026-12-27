@@ -29,6 +29,6 @@ cd AgentVerse
 - [数据源支持](docs/zh/reference/supported-datasources.md) · [系统架构](docs/zh/architecture/overview.md) · [安全说明](docs/zh/security.md)
 - [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/XiHuanCheng/AgentVerse/issues)
 
-AgentVerse 在 DataLab 基础上演进，源自 [DataFoundry](https://github.com/datagallery-lab/datafoundry)，保留上游署名并采用 [Apache License 2.0](LICENSE)。
+AgentVerse 采用 [Apache License 2.0](LICENSE)，允许个人使用、商业使用、修改和再分发。再分发时请遵守许可证第 4 条的要求。
 
 感谢 [LINUX DO](https://linux.do/) 社区和 [Mastra](https://github.com/mastra-ai/mastra)、[AG-UI](https://github.com/ag-ui-protocol/ag-ui)、[CopilotKit](https://github.com/CopilotKit/CopilotKit)、[Ink](https://github.com/vadimdemedes/ink)、[MCP](https://modelcontextprotocol.io) 等开源项目。

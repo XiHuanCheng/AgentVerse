@@ -49,7 +49,7 @@ describe("workbench shell i18n", () => {
     const entry = readFileSync(join(dataTasksRoot, "../../workbench/WorkbenchApp.tsx"), "utf8");
     expect(entry).toContain("<LocaleProvider>");
     expect(source).toContain('useT()');
-    expect(source).toContain('t("sidebar.newTask")');
+    expect(source).toContain('t("sidebar.workspaceResources")');
   });
 
   it("exposes language toggle in the user bar", () => {

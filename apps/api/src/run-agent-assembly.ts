@@ -67,6 +67,7 @@ type CreateRunAgentAssemblyInput = {
   contextPackageRecorder?: ContextPackageRecorder;
   contextPackageExists(reference: ContextPackageRef): boolean | Promise<boolean>;
   evidenceContextItems?: AgentContextItem[] | undefined;
+  enabledKnowledgeBases?: { id: string; name: string; description?: string }[] | undefined;
   fileAssetService: FileAssetService;
   goal?: EffectiveRunConfig["goal"] | undefined;
   initialContextPackage?: ContextPackage | undefined;
@@ -165,6 +166,7 @@ export const createRunAgentAssembly = async (
     dataGateway: input.dataGateway,
     fileAssetService: input.fileAssetService,
     ...(input.initialContextPackage ? { initialContextPackage: input.initialContextPackage } : {}),
+    ...(input.enabledKnowledgeBases?.length ? { enabledKnowledgeBases: input.enabledKnowledgeBases } : {}),
     knowledgeService: input.knowledgeService,
     ...(input.mcpRuntime.toolNames.length > 0 ? { mcpToolNames: input.mcpRuntime.toolNames } : {}),
     ...(Object.keys(mcpTools).length > 0 ? { mcpTools } : {}),

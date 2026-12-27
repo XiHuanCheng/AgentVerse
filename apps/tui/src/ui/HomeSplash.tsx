@@ -14,12 +14,12 @@ interface HomeSplashProps {
 
 const WORDMARK = [
   {
-    left: '█▀▄ ▄▀█ ▀█▀ ▄▀█',
-    right: '█▀▀ █▀█ █ █ █▄ █ █▀▄ █▀█ █▄█',
+    left: '▄▀█ █▀▀ █▀▀ █▄ █ ▀█▀',
+    right: '█ █ █▀▀ █▀█ █▀ █▀▀',
   },
   {
-    left: '█▄▀ █▀█  █  █▀█',
-    right: '█▀  █▄█ █▄█ █ ▀█ █▄▀ █▀▄  █ ',
+    left: '█▀█ █▄█ ██▄ █ ▀█  █ ',
+    right: '▀▄▀ ██▄ █▀▄ ▄█ ██▄',
   },
 ];
 
@@ -52,8 +52,8 @@ export function HomeSplash({ rows, columns, startup, input, canResume = false }:
           </Box>
         ) : (
           <Box flexDirection="row">
-            <Text color={inkColors.muted}>data</Text>
-            <Text color={inkColors.text} bold>foundry</Text>
+            <Text color={inkColors.muted}>Agent</Text>
+            <Text color={inkColors.text} bold>Verse</Text>
           </Box>
         )}
 

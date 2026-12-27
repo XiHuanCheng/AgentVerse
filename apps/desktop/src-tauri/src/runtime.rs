@@ -28,7 +28,7 @@ pub struct Services {
 struct State {
     stopping: bool,
     children: Option<Children>,
-    unpacking: Option<(Child, tempfile::TempDir)>,
+    preparing: Option<(Child, tempfile::TempDir)>,
 }
 
 struct Children {
@@ -48,13 +48,13 @@ impl Children {
 }
 
 impl Services {
-    pub fn start(&self, runtime: &Path, data_dir: &Path) -> Result<String, String> {
+    pub fn start(&self, runtime: &Path, data_dir: &Path, workspace: bool) -> Result<String, String> {
         let runtime = path::absolute(runtime).map_err(|error| error.to_string())?;
         let data_dir = path::absolute(data_dir).map_err(|error| error.to_string())?;
         let logs = data_dir.join("logs");
         let web_origin = format!("http://127.0.0.1:{WEB_PORT}");
         let result = self
-            .start_children(&runtime, &data_dir, &web_origin)
+            .start_children(&runtime, &data_dir, &web_origin, workspace)
             .and_then(|ids| {
                 let result = self.wait_for_services(ids);
                 if result.is_err() {
@@ -78,7 +78,19 @@ impl Services {
     pub fn stop(&self) {
         let mut state = self.state();
         state.stopping = true;
-        if let Some((mut child, staging)) = state.unpacking.take() {
+        if let Some((mut child, staging)) = state.preparing.take() {
+            // Builders can own additional TypeScript and Next.js workers.
+            #[cfg(windows)]
+            if matches!(child.try_wait(), Ok(None)) {
+                if let Some(directory) = std::env::var_os("SystemRoot") {
+                    let _ = Command::new(Path::new(&directory).join("System32/taskkill.exe"))
+                        .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
             terminate(&mut child);
             drop(staging);
         }
@@ -87,10 +99,11 @@ impl Services {
         }
     }
 
-    pub fn unpack(
+    pub fn run_startup_job(
         &self,
         mut command: Command,
         staging: tempfile::TempDir,
+        name: &str,
     ) -> Result<tempfile::TempDir, String> {
         {
             let mut state = self.state();
@@ -99,22 +112,22 @@ impl Services {
             }
             let child = command
                 .spawn()
-                .map_err(|error| format!("Could not start the runtime extractor: {error}"))?;
-            state.unpacking = Some((child, staging));
+                .map_err(|error| format!("Could not start the {name}: {error}"))?;
+            state.preparing = Some((child, staging));
         }
         loop {
             {
                 let mut state = self.state();
-                let (child, _) = state.unpacking.as_mut().ok_or("AgentVerse is closing.")?;
+                let (child, _) = state.preparing.as_mut().ok_or("AgentVerse is closing.")?;
                 if let Some(status) = child
                     .try_wait()
-                    .map_err(|error| format!("Could not check the runtime extractor: {error}"))?
+                    .map_err(|error| format!("Could not check the {name}: {error}"))?
                 {
-                    let (_, staging) = state.unpacking.take().expect("Extractor is tracked");
+                    let (_, staging) = state.preparing.take().expect("Startup job is tracked");
                     return if status.success() {
                         Ok(staging)
                     } else {
-                        Err(format!("The runtime extractor exited with {status}."))
+                        Err(format!("The {name} exited with {status}."))
                     };
                 }
             }
@@ -133,6 +146,7 @@ impl Services {
         runtime: &Path,
         data_dir: &Path,
         web_origin: &str,
+        workspace: bool,
     ) -> Result<(u32, u32), String> {
         let mut state = self.state();
         if state.stopping {
@@ -166,7 +180,14 @@ impl Services {
         let secrets = load_or_create_secrets(data_dir)?;
         let storage = data_dir.join("storage");
 
-        let mut api_command = node_command(&node, &api_entry, data_dir);
+        let mut api_command = node_command(&node, data_dir);
+        let amazon_config = data_dir.join("desktop-amazon.env");
+        if workspace && amazon_config.is_file() {
+            let mut option = std::ffi::OsString::from("--env-file=");
+            option.push(&amazon_config);
+            api_command.arg(option);
+        }
+        api_command.arg(&api_entry);
         // Opt-in is local to this Windows user. Only the API ever sees the model file.
         if data_dir.join("use-workbuddy-model").is_file()
             && std::env::var_os("WORKBUDDY_MODEL_CONFIG").is_none()
@@ -199,12 +220,14 @@ impl Services {
             .env("AUTH_SESSION_SECRET", &secrets.session)
             .env("SECRET_MASTER_KEY", &secrets.credentials);
 
-        let mut web_command = node_command(&node, &web_entry, runtime);
+        let mut web_command = node_command(&node, runtime);
         web_command
+            .arg(&web_entry)
             .env("HOSTNAME", "127.0.0.1")
             .env("PORT", WEB_PORT.to_string())
             .env("API_PROXY_TARGET", format!("http://127.0.0.1:{API_PORT}"))
             .env_remove("LLM_API_KEY")
+            .env_remove("AV_AMAZON_POSTGRES_URL")
             .env_remove("WORKBUDDY_MODEL_CONFIG")
             .env_remove("DEEPSEEK_API_KEY");
 
@@ -278,10 +301,9 @@ pub fn wait_for_web(port: u16) -> Result<(), String> {
     ))
 }
 
-fn node_command(node: &Path, entry: &Path, working_dir: &Path) -> Command {
+pub(crate) fn node_command(node: &Path, working_dir: &Path) -> Command {
     let mut command = Command::new(node);
     command
-        .arg(entry)
         .current_dir(working_dir)
         .env("NODE_ENV", "production")
         .env_remove("NODE_OPTIONS")

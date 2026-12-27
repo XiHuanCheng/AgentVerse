@@ -5,6 +5,7 @@ import type { EvidenceRef, EvidenceSelection } from "@datafoundry/contracts";
 import type { ArtifactDetail, DataArtifact } from "../../../../workbench/workspace-state";
 import { hasCapability } from "../../../../workbench/workspace-state";
 import { artifactExportClient } from "../../artifact-export-client";
+import { isReportArtifact } from "../../artifact-presentation";
 import {
   artifactDetailFromPreview,
   artifactDetailNeedsPreviewFetch,
@@ -26,6 +27,7 @@ import {
   consoleTableShellClass,
 } from "./console-scroll-styles";
 import { ChartDetailView, FileDetailView } from "./TaskConsole";
+import { ReportReader } from "./report/ReportReader";
 import { ArtifactMarkdownPreview } from "../../../../workbench/chat/ArtifactMarkdownPreview";
 import { SelectableDataGrid, SelectableText } from "./evidence-selection";
 import { ActionMenu, type ActionMenuItem } from "./ActionMenu";
@@ -122,6 +124,7 @@ export function ExpandedArtifactView({
 }) {
   const t = useT();
   const { detail, loading, error } = useResolvedArtifactDetail(artifact);
+  const isReport = isReportArtifact(artifact);
   const baseRef = useMemo(
     () => artifactEvidenceRef(artifact, sessionId, runId),
     [artifact, sessionId, runId],
@@ -183,6 +186,25 @@ export function ExpandedArtifactView({
     },
   ];
 
+  if (isReport && (detail?.type === "report" || detail?.type === "file")) {
+    const source = detail.type === "file" ? detail.content : detail.sections.map(({ heading, body }) =>
+      heading && heading !== "Preview" ? "## " + heading + "\n\n" + body : body,
+    ).join("\n\n");
+    if (source?.trim()) {
+      return <ReportReader
+        key={artifact.id}
+        source={source}
+        filename={artifact.title}
+        onReference={referenceWhole}
+        onSelection={selectionEnabled ? referenceSelection : undefined}
+        onDownloadSource={exportReady ? () => void downloadWhole(artifact) : undefined}
+        referenceFlash={referenceFlash}
+        downloadBusy={downloadBusy}
+        downloadError={downloadError}
+      />;
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-4 py-3">
@@ -197,7 +219,7 @@ export function ExpandedArtifactView({
               ].join(" ")}
             >
               <span className="text-[10px] leading-none">{tone.icon}</span>
-              {artifact.type ?? artifact.kind}
+              {isReport ? t("filePreview.report") : artifact.type ?? artifact.kind}
             </span>
             <h3 className="min-w-0 truncate text-sm font-semibold text-foreground" title={artifact.title}>
               {artifact.title}
@@ -233,7 +255,7 @@ export function ExpandedArtifactView({
             ) : null}
           </div>
         </div>
-        {selectionEnabled ? (
+        {selectionEnabled && !isReport ? (
           <div className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-light">
             <IconSelection className="h-3.5 w-3.5 shrink-0" />
             {t("console.referenceWholeHint")}
@@ -249,8 +271,8 @@ export function ExpandedArtifactView({
         ) : null}
       </header>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4">
-        {artifact.summary ? (
+      <div className={isReport ? "flex min-h-0 min-w-0 flex-1 flex-col" : "flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4"}>
+        {artifact.summary && !isReport ? (
           <p className="text-xs leading-5 text-muted">{artifact.summary}</p>
         ) : null}
         {downloadError ? (
@@ -258,7 +280,7 @@ export function ExpandedArtifactView({
             {downloadError}
           </p>
         ) : null}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden rounded-xl border border-border bg-surface p-4">
+        <div className={`min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-surface p-4 ${isReport ? "" : "rounded-xl border border-border"}`}>
           <ExpandedArtifactBody
             artifact={artifact}
             detail={detail}
@@ -382,7 +404,7 @@ function ExpandedArtifactBody({
     <div className="grid min-w-0 gap-4">
       {detail.sections.map((section) => (
         <div key={section.heading} className="min-w-0">
-          <div className={sectionLabelClass}>{section.heading}</div>
+          {section.heading !== "Preview" && <div className={sectionLabelClass}>{section.heading}</div>}
           <div className="mt-1 min-w-0 text-xs leading-5 text-muted">
             <ArtifactMarkdownPreview content={section.body} bare />
           </div>

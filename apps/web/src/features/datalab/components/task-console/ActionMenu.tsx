@@ -45,7 +45,11 @@ export function ActionMenu({
       if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      // A menu inside the preview dialog dismisses before its parent.
+      event.preventDefault();
+      setOpen(false);
+      ref.current?.querySelector("button")?.focus();
     };
     document.addEventListener("mousedown", onDocMouseDown);
     document.addEventListener("keydown", onKeyDown);

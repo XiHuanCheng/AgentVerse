@@ -15,6 +15,7 @@ allowed-tools:
   - inspect_schema
   - preview_table
   - run_sql_readonly
+  - run_data_command
   - retrieve_knowledge
   - read_file
   - write_file
@@ -87,6 +88,9 @@ Before presenting conclusions, perform checks appropriate to the task:
 - Aggregation check: do subtotals align with totals?
 - Trend continuity: are there unexpected gaps or date boundary issues?
 - Filter check: did the query apply the user's requested scope?
+- For comparisons of conversion rates, use the local numeric `run_data_command` when available after checking SQL totals.
+  Use `compare` on prior orders, prior clicks, current orders, current clicks in that order. Check the main segment
+  separately. Use observed change for actual lost orders. Keep modeled effects separate and label them estimates.
 
 If validation raises concerns, investigate when possible and surface the caveat.
 
@@ -116,5 +120,6 @@ For reports:
 - Never invent schemas, rows, metric definitions, SQL results, or file contents.
 - Never use write SQL, DDL, multi-statement SQL, or direct database clients.
 - Never bypass the Data Gateway with command-line database clients.
-- Never hide tool failures; explain what failed and how you adapted.
+- Explain recovered tool errors and adaptations in progress updates. State any remaining limitations in the final answer.
+- Match the user's requested scope throughout the chat and report, including the names of totals and shares.
 - Keep conclusions proportional to the data actually inspected.

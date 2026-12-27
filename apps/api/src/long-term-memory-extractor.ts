@@ -9,6 +9,7 @@ import {
 } from "./long-term-memory.js";
 
 export type MastraLongTermMemoryExtractorInput = {
+  businessChat?: boolean | undefined;
   maxOutputTokens?: number | undefined;
   model: unknown;
   temperature?: number | undefined;
@@ -17,22 +18,28 @@ export type MastraLongTermMemoryExtractorInput = {
 export class MastraLongTermMemoryExtractor implements LongTermMemoryExtractor {
   readonly kind = "mastra-long-term-memory";
   private readonly agent: Agent;
-  private readonly fallback = new DeterministicLongTermMemoryExtractor();
+  private readonly businessChat: boolean;
+  private readonly fallback: DeterministicLongTermMemoryExtractor;
   private readonly maxOutputTokens: number;
   private readonly temperature: number;
 
   constructor(input: MastraLongTermMemoryExtractorInput) {
+    this.businessChat = Boolean(input.businessChat);
+    this.fallback = new DeterministicLongTermMemoryExtractor({ businessChat: this.businessChat });
     this.maxOutputTokens = input.maxOutputTokens ?? 900;
     this.temperature = input.temperature ?? 0;
     this.agent = new Agent({
       id: "long-term-memory-extractor",
       name: "Long-Term Memory Extractor",
       instructions: [
-        "You extract durable long-term memory for a data analysis agent.",
+        this.businessChat
+          ? "You extract durable long-term business memory for a cross-border e-commerce and enterprise AI assistant."
+          : "You extract durable long-term memory for a data analysis agent.",
         "Return only strict JSON. No markdown, prose, or XML.",
-        "Extract only stable user preferences, user constraints, durable project facts, verified dataset facts,",
-        "analysis decisions, or open analysis state likely useful in future runs.",
-        "Do not extract transient filler, raw SQL text, credentials, secrets, private environment values,",
+        this.businessChat
+          ? "Extract only stable shop profiles (target marketplaces/sites, product categories, currency, fulfillment mode), copywriting or customer-service compliance red lines, durable SKU/supply-chain facts, user preferences, or confirmed business decisions likely useful across future chats."
+          : "Extract only stable user preferences, user constraints, durable project facts, verified dataset facts, analysis decisions, or open analysis state likely useful in future runs.",
+        "Do not extract transient filler, one-off translation text, raw SQL text, credentials, secrets, private environment values,",
         "unverified schema claims, or tool output not present in the source messages.",
         "Prefer Chinese content_text if source messages are Chinese."
       ].join("\n"),
@@ -54,7 +61,7 @@ export class MastraLongTermMemoryExtractor implements LongTermMemoryExtractor {
 
   async extract(input: LongTermMemoryExtractionInput): Promise<LongTermMemoryCandidate[]> {
     try {
-      const output = await this.agent.generate(buildExtractorPrompt(input));
+      const output = await this.agent.generate(buildExtractorPrompt(input, this.businessChat));
       const parsed = parseCandidateJson(output.text);
       const candidates = sanitizeLongTermMemoryCandidates(parsed, input).slice(0, 8);
       return candidates.length > 0 ? candidates : this.fallback.extract(input);
@@ -68,7 +75,7 @@ export const createMastraLongTermMemoryExtractor = (
   input: MastraLongTermMemoryExtractorInput
 ): MastraLongTermMemoryExtractor => new MastraLongTermMemoryExtractor(input);
 
-const buildExtractorPrompt = (input: LongTermMemoryExtractionInput): string => {
+const buildExtractorPrompt = (input: LongTermMemoryExtractionInput, businessChat = false): string => {
   const messages = [
     ...(input.currentUserRecord ? [input.currentUserRecord] : []),
     ...input.assistantRecords
@@ -83,15 +90,18 @@ const buildExtractorPrompt = (input: LongTermMemoryExtractionInput): string => {
     [
       "{",
       "  \"scope\": \"user\" | \"session\" | \"datasource\",",
-      "  \"kind\": \"user_preference\" | \"user_constraint\" | \"dataset_fact\" |",
-      "    \"analysis_finding\" | \"decision\" | \"session_state\",",
+      businessChat
+        ? "  \"kind\": \"shop_profile\" | \"business_rule\" | \"product_fact\" |\n    \"user_preference\" | \"user_constraint\" | \"decision\" | \"session_state\","
+        : "  \"kind\": \"user_preference\" | \"user_constraint\" | \"dataset_fact\" |\n    \"analysis_finding\" | \"decision\" | \"session_state\",",
       "  \"content_text\": \"concise durable fact\",",
       "  \"confidence\": 0.0-1.0",
       "}"
     ].join("\n"),
-    "Use datasource scope only for facts tied to the active datasource.",
-    "Use session scope for open analysis state useful within this conversation.",
-    "Use user scope only for stable user preferences or constraints.",
+    businessChat
+      ? "Use user scope with shop_profile for store marketplaces/categories/currency/fulfillment, business_rule for copywriting/compliance/tone red lines, and product_fact for flagship SKU or lead-time rules."
+      : "Use datasource scope only for facts tied to the active datasource.",
+    "Use session scope for open analysis or task state useful within this conversation.",
+    "Use user scope only for stable user preferences, shop profile, business rules, or constraints.",
     input.datasourceId ? `Active datasource: ${input.datasourceId}` : "",
     "<source_messages>",
     messages,

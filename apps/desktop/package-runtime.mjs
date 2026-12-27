@@ -116,6 +116,9 @@ function seedDemo(stagingRoot) {
       SKIP_DTC_GROWTH_REGISTER: "1",
     });
     copy(seedRoot, stagingRoot, "storage/fixtures/dtc-growth-demo.sqlite");
+    // Generate from the dashboard sources, never the developer's local fixture.
+    runNode(["--experimental-strip-types", "scripts/seed-tiktok-datalab.mjs",
+      join(stagingRoot, "storage/fixtures/tiktok-shop-th.sqlite")], repoRoot);
   } finally {
     removeGeneratedDirectory(seedRoot, stagingRoot);
   }

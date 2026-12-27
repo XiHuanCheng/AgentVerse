@@ -5,7 +5,7 @@ import {
   STATIC_AGENT_TOOL_NAMES,
   type AgentModelContextProfile
 } from "@datafoundry/agent-runtime";
-import type { GeneralChatOptions } from "@datafoundry/contracts";
+import { ROUTE_MODELS, type GeneralChatOptions } from "@datafoundry/contracts";
 import type { MetadataStore } from "@datafoundry/metadata";
 import {
   selectSkillsForRun,
@@ -89,6 +89,7 @@ export const resolveRunConfig = async (input: ResolveRunConfigInput): Promise<Re
     input.workspaceId,
     input.serverModelEnv ?? process.env,
     effectiveRunConfig.sessionKind === "general" ? {
+      ...(effectiveRunConfig.modelRoute ? { modelRoute: effectiveRunConfig.modelRoute } : {}),
       ...(effectiveRunConfig.reasoningEffort ? { reasoningEffort: effectiveRunConfig.reasoningEffort } : {}),
       ...(image ? { image } : {})
     } : undefined
@@ -277,6 +278,9 @@ const resolveRunModelProvider = async (
       user_id: userId,
       kind: "model-profile"
     });
+    if (chat?.modelRoute && (profile.status !== "connected" || profile.payload.fallbackProfileId)) {
+      throw new Error("PROVIDER_CONFIG_MISSING:" + ROUTE_MODELS[chat.modelRoute].modelName);
+    }
     const credentials = profile.secret_ref
       ? await metadataStore.secrets.get({ ref: profile.secret_ref, workspace_id: workspaceId, user_id: userId })
       : {};

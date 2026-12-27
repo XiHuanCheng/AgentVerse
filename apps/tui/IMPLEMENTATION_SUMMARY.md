@@ -56,7 +56,7 @@
 ## 📁 修改的文件
 
 ```
-datafoundry/apps/tui/
+apps/tui/
 ├── src/
 │   └── ui/
 │       ├── SlashCommandPopover.tsx    (新增，127 行)
@@ -73,8 +73,8 @@ datafoundry/apps/tui/
 
 ### 方法 1：直接运行测试脚本
 ```bash
-cd /data2/zhangh/code/dev_datafoundry/datafoundry/apps/tui
-tsx test-slash-popover.tsx
+# 在仓库根目录执行
+npx tsx apps/tui/test-slash-popover.tsx
 ```
 
 ### 方法 2：集成到主应用

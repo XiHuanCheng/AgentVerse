@@ -63,6 +63,7 @@ function ShareChat({ name, transcript, threadId, customExport, limited, confirmE
 
 type ChatHeaderProps = {
   title: string;
+  modeSwitch?: ReactNode;
   menu?: (close: () => void) => ReactNode;
   share?: ComponentProps<typeof ShareChat>;
   outputs: ReactNode;
@@ -71,12 +72,15 @@ type ChatHeaderProps = {
   onToggleSide: () => void;
 };
 
-export function ChatHeader({ title, menu, share, outputs, sideLabel, sideOpen, onToggleSide }: ChatHeaderProps) {
+export function ChatHeader({ title, modeSwitch, menu, share, outputs, sideLabel, sideOpen, onToggleSide }: ChatHeaderProps) {
   return (
     <header className="av-heading">
-      {menu ? (
-        <Popover label={title} icon={<><b>{title}</b><ChevronDown size={13}/></>}>{menu}</Popover>
-      ) : <b className="truncate">{title}</b>}
+      <div className="av-heading-left">
+        {menu ? (
+          <Popover label={title} icon={<><b>{title}</b><ChevronDown size={13}/></>}>{menu}</Popover>
+        ) : <b className="truncate">{title}</b>}
+        {modeSwitch}
+      </div>
       {share && (
         <div className="av-actions">
           <ShareChat {...share}/>

@@ -1,6 +1,6 @@
-# AgentVerse TUI (`@datafoundry/tui`)
+# AgentVerse TUI
 
-Terminal interface for AgentVerse. The original `datafoundry-tui` command remains available alongside `agentverse-tui`.
+The `agentverse-tui` command opens the AgentVerse terminal interface.
 
 - **User guide:** [TUI 指南](../../docs/zh/guides/tui.md)
 - **Quick start:** [快速开始](../../docs/zh/quick-start.md)

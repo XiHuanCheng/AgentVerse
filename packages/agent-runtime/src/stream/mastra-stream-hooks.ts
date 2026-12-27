@@ -65,7 +65,7 @@ export const createMastraStreamNormalizerHooks = (
         try {
           await options.onWorkspaceMetadata?.(chunk.data);
         } catch (error) {
-          console.warn("[data-foundry] workspace_metadata_hook_failed", error);
+          console.warn("[AgentVerse] workspace_metadata_hook_failed", error);
         }
         return;
       }

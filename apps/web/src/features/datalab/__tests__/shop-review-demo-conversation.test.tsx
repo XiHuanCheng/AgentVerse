@@ -8,6 +8,8 @@ import { LOCALE_STORAGE_KEY } from "../../../i18n/types";
 import { ConfigApiError, configApi } from "../../../lib/config-api";
 import type { ShopReviewDemoState } from "../../../lib/config-api/shop-review-demo";
 import { ShopReviewDemoConversation } from "../components/chat/ShopReviewDemoConversation";
+import { DataTaskWelcomeScreen } from "../components/chat/DataTaskWelcome";
+import en from "../../../i18n/messages/en.json";
 
 const modelSettings = vi.fn();
 let activeLlmId: string | undefined;
@@ -105,6 +107,33 @@ describe("shop review demo conversation", () => {
       children: createElement(ShopReviewDemoConversation, { threadId, onViewReport, ...props }),
     })));
   }
+
+  it("allows replacing an editable demo draft or switching templates without sending", async () => {
+    vi.spyOn(configApi, "getShopReviewDemo").mockResolvedValue({ state: null });
+    const update = vi.spyOn(configApi, "updateShopReviewDemo");
+    const switchPrompt = vi.fn();
+    await mount(vi.fn(), {
+      renderWelcome: refill => createElement(DataTaskWelcomeScreen, {
+        tikTokAvailable: true,
+        shopReviewSelected: true,
+        onUsePrompt: (text, template) => template === "shop-review-demo" ? refill(text) : switchPrompt(text, template),
+      }),
+    });
+    const textarea = host.querySelector("textarea");
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea?.value).toBe(en.shopReviewDemo.prompt);
+    await enter(textarea, prompt);
+    expect(textarea?.value).toBe(prompt);
+    await click(en.shopReviewDemo.title);
+    expect(textarea?.value).toBe(en.shopReviewDemo.prompt);
+    await click(en.welcome.tkTask);
+    expect(switchPrompt).toHaveBeenLastCalledWith(en.welcome.tkSqlPrompt, "tiktok-sql");
+    await click(en.welcome.channelSales);
+    expect(switchPrompt).toHaveBeenLastCalledWith(en.welcome.channelSalesPrompt, undefined);
+    await click(en.welcome.returnToChat);
+    expect(switchPrompt).toHaveBeenLastCalledWith("", undefined);
+    expect(update).not.toHaveBeenCalled();
+  });
 
   it("opens the revised report and executes the explicitly confirmed revision", async () => {
     const revised: ShopReviewDemoState = {

@@ -1,22 +1,38 @@
 "use client";
 
 import { createContext, useContext, useEffect, useId, useState, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronRight, Ellipsis, ListFilter, MessageSquare, Pin, Search, SquarePen, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronRight, FolderOpen, ListFilter, Plug, Puzzle, Search, SquarePen, X } from "lucide-react";
 import type { GeneralChat } from "../features/chat";
 import { useLocale } from "../i18n/locale-context";
-import type { ChatSession } from "./workspace-state";
-import { DataHistoryFolder } from "./DataHistoryFolder";
-import { modules, type View } from "./navigation";
+import type { ShellProps, WorkspaceShortcut } from "./contract";
+import type { useChatGroups } from "./chat-groups";
+import { ChatHistory, type ChatFilter, type DataHistoryPane } from "./ChatHistory";
+import { visibleModules, type View } from "./navigation";
 import { MarketingMenu } from "./MarketingMenu";
+import { BizPilotMenu } from "./BizPilotMenu";
+import { usePopupMenu } from "./use-popup-menu";
 
-type Nav = {
+const shortcuts = [
+  ["files", FolderOpen, "sidebar.fileLibrary"],
+  ["kb", BookOpen, "sidebar.knowledgeBase"],
+  ["skill", Puzzle, "sidebar.skills"],
+  ["mcp", Plug, "sidebar.mcpConnectors"],
+] as const;
+
+type Nav = Pick<ShellProps, "dataSessions" | "openShortcut" | "unavailableShortcuts"> & {
   view: View;
   go(view: View): void;
   newChat(): void;
-  search(): void;
-  filter(): void;
-  pinsOnly: boolean;
+  dataOpen: boolean;
+  toggleDataMenu(): void;
+  query: string;
+  find(): void;
+  filter: ChatFilter;
+  setFilter(value: ChatFilter): void;
+  searchBox: ReactNode;
   chat: GeneralChat;
+  folders: ReturnType<typeof useChatGroups>;
+  openData(id: string): void;
 };
 export const Navigation = createContext<Nav | null>(null);
 
@@ -29,41 +45,66 @@ export function DataLabGuide({ children }: { children: ReactNode }) {
   return useDataLabActive() ? children : null;
 }
 
-export function ModuleLinks({ dataSearch, dataFilter, filtered, children }: {
-  dataSearch?: () => void; dataFilter?: () => void; filtered?: boolean;
-  children?: ReactNode;
-}) {
+export function ModuleLinks({ children, activeShortcut }: { children?: ReactNode; activeShortcut?: WorkspaceShortcut }) {
   const nav = useContext(Navigation);
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const [expanded, setExpanded] = useState(true);
-  const [dataOpen, setDataOpen] = useState(true);
+  const { open, close, triggerProps, menuProps } = usePopupMenu("right");
   const branchId = useId();
   const inData = nav?.view === "datalab";
+  const dataOpen = inData && nav.dataOpen;
   useEffect(() => {
-    if (inData) { setExpanded(true); setDataOpen(true); }
+    if (inData) setExpanded(true);
   }, [inData]);
   if (!nav) return null;
   const en = locale === "en";
+  const general = t("sidebar.general");
+  const business = t("sidebar.businessModules");
+  const filterLabel = en ? "Filter chats" : "筛选会话";
   return <div className="av-links">
     <div className="av-brand">
-      <button aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
         AgentVerse <ChevronDown size={14} strokeWidth={1.6}/>
       </button>
-      <button title={en ? "Pinned chats only" : "仅看置顶"} aria-pressed={filtered ?? nav.pinsOnly} onClick={dataFilter ?? nav.filter}><ListFilter/></button>
-      <button title={en ? "Search chats" : "搜索会话"} onClick={dataSearch ?? nav.search}><Search/></button>
+      <button type="button" title={filterLabel} aria-pressed={nav.filter !== "all"} {...triggerProps}><ListFilter/></button>
+      <button type="button" title={en ? "Search chats" : "搜索会话"} onClick={nav.find}><Search/></button>
     </div>
-    {expanded && <nav className="av-nav-list" aria-label={en ? "Workspace" : "工作台"}>
-      <button onClick={nav.newChat}><SquarePen/>{en ? "New chat" : "新对话"}</button>
-      {modules.map(({ id, icon: Icon, name, en: title }) =>
-        id === "marketing" ? <MarketingMenu key={id} en={en} view={nav.view} go={nav.go}/> :
-        <button key={id} data-module={id} aria-current={nav.view === id ? "page" : undefined}
-          aria-expanded={id === "datalab" ? inData && dataOpen : undefined}
-          aria-controls={id === "datalab" && children ? branchId : undefined}
-          onClick={() => id === "datalab" && inData ? setDataOpen(open => !open) : nav.go(id)}>
-          <Icon/>{en ? title : name}
-          {id === "datalab" && <ChevronRight className="av-disclosure" aria-hidden/>}
+    {open && <div className="av-popup av-history-menu" aria-label={filterLabel} {...menuProps}>
+      {([["all", en ? "All chats" : "全部对话"], ["pinned", en ? "Pinned only" : "仅看置顶"],
+        ["general", en ? "General chats" : "普通对话"], ["data", en ? "DataLab chats" : "DataLab 数据对话"]] as const)
+        .map(([id, label]) => <button key={id} type="button" role="menuitemradio" tabIndex={-1}
+          aria-checked={nav.filter === id} onClick={() => { nav.setFilter(id); close(); }}>
+          {label}{nav.filter === id && <Check className="ml-auto" aria-hidden/>}
         </button>)}
-    </nav>}
+    </div>}
+    {expanded && <>
+      <nav className="av-nav-list" aria-label={general}>
+        <h3>{general}</h3>
+        <button type="button" onClick={nav.newChat}><SquarePen/>{t("sidebar.newChat")}</button>
+        {nav.openShortcut && shortcuts.map(([target, Icon, label]) => {
+          const disabled = nav.unavailableShortcuts?.includes(target);
+          return <button key={target} type="button" data-shortcut={target} disabled={disabled}
+            aria-current={inData && activeShortcut === target ? "page" : undefined}
+            onClick={() => nav.openShortcut?.(target)}>
+            <Icon aria-hidden/>{t(label)}
+            {disabled && <small>{t("sidebar.unavailable")}</small>}
+          </button>;
+        })}
+      </nav>
+      <nav className="av-nav-list" aria-label={business}>
+        <h3>{business}</h3>
+        {visibleModules.map(({ id, icon: Icon, name, en: title }) =>
+          id === "marketing" ? <MarketingMenu key={id} en={en} view={nav.view} go={nav.go}/> :
+          id === "bizpilot" ? <BizPilotMenu key={id} en={en} view={nav.view} go={nav.go}/> :
+          <button key={id} type="button" data-module={id} aria-current={nav.view === id && !activeShortcut ? "page" : undefined}
+            aria-expanded={id === "datalab" ? dataOpen : undefined}
+            aria-controls={id === "datalab" && children ? branchId : undefined}
+            onClick={() => id === "datalab" && inData ? nav.toggleDataMenu() : nav.go(id)}>
+            <Icon/>{en ? title : name}
+            {id === "datalab" && <ChevronRight className="av-disclosure" aria-hidden/>}
+          </button>)}
+      </nav>
+    </>}
     {children && <div className="av-data-branch" id={branchId} hidden={!expanded || !dataOpen}>{children}</div>}
   </div>;
 }
@@ -83,7 +124,7 @@ export function SidebarSearch({ inputRef, query, onChange, onClose }: {
   };
   return <div className="av-search">
     <Search aria-hidden size={14}/>
-    <input ref={inputRef} aria-label={label} placeholder={label} value={query}
+    <input autoFocus ref={inputRef} aria-label={label} placeholder={label} value={query}
       onChange={event => onChange(event.target.value)}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.nativeEvent.isComposing) reset();
@@ -95,85 +136,15 @@ export function SidebarSearch({ inputRef, query, onChange, onClose }: {
   </div>;
 }
 
-export function History({ chat, query, pinsOnly, onOpen, dataSessions, onDataSession }: {
-  chat: GeneralChat; query: string; pinsOnly: boolean; onOpen(): void;
-  dataSessions: ChatSession[];
-  onDataSession(id: string): void;
-}) {
-  const { locale } = useLocale();
-  const en = locale === "en";
-  const term = query.trim().toLowerCase();
-  const dataRows = dataSessions.filter(s => (!pinsOnly || s.pinned) && s.title.toLowerCase().includes(term));
-  const [folderOpen, setFolderOpen] = useState(false);
-  const [hideMatches, setHideMatches] = useState(false);
-  const filtering = Boolean(term || pinsOnly);
-  useEffect(() => { setHideMatches(false); }, [term, pinsOnly]);
-  return <div className="av-history">
-    <DataHistoryFolder count={dataRows.length} open={filtering ? !hideMatches : folderOpen}
-      onToggle={() => filtering ? setHideMatches(v => !v) : setFolderOpen(v => !v)}>
-      <div className="av-session-tree">
-        {dataRows.length === 0 && <p>{en ? "No matching data chats" : "暂无匹配的数据对话"}</p>}
-        {dataRows.map(session => <button className="av-data-session" type="button" key={session.id}
-          title={session.title} onClick={() => onDataSession(session.id)}>
-          <MessageSquare aria-hidden/><span className="truncate">{session.title}</span>
-          {session.pinned && <Pin className="ml-auto" aria-hidden/>}
-        </button>)}
-      </div>
-    </DataHistoryFolder>
-    <GeneralHistory chat={chat} query={query} pinsOnly={pinsOnly} onOpen={onOpen} />
-  </div>;
-}
-
-// Both sidebars consume the same live chat store. Opening a general thread leaves
-// DataLab mounted, preserving its filters, drafts, and in-flight operations.
-export function DataSidebarGeneralHistory({query, pinsOnly}: {query:string; pinsOnly:boolean}) {
+// Both sidebars read the same live sessions. DataLab keeps its own row renderer
+// so selecting or organizing a chat never replaces an in-flight conversation.
+export function History({ dataPane }: { dataPane?: DataHistoryPane }) {
   const nav = useContext(Navigation);
-  if (!nav || nav.view !== "datalab") return null;
-  return <div className="av-history av-in-data">
-    <GeneralHistory chat={nav.chat} query={query} pinsOnly={pinsOnly} onOpen={() => nav.go("home")} />
-  </div>;
-}
-
-function GeneralHistory({ chat, query, pinsOnly, onOpen }: {
-  chat: GeneralChat; query: string; pinsOnly: boolean; onOpen(): void;
-}) {
-  const en = useLocale().locale === "en";
-  const isHome = useContext(Navigation)?.view === "home";
-  const [menu, setMenu] = useState("");
-  const [editing, setEditing] = useState("");
-  const [error, setError] = useState(false);
-  const term = query.trim().toLowerCase();
-  const rows = chat.sessions.filter(s => s.title.toLowerCase().includes(term));
-  const apply = (key: string, action: "pin" | "rename" | "delete", title?: string) => {
-    setMenu(""); setEditing(""); setError(false);
-    void chat.change(key, action, title).catch(() => setError(true));
-  };
-  return <div onKeyDown={e => { if (e.key === "Escape") { setEditing(""); setMenu(""); } }}>
-    {chat.syncError && <button onClick={chat.refresh}>{en ? "Reload history" : "重新加载历史对话"}</button>}
-    {error && <p role="alert">{en ? "Couldn't update chat" : "更新失败，请重试"}</p>}
-    {[true, false].map(pinned => {
-      const group = rows.filter(s => chat.pins.includes(s.id) === pinned);
-      if (pinned ? !group.length && !pinsOnly : pinsOnly) return null;
-      return <section key={String(pinned)}>
-        <h3>{pinned ? en ? "Pinned" : "置顶" : en ? "Recent chats" : "最近对话"}</h3>
-        {!group.length && <p>{query ? en ? "No matches" : "没有匹配的对话" : en ? "No chats yet" : "暂无对话"}</p>}
-        {group.map(s => <div key={s.id} className="av-history-row" data-active={isHome && s.id === chat.id}>
-          {editing === s.id ?
-            <form onSubmit={e => {e.preventDefault(); apply(s.id,"rename",String(new FormData(e.currentTarget).get("title")));}}>
-              <input name="title" autoFocus defaultValue={s.title} required maxLength={80} onBlur={() => setEditing("")}/>
-            </form> : <>
-            <button title={s.title} onClick={() => { setMenu(""); chat.open(s.id); onOpen(); }}>{chat.running(s.id) && <i/>}{s.title}</button>
-            <button title={en ? "Manage chat" : "管理对话"} aria-expanded={menu === s.id} onClick={() => setMenu(menu === s.id ? "" : s.id)}><Ellipsis size={15}/></button>
-            {menu === s.id && <div className="av-inline-actions">
-              <button onClick={() => apply(s.id,"pin")}>{pinned ? en ? "Unpin" : "取消置顶" : en ? "Pin" : "置顶"}</button>
-              <button disabled={chat.running(s.id)} onClick={() => {setEditing(s.id); setMenu("");}}>{en ? "Rename" : "重命名"}</button>
-              <button disabled={chat.running(s.id)} onClick={() => {
-                if (window.confirm(en ? "Delete this chat?" : "确定删除这条对话吗？")) apply(s.id,"delete");
-              }}>{en ? "Delete" : "删除"}</button>
-            </div>}
-          </>}
-        </div>)}
-      </section>;
-    })}
-  </div>;
+  if (!nav || Boolean(dataPane) !== (nav.view === "datalab")) return null;
+  return <>
+    {nav.searchBox}
+    <ChatHistory query={nav.query} filter={nav.filter} dataPane={dataPane}
+      folders={nav.folders} chat={nav.chat} home={nav.view === "home"} onOpen={() => nav.go("home")}
+      dataSessions={nav.dataSessions} openData={nav.openData}/>
+  </>;
 }

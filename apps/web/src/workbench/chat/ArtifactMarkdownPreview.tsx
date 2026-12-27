@@ -104,11 +104,19 @@ export function RichMarkdown({
   content,
   density = "artifact",
   className,
+  renderLocalLink,
 }: {
   content: string;
   density?: RichMarkdownDensity;
   className?: string;
+  renderLocalLink?: (href: string, label: ReactNode) => ReactNode;
 }) {
+  const components = React.useMemo(() => ({
+    a: renderLocalLink
+      ? (props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) =>
+        <>{renderLocalLink(props.href ?? "", props.children) ?? <SecureMarkdownLink {...props} />}</>
+      : SecureMarkdownLink,
+  }), [renderLocalLink]);
   return (
     <div
       data-copilotkit
@@ -118,7 +126,7 @@ export function RichMarkdown({
         <MarkdownRenderer
           content={content}
           className={streamdownProseClass}
-          components={{ a: SecureMarkdownLink }}
+          components={components}
         />
       </div>
     </div>

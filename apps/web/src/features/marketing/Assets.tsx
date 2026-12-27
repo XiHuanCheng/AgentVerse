@@ -75,7 +75,7 @@ function AssetCard({ w, asset, label }: { w: Workspace; asset: Asset; label: str
           : <span className={css.tag}><Icon size={13} aria-hidden />{label}</span>}
         {playable && <span className={css.play}><Play size={18} fill="currentColor" aria-hidden /></span>}
         {playable && <span className={css.duration}>
-          {asset.kind === "clip" ? time(asset.clipStart ?? 0) + " – " + time((asset.clipStart ?? 0) + 15) : "00:15"}
+          {asset.kind === "clip" ? time(asset.clipStart ?? 0) + " – " + time((asset.clipStart ?? 0) + 15) : time(asset.renderedSeconds ?? 15)}
         </span>}
       </span>
       <strong title={asset.title}>{asset.title}</strong>

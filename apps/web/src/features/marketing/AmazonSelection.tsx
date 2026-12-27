@@ -283,6 +283,7 @@ function Results({ t, batch, themes, picks, families, group, setGroup, mode, set
   edit(pick: AmazonPick, sku: AmazonSku): void; revise(): void;
 } & ReturnType<typeof analyzeAmazon>) {
   const { samples, settings, demo, limit } = batch;
+  const tier = mode === "standard-qwen" ? "standard" : mode;
   const tabs: [Group, string][] = [
     ["new", t("潜力新品", "New products")], ["live", t("在售优化", "Live listings")],
     ["backup", t("潜力备选", "Alternatives")], ["cost", t("待补成本", "Cost needed")],
@@ -335,13 +336,26 @@ function Results({ t, batch, themes, picks, families, group, setGroup, mode, set
           {g.label} <span>{Math.min(limit, g.items.length)}</span>
         </button>)}
       </div>
-      <label className={css.mode}>{t("Listing 生成模式", "Listing mode")}
-        <select aria-label={t("Listing 生成模式", "Listing mode")} value={mode} onChange={e => setMode(e.target.value as ListingMode)}>
-          <option value="standard">{t("标准 · GPT", "Standard · GPT")}</option>
-          <option value="fast">{t("快速 · DeepSeek", "Fast · DeepSeek")}</option>
-        </select>
-      </label>
-      <small className={css.notice}>{t("采纳时将本品资料、相关竞品卖点与评价摘录发给所选模型，不发送成本或库存。", "Accepting a pick sends product details, relevant competitor features and review excerpts to the selected model. Cost and stock stay private.")}</small>
+      <div className={css.inline}>
+        <label className={css.mode}>{t("Listing 生成模式", "Listing mode")}
+          <select aria-label={t("Listing 生成模式", "Listing mode")} value={tier} onChange={e => setMode(e.target.value as ListingMode)}>
+            <option value="advanced">{t("高级 · 豆包", "Advanced · Doubao")}</option>
+            <option value="standard">{t("标准", "Standard")}</option>
+            <option value="fast">{t("快速 · DeepSeek", "Fast · DeepSeek")}</option>
+          </select>
+        </label>
+        {tier === "standard" && <label className={css.mode}>{t("标准模型", "Standard model")}
+          <select aria-label={t("标准模型", "Standard model")} value={mode} onChange={e => setMode(e.target.value as ListingMode)}>
+            <option value="standard">{t("智谱 GLM-4.7-Flash · 免费", "GLM-4.7-Flash · Free")}</option>
+            <option value="standard-qwen">{t("千问 Qwen3.7-Plus · 按量计费", "Qwen3.7-Plus · Metered")}</option>
+          </select>
+        </label>}
+      </div>
+      <small className={css.notice}>
+        {mode === "advanced" && t("豆包 Seed 2.1 Lite 按量计费，试用额度以火山方舟账户为准。", "Doubao Seed 2.1 Lite is metered. Trial credits depend on your Volcengine Ark account. ")}
+        {mode === "fast" && t("DeepSeek 按 API 规则计费。", "DeepSeek API pricing applies. ")}
+        {t("采纳时将本品资料、相关竞品卖点与评价摘录发给所选模型，不发送成本或库存。", "Accepting a pick sends product details, relevant competitor features and review excerpts to the selected model. Cost and stock stay private.")}
+      </small>
     </div>
     <div className={css.list}>
       {active.items.slice(0, limit).map((pick, index) =>

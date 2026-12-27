@@ -16,6 +16,8 @@ import type {
   JobDto,
   KnowledgeBaseDto,
   KnowledgeDocumentDto,
+  LongTermMemoryDto,
+  CreateLongTermMemoryInputDto,
   MeResponseDto,
   McpServerDto,
   ModelProfileDto,
@@ -905,6 +907,26 @@ export const configApi = {
       `/api/v1/query-history/${encodeURIComponent(id)}/${favorite ? "favorite" : "unfavorite"}`,
       { method: "POST" },
     );
+  },
+
+  listMemories(options: { scope?: "user" | "session" | "datasource"; limit?: number } = {}): Promise<{ memories: LongTermMemoryDto[] }> {
+    const params = new URLSearchParams();
+    if (options.scope) params.set("scope", options.scope);
+    if (options.limit !== undefined) params.set("limit", String(options.limit));
+    return requestEnvelope<{ memories: LongTermMemoryDto[] }>(`/api/v1/memories${queryString(params)}`);
+  },
+
+  createMemory(body: CreateLongTermMemoryInputDto): Promise<{ memory: LongTermMemoryDto }> {
+    return requestEnvelope<{ memory: LongTermMemoryDto }>("/api/v1/memories", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteMemory(id: string): Promise<{ deleted: boolean; id: string }> {
+    return requestEnvelope<{ deleted: boolean; id: string }>(`/api/v1/memories/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   },
 };
 

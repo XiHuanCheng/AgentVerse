@@ -30,6 +30,8 @@ export interface Task {
 }
 export interface Asset {
   feedbackId?: string;
+  // Finished edits have their own timing, independent of the editable storyboard.
+  renderedSeconds?: number;
   id: string; productId: string; title: string; kind: AssetKind; channel: string; language: Language;
   url: string; poster: string; prompt: string; copy: string; clipStart?: number; draft?: Draft;
 }

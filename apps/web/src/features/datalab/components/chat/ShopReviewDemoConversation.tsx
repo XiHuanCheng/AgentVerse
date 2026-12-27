@@ -18,6 +18,7 @@ import { useDataTaskChatInputBindings } from "./DataTaskChatInputBindingsContext
 
 type Props = {
   threadId: string;
+  renderWelcome?: (refill: (text: string) => void) => ReactNode;
   onViewReport: (report: ShopReviewDemoReport) => void;
   onReportChange?: (report: ShopReviewDemoReport | null) => void;
   onOpenRectification?: (taskId: string) => void;
@@ -36,7 +37,7 @@ export function ShopReviewDemoConversation(props: Props) {
   return <DemoConversation key={props.threadId} {...props} />;
 }
 
-function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectification }: Props) {
+function DemoConversation({ threadId, renderWelcome, onViewReport, onReportChange, onOpenRectification }: Props) {
   const t = useT();
   const chatInputBindings = useDataTaskChatInputBindings();
   const attachmentsApi = useAttachments({ config: { enabled: false } });
@@ -55,6 +56,9 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
   const approved = !!report && state?.approvedRevision === report.revision;
   const selectedModel = chatInputBindings.activeLlmId ? { modelProfileId: chatInputBindings.activeLlmId } : {};
   const resourceHint = t("shopReviewDemo.resourceHint");
+  const composer = useRef<HTMLDivElement>(null);
+  const showTemplates = state === null && !submittedMessage && !error && !!renderWelcome;
+  const focusQuestion = () => composer.current?.querySelector("textarea")?.focus({ preventScroll: true });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,6 +72,10 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
       activeRequest.current?.abort();
     };
   }, [loadAttempt, threadId]);
+
+  useEffect(() => {
+    if (showTemplates) focusQuestion();
+  }, [showTemplates]);
 
   useEffect(() => {
     const scroller = transcript.current;
@@ -145,6 +153,14 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
     <ChatMessageFeedbackProvider threadId={threadId} enabled={!!state}>
     <section aria-label={t("shopReviewDemo.title")} data-testid="shop-review-demo-conversation"
       className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {showTemplates && renderWelcome ? (
+        <div className="flex min-h-0 flex-1 overflow-y-auto">
+          {renderWelcome(text => {
+            setPrompt(text);
+            focusQuestion();
+          })}
+        </div>
+      ) : (
       <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto px-4">
         <div className="mx-auto flex max-w-full flex-col gap-7 py-7" style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>
           {state === undefined && !error ? <p role="status" className="text-sm text-muted">{t("shopReviewDemo.loading")}</p> : null}
@@ -249,7 +265,8 @@ function DemoConversation({ threadId, onViewReport, onReportChange, onOpenRectif
           ) : null}
         </div>
       </div>
-      <div className="shrink-0 pt-2">
+      )}
+      <div ref={composer} className="shrink-0 pt-2">
           {resourceHelp ? <p role="status" className="mx-auto max-w-full px-3 pb-1 text-xs text-muted"
             style={{ width: resolveChatInputWidth(chatInputBindings.chatColumnWidth) }}>{resourceHint}</p> : null}
           <DataTaskChatInput

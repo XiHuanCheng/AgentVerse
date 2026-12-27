@@ -3,7 +3,7 @@
  * After npm install, compile workspace packages so dev:api can import dist/ exports.
  * Skip in CI when explicitly disabled.
  */
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,6 +47,17 @@ try {
 } catch {
   console.warn(
     "[postinstall] DTC Growth fixture generation failed — run `npm run seed:dtc-growth-demo` manually.",
+  );
+}
+
+try {
+  execFileSync(process.execPath, ["--experimental-strip-types", "scripts/seed-tiktok-datalab.mjs"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+} catch {
+  console.warn(
+    "[postinstall] TikTok Shop fixture generation failed — run `npm run seed:tiktok-datalab` manually.",
   );
 }
 

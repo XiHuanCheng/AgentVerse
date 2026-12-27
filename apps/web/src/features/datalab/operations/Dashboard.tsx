@@ -5,6 +5,8 @@ import { ArrowUpRight, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Fil
 import type { OpsAlert, OpsDashboard, OpsFilter, OpsPlatform, OpsRecord, OpsView } from "@datafoundry/contracts";
 import { PlatformIcon } from "./PlatformIcon";
 import { Analytics } from "./Analytics";
+import TikTokAnalysis from "./TikTokAnalysis";
+import { useTikTokMonitor, monitorSteps } from "./TikTokMonitor";
 import { fields, numberFor, pages, platforms, titles, withFilter } from "./metrics";
 import css from "./Dashboard.module.css";
 
@@ -15,7 +17,7 @@ type DashboardProps = {
   busy: boolean;
   onFilter: (filter: OpsFilter) => void;
   onTask: (alert: OpsAlert) => void;
-  onAsk: (prompt?: string) => void;
+  onAsk: (prompt?: string, target?: "report") => void;
   onRecord: (sessionId: string) => void;
   onBack: () => void;
   assistantOpen: boolean;
@@ -34,7 +36,7 @@ const workflows: Record<OpsPlatform, [string, string, string]> = {
   temu: ["检查库存水位", "核对在途与履约", "创建补货单"],
   shopify: ["排查结账漏斗", "核对运费与时效", "调整配送展示"],
 };
-const reportPrompt = "生成当前筛选范围的经营报告，比较销售额、毛利和转化表现，指出最值得关注的异常、证据与建议行动。";
+const reportPrompt = "生成当前筛选范围的经营报告。注明两期日期、币种与样本量，拆解销售额、毛利和转化变化。按店铺、商品和渠道找出贡献或拖累最大的对象，列出分母和对照数据。区分已确认的事实与原因假设，缺少可比数据时说明限制。按影响排序给出整改动作和七天复验标准。";
 const unique = (items: string[]) => Array.from(new Set(items));
 
 function Filters({ view, data, onFilter, busy }: Pick<DashboardProps, "view" | "data" | "onFilter" | "busy">) {
@@ -85,6 +87,7 @@ function Filters({ view, data, onFilter, busy }: Pick<DashboardProps, "view" | "
 
 function DailyTasks({ props, full = false }: { props: DashboardProps; full?: boolean }) {
   const { data, busy, onTask, records, onRecord } = props;
+  const monitor = useTikTokMonitor();
   return <section className={css.taskPanel}>
     <header className={css.sectionTitle}>
       <h2><ListChecks size={17}/>今日关注{data.alerts.length > 0 && <span>{data.alerts.length}</span>}</h2>
@@ -96,29 +99,34 @@ function DailyTasks({ props, full = false }: { props: DashboardProps; full?: boo
         const shop = data.shops.find(s => s.id === alert.shopId);
         const product = data.products.find(p => p.id === alert.productId);
         const { metric, platform } = alert;
-        const open = () => record ? onRecord(record.sessionId) : onTask(alert);
-        const activeStep = record ? { draft: 2, confirmed: 3, executed: 4, reviewed: 5 }[record.status] : 0;
+        const watch = platform === "tiktok" && alert.shopId === "tiktok-th" && alert.productId === "bath" ? monitor : null;
+        const open = () => watch ? watch.open("chat") : record ? onRecord(record.sessionId) : onTask(alert);
+        const activeStep = watch ? watch.index + 1 : record ? { draft: 2, confirmed: 3, executed: 4, reviewed: 5 }[record.status] : 0;
+        const steps = watch ? monitorSteps : [...workflows[platform].slice(0, 2), "确认方案", workflows[platform][2], "七天复验"];
         return <article key={platform} className={css.task}>
           <button type="button" className={css.case} data-task={platform} disabled={busy}
             onClick={open} title={alert.evidence}>
             <img width={52} height={52} src={"/marketing/" + alert.productId + ".webp"} alt={product?.name ?? ""}/>
             <span>
               <small><PlatformIcon platform={platform} size={14}/>{platforms[platform]} · {product?.name}</small>
-              <strong>{alert.title}</strong>
+              <strong>{watch && watch.index >= 3 ? "泰国站 · 浴室吸水地垫已重新上架" : alert.title}</strong>
             </span>
-            <span className={css.next}>{record ? nextActions[record.status] : "去分析"}<ChevronRight size={14}/></span>
+            <span className={css.next}>{watch ? watch.action : record ? nextActions[record.status] : "去分析"}<ChevronRight size={14}/></span>
           </button>
           {data.alerts.length === 1 && <div className={css.taskInfo}>
-            <p>{alert.evidence}</p>
+            <p>{watch && watch.index >= 3 ? "整改前 · " : ""}{alert.evidence}</p>
             {full && <p>{alert.recommendation}</p>}
-            <ol>{[...workflows[platform].slice(0, 2), "确认方案", workflows[platform][2], "七天复验"].map((label, i) =>
+            <ol>{steps.map((label, i) =>
               <li key={label} data-step={i < activeStep ? "done" : i === activeStep ? "current" : undefined}>
                 <b>{i + 1}</b>{label}
               </li>)}</ol>
           </div>}
-          {(data.alerts.length > 1 || record) && <footer>
+          {(data.alerts.length > 1 || record || watch) && <footer>
             {data.alerts.length > 1 && <small>{fields[metric]}　{numberFor(metric, alert.previous, shop?.currency ?? "USD")} → <b>{numberFor(metric, alert.current, shop?.currency ?? "USD")}</b></small>}
-            {record && <button type="button" disabled={busy} onClick={() => onTask(alert)}><RotateCcw size={11}/>重新演练</button>}
+            {watch && <button type="button" disabled={busy} onClick={() => watch.open("analysis")}>查看多表分析</button>}
+            {watch && <button type="button" disabled={busy} onClick={() => record ? onRecord(record.sessionId) : onTask(alert)}>
+              {record ? "打开 AI 报告" : "向 AI 追问"}</button>}
+            {record && !watch && <button type="button" disabled={busy} onClick={() => onTask(alert)}><RotateCcw size={11}/>重新演练</button>}
           </footer>}
         </article>;
       })}
@@ -133,7 +141,7 @@ function Brief({ view, data, busy, onAsk }: Pick<DashboardProps, "view" | "data"
   const sampleQuestion = {
     overview: "不同国家的毛利表现如何？哪些店铺需要优先排查？",
     amazon: "哪些搜索词花费高、成交少？",
-    tiktok: "哪位达人的客户复购订单占比最高？",
+    tiktok: "达人合作值得续约吗？按点击成交率、每单佣金、扣佣后毛利和复购订单占比对比，说明样本量和复验条件。",
     temu: "考虑在途库存后，哪些商品优先补货？",
     shopify: "大件家具的配送费用与结账流失是否相关？",
   }[view];
@@ -146,7 +154,7 @@ function Brief({ view, data, busy, onAsk }: Pick<DashboardProps, "view" | "data"
     </button>
     <div className={css.briefActions}>
       <button type="button" className={css.primary} disabled={busy || !data.groups.shop.length}
-        onClick={() => onAsk(reportPrompt)}>生成经营报告</button>
+        onClick={() => onAsk(reportPrompt, "report")}>生成经营报告</button>
       <button type="button" className={css.secondary} disabled={busy} onClick={() => onAsk()}>向 AI 提问</button>
     </div>
   </section>;
@@ -155,13 +163,24 @@ function Brief({ view, data, busy, onAsk }: Pick<DashboardProps, "view" | "data"
 function History({ props, onlyTasks }: { props: DashboardProps; onlyTasks: boolean }) {
   const { data, records, busy, onRecord, onAsk } = props;
   const list = onlyTasks ? records.filter(r => r.task) : records;
+  const monitor = useTikTokMonitor();
+  const incident = monitor && monitor.index >= 1 && (props.view === "tiktok" || props.view === "overview") ? monitor : null;
   return <section className={css.section}>
     <header className={css.sectionTitle}>
-      <h3>{onlyTasks ? "任务记录" : "复盘报告"}<span>{list.length}</span></h3>
+      <h3>{onlyTasks ? "任务记录" : "复盘报告"}<span>{list.length + (incident ? 1 : 0)}</span></h3>
       {!onlyTasks && <button type="button" className={css.aiLink} disabled={busy || !data.groups.shop.length}
-        onClick={() => onAsk(reportPrompt)}><Sparkles size={14}/>生成经营报告</button>}
+        onClick={() => onAsk(reportPrompt, "report")}><Sparkles size={14}/>生成经营报告</button>}
     </header>
-    {!list.length && <p className={css.empty}>{onlyTasks ? "完成 AI 分析后，即可在这里继续处理任务。" : "本次演练还没有保存的报告，发送分析问题后将在这里显示。"}</p>}
+    {incident && <button type="button" className={css.record} disabled={busy} onClick={() => incident.open("chat")}>
+      <FileText size={17}/>
+      <span><strong>TikTok Shop · 泰国店浴室吸水地垫转化复盘</strong>
+        <small>店铺监控 · 6 张关联表 · 本机演练</small>
+      </span>
+      <small>{monitorSteps[incident.index]}完成</small>
+      <time>{new Date(incident.times[incident.index]!).toLocaleDateString("zh-CN")}</time>
+      <ChevronRight size={15}/>
+    </button>}
+    {!list.length && !incident && <p className={css.empty}>{onlyTasks ? "完成 AI 分析后，即可在这里继续处理任务。" : "本次演练还没有保存的报告，发送分析问题后将在这里显示。"}</p>}
     {list.map(row => {
       const shop = data.shops.find(s => s.id === row.filter.shopId);
       const time = new Date(row.updatedAt);
@@ -180,11 +199,13 @@ function History({ props, onlyTasks }: { props: DashboardProps; onlyTasks: boole
 
 function Board(props: DashboardProps) {
   const { data, view, onBack, busy, onToggleAssistant, assistantOpen } = props;
+  const monitor = useTikTokMonitor();
+  const linked = view === "tiktok" ? monitor : null;
   const overview = view === "overview";
   const details = overview ? [] : pages[view];
   const first = overview ? "经营总览" : "经营概览";
-  const tabs = [first, ...details.map(d => d.tab), "运营任务", "复盘报告"];
-  const [tab, setTab] = useState(first);
+  const tabs = [first, ...(linked ? ["多表分析"] : []), ...details.map(d => d.tab), "运营任务", "复盘报告"];
+  const [tab, setTab] = useState(() => linked?.showAnalysis ? "多表分析" : first);
   const detail = details.find(d => d.tab === tab);
   const taskTab = tab === "运营任务";
   const reportTab = tab === "复盘报告";
@@ -208,10 +229,14 @@ function Board(props: DashboardProps) {
     </nav>
     <div className={css.viewport} key={tab}>
       <div className={css.body}>
+        {linked && tab === "多表分析" ? (
+          <TikTokAnalysis stage={linked.stage} onOpenChat={() => linked.open("chat")}/>
+        ) : <>
         {!reportTab && <Filters {...props}/>}
         {briefing && <div className={css.attention}><DailyTasks props={props} full={taskTab}/><Brief {...props}/></div>}
         {(taskTab || reportTab) ? <History props={props} onlyTasks={taskTab}/> :
           <Analytics view={view} data={data} busy={busy} detail={detail} onAsk={props.onAsk} onFilter={props.onFilter}/>}
+        </>}
       </div>
     </div>
   </section>;

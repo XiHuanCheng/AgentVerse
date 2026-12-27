@@ -1,3 +1,4 @@
+import type { ModelRoute } from "@datafoundry/contracts";
 import type { Product } from "./types";
 
 export type AmazonSite = "US" | "JP";
@@ -78,7 +79,7 @@ export interface AmazonListing {
   video: string;
 }
 
-export type ListingMode = "fast" | "standard";
+export type ListingMode = ModelRoute;
 export interface GeneratedListing {
   mode: ListingMode;
   model: string;

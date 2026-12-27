@@ -7,6 +7,8 @@ import Dashboard from "./Dashboard";
 import { fields, metricChange, numberFor, pages, withFilter } from "./metrics";
 
 vi.mock("./Dashboard.module.css", () => ({ default: {} }));
+vi.mock("./TikTokAnalysis.module.css", () => ({ default: {} }));
+vi.mock("./TikTokMonitor.module.css", () => ({ default: {} }));
 vi.mock("recharts", async original => ({
   ...await original<typeof import("recharts")>(), ResponsiveContainer: () => null,
 }));
@@ -88,7 +90,7 @@ it("starts an alert, opens the assistant or requests a report via separate actio
   click("向 AI 提问");
   expect(actions.onAsk).toHaveBeenCalledWith();
   click("生成经营报告");
-  expect(actions.onAsk).toHaveBeenCalledWith(expect.stringContaining("经营报告"));
+  expect(actions.onAsk).toHaveBeenCalledWith(expect.stringContaining("经营报告"), "report");
   click("AI 助手");
   expect(actions.onToggleAssistant).toHaveBeenCalledOnce();
 });

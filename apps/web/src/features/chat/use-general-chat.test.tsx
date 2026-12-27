@@ -119,6 +119,9 @@ describe("AgentVerse conversation isolation", () => {
   it("ignores a late failed restore after a new request starts on the same thread", async () => {
     const stale = deferred<SessionConversationDto>();
     const task = deferred<void>();
+    vi.spyOn(configApi, "listSessions").mockResolvedValue({ sessions: [
+      { ...session("same", "general"), lastMessageAt: "2021-01-01T00:00:00Z" },
+    ] });
     const run = vi.spyOn(transport, "runGeneral").mockReturnValue(task.promise);
     vi.spyOn(configApi, "getSessionConversation")
       .mockResolvedValueOnce(conversation("same", "prior"))
@@ -129,6 +132,7 @@ describe("AgentVerse conversation isolation", () => {
     act(() => chat.open("same"));
     let sending!: Promise<void>;
     act(() => { sending = chat.send(model, "new question"); });
+    expect(chat.sessions[0].lastMessageAt).toBe(Date.parse(chat.thread.lines.at(-1)!.time));
     const request = run.mock.calls[0][0];
     act(() => request.onDelta("answer-1", "still streaming"));
     await act(async () => stale.reject(new Error("stale read")));

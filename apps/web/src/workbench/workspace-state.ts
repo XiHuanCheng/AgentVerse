@@ -155,6 +155,7 @@ export type ArtifactDetail =
 
 export interface DataArtifact {
   id: string;
+  runId?: string;
   title: string;
   kind: ArtifactKind;
   type?: DataArtifactType;
@@ -270,6 +271,7 @@ export type ChatSessionTitleSource = "default" | "auto-snippet" | "llm" | "user"
 
 export interface ChatSession {
   id: string;
+  unread?: boolean;
   threadId: string;
   title: string;
   titleSource?: ChatSessionTitleSource;
@@ -365,6 +367,15 @@ export function togglePinChatSession(
       pinnedAt: nextPinned ? now : undefined,
     };
   });
+}
+
+export function isTaskThread(session: ChatSession): boolean {
+  return session.taskTemplate !== "platform-ops-demo";
+}
+
+// Operations keeps its own report history and needs the full session list to restore reports.
+export function getDataChatHistory(sessions: ChatSession[]): ChatSession[] {
+  return sortChatSessions(sessions.filter(isTaskThread));
 }
 
 export function sortChatSessions(sessions: ChatSession[]): ChatSession[] {
@@ -1873,7 +1884,7 @@ export const WORKSPACE_CONFIG_FIELDS: Record<
       inputType: "select",
       options: [...LLM_PROVIDER_OPTIONS],
       helpText:
-        "All chat models use the OpenAI-compatible /chat/completions path.",
+        "GPT-6.1 Terra on OpenAI uses the Responses API. Other models use Chat Completions.",
       required: true,
       fullWidth: true,
     },
@@ -1882,7 +1893,7 @@ export const WORKSPACE_CONFIG_FIELDS: Record<
       label: "Base URL",
       inputType: "url",
       placeholder: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-      helpText: "OpenAI-compatible Chat Completions base URL (without /chat/completions).",
+      helpText: "Enter the API base URL without /responses or /chat/completions.",
       required: true,
       fullWidth: true,
     },

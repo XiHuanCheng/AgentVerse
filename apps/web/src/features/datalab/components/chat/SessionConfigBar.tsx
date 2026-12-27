@@ -57,6 +57,7 @@ export function SessionConfigBar({
   leading,
   trailing,
 }: SessionConfigBarProps) {
+  const t = useT();
   const [openPanel, setOpenPanel] = useState<SessionConfigPillKey | null>(null);
   const [compact, setCompact] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -139,7 +140,12 @@ export function SessionConfigBar({
         <div className="flex shrink-0 items-center self-center">{leading}</div>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
-        {SESSION_CONFIG_PILLS.map(renderPill)}
+        {session?.taskTemplate === "shop-review-demo" ? (
+          <span className="truncate rounded-full bg-surface-subtle px-2 py-1 text-xs text-muted"
+            title={t("shopReviewDemo.resourceHint")}>
+            {t("shopReviewDemo.simulatedData")}
+          </span>
+        ) : SESSION_CONFIG_PILLS.map(renderPill)}
       </div>
       {trailing ? (
         <div className="flex min-w-0 shrink items-center justify-end gap-1">{trailing}</div>
