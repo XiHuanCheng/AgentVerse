@@ -17,7 +17,17 @@
   </div></header>
   <main class="wrap">
     <h1 id="title">亚马逊竞品采集</h1>
-    <p id="intro">在获准使用的搜索页、榜单、商品或评价页点击扩展图标，同站同 ASIN 将合并。数据只保存在本次浏览器会话。</p>
+    <p id="intro">在获准使用的搜索页、榜单、商品或评价页点击扩展图标。同站同 ASIN 将合并，采集篮仅在本次浏览器会话保留。</p>
+    <section id="library" aria-label="竞品库">
+      <div class="tools">
+        <div><strong>竞品库</strong>
+          <p id="archiveHelp">将两站全部商品（含未勾选项）保存到本机选品页的当前账号。自动保存会先存入现有商品，再同步本次工作台后续采集和补充的资料。</p>
+        </div>
+        <label><input type="checkbox" id="auto" aria-describedby="archiveHelp">自动保存</label>
+        <button id="archive" aria-describedby="archiveHelp">全部存入竞品库</button>
+      </div>
+      <div id="archiveStatus" role="status" aria-live="polite"></div>
+    </section>
     <div id="notice" role="status" aria-live="polite"></div>
     <div id="tabs" class="tools">
       <div class="pair">

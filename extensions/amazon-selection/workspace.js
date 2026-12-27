@@ -1,5 +1,5 @@
-import { detail, requestDetails, transfer } from "./browser.js";
-import { merge, selection } from "./basket.js";
+import { archiveTo, connectArchive, detail, requestDetails, transfer } from "./browser.js";
+import { archiveBatches, batchLimit, merge, selection } from "./basket.js";
 
 const $ = id => document.getElementById(id);
 const store = chrome.storage.session;
@@ -10,6 +10,7 @@ const groups = { bullets: "卖点", positive: "好评", negative: "差评" };
 let preview = false;
 let busy = false;
 let controller;
+let automaticReceiver;
 
 function message(text, warn = false) {
   $("notice").textContent = text;
@@ -40,6 +41,9 @@ function summary() {
   $("back").disabled = busy;
   $("stop").hidden = !controller;
   $("detail").hidden = preview || !!controller;
+  $("archive").disabled = busy || !(basket.US.length + basket.JP.length);
+  $("auto").disabled = busy;
+  $("auto").checked = !!automaticReceiver;
 }
 
 function renderRow(row) {
@@ -88,9 +92,9 @@ function renderRow(row) {
 
 function render() {
   $("title").textContent = preview ? "确认导入竞品" : "亚马逊竞品采集";
-  $("intro").hidden = preview;
+  $("intro").hidden = $("library").hidden = preview;
   $("help").textContent = preview
-    ? "请在本机浏览器打开 DataFoundry 的亚马逊选品页。确认只发送所选商品，页面收到后仍可检查样本。"
+    ? "确认后发送所选商品，选品页将自动尝试保存到当前账号的竞品库。请在选品页核对入库结果并选择分析样本。"
     : "点击「补充详情与评价」后，插件按顺序打开所选商品，读取页面可见卖点与好差评。每批最多 20 件。每站最多保留 100 件。";
   $("tabs").hidden = $("selection").hidden = $("preview").hidden = preview;
   $("confirm").hidden = !preview;
@@ -105,6 +109,47 @@ function render() {
   $("items").replaceChildren(...(visible.length ? visible.map(renderRow) : [empty]));
   summary();
 }
+
+function archiveStatus(text, warn = false) {
+  $("archiveStatus").textContent = text;
+  $("archiveStatus").classList.toggle("warn", warn);
+}
+
+// Only a click can bind the receiver. Keep it in memory for this workbench
+// and never replace it silently after a partial or unconfirmed save.
+async function archive(groups, enable = false) {
+  archiveStatus("正在连接竞品库…");
+  try {
+    const receiver = automaticReceiver ?? await connectArchive();
+    const saved = await archiveTo(receiver, archiveBatches(...groups));
+    if (enable) automaticReceiver = receiver;
+    archiveStatus((automaticReceiver ? "自动保存已开启 · " : "") + receiver.origin
+      + (saved ? " · 本次确认已存 " + saved + " 件（含已在库商品）。" : " · 等待采集。"));
+  } catch (error) {
+    const stopped = automaticReceiver || enable;
+    automaticReceiver = undefined;
+    archiveStatus((stopped ? "自动保存已关闭。" : "") + error.message, true);
+    window.scrollTo(0, 0);
+  }
+}
+
+async function archiveAll(enable) {
+  busy = true;
+  render();
+  try {
+    await archive([basket.US, basket.JP], enable);
+  } finally {
+    busy = false;
+    render();
+    consumeInbox();
+  }
+}
+$("archive").onclick = () => archiveAll(false);
+$("auto").onchange = () => {
+  if ($("auto").checked) return archiveAll(true);
+  automaticReceiver = undefined;
+  archiveStatus("自动保存已关闭。已入库商品不受影响。");
+};
 
 for (const id of ["US", "JP"]) {
   $(id).onclick = () => {
@@ -128,7 +173,7 @@ $("clear").onclick = () => {
 };
 for (const id of ["back", "preview"]) {
   $(id).onclick = () => {
-    if (id === "preview" && new Blob([JSON.stringify(selection(rows()))]).size > 2 * 1024 * 1024) {
+    if (id === "preview" && new Blob([JSON.stringify(selection(rows()))]).size > batchLimit) {
       message("本批超过 2 MB，请减少勾选数量并分批发送。", true);
       window.scrollTo(0, 0);
       return;
@@ -151,7 +196,7 @@ $("send").onclick = async () => {
   summary();
   try {
     const count = await transfer(selection(rows()));
-    message("选品页已接收 " + count + " 件，请在选品页核对。");
+    message("选品页已接收 " + count + " 件，请在选品页核对入库结果。");
   } catch (error) {
     message(error.message, true);
   } finally {
@@ -176,8 +221,8 @@ $("detail").onclick = async () => {
       const result = await detail(item, controller.signal);
       controller.signal.throwIfAborted();
       merge(rows(), [result]);
-      await save();
       completed++;
+      await save();
       summary();
     }
     message("已读取 " + completed + " 个详情页。仅统计页面实际提供的资料。");
@@ -185,6 +230,12 @@ $("detail").onclick = async () => {
     message((controller.signal.aborted ? "已停止补充。" : error.message) + " 已完成 " + completed + " 件。", true);
   } finally {
     controller = null;
+    if (completed && automaticReceiver) {
+      summary();
+      await archive([rows()]);
+    } else if (completed) {
+      archiveStatus("补充资料仅在采集篮中，请存入竞品库或下载 JSON。");
+    }
     busy = false;
     render();
     consumeInbox();
@@ -199,6 +250,7 @@ function consumeInbox() {
     const data = await store.get(null);
     if (busy) return;
     for (const [key, batch] of Object.entries(data)) {
+      if (busy) return;
       if (!key.startsWith("capture:")) continue;
       preview = false;
       if (batch.site) basket.site = batch.site;
@@ -207,7 +259,24 @@ function consumeInbox() {
         const before = rows().length;
         const skipped = merge(rows(), batch.items);
         message("本页读取 " + batch.items.length + " 件，新增 " + (rows().length - before) + " 件。"
-          + (skipped ? "当前站点已满，跳过 " + skipped + " 件。" : "同款已合并。"), !!skipped);
+          + (skipped ? "采集篮已满，另有 " + skipped + " 件未加入采集篮。" : "同款已合并。"), !!skipped);
+        if (automaticReceiver) {
+          // Keep a reusable snapshot after each capture, including the latest
+          // details of existing ASINs. Also archive rows beyond the basket cap.
+          const known = new Set(rows().map(row => row.item.asin));
+          const extra = batch.items.filter(item => !known.has(item.asin)).map(item => ({ item }));
+          busy = true;
+          try {
+            render();
+            await archive([rows(), extra]);
+          } finally {
+            busy = false;
+          }
+          if (!automaticReceiver && skipped) message("采集篮已满，另有 " + skipped
+            + " 件无法确认保存。请核对竞品库，存好当前采集篮后清空并重新采集本页。", true);
+        } else if (!$("archiveStatus").classList.contains("warn")) {
+          archiveStatus("新采集资料仅在采集篮中，请存入竞品库或下载 JSON。");
+        }
       }
       render();
       await save();

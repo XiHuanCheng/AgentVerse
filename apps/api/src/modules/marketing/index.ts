@@ -6,6 +6,7 @@ import { createClient } from "redis";
 import { createErrorResult, createSuccessResult } from "@datafoundry/contracts";
 import type { ConfigApiResponse } from "../../routes/types.js";
 import { PosterStore, type Owner } from "./store.js";
+import { closeAmazonCollections } from "./amazon-collection-route.js";
 
 let store: PosterStore | undefined;
 let publisher: ReturnType<typeof createClient> | undefined;
@@ -52,7 +53,7 @@ export async function closeMarketingStore() {
   subscriber = publisher = undefined;
   const old = store;
   store = undefined;
-  await old?.close();
+  await Promise.all([old?.close(), closeAmazonCollections()]);
 }
 
 const valid = (value: unknown, max = 128): value is string =>

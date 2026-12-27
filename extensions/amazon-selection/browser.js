@@ -41,13 +41,16 @@ export async function detail(item, signal) {
 const localHosts = ["http://localhost/*", "http://127.0.0.1/*", "https://localhost/*", "https://127.0.0.1/*"];
 
 // These functions run in the target tab's isolated world, without closure state.
-function hasReceiver() {
-  return ["localhost", "127.0.0.1"].includes(location.hostname)
-    && !!document.querySelector('[data-amazon-selection-receiver="v1"]');
+function identifyReceiver() {
+  if (!["localhost", "127.0.0.1"].includes(location.hostname)) return;
+  const page = document.querySelector('[data-amazon-selection-receiver="v1"]');
+  if (page) return { origin: location.origin, receiverId: page.dataset.amazonArchiveReceiver || "" };
 }
 
-function send(payload) {
-  if (!document.querySelector('[data-amazon-selection-receiver="v1"]')) return 0;
+function send(payload, receiverId) {
+  const page = document.querySelector('[data-amazon-selection-receiver="v1"]');
+  if (!page || (receiverId && page.dataset.amazonArchiveReceiver !== receiverId)) return 0;
+  const requestId = receiverId && crypto.randomUUID();
   return new Promise(resolve => {
     function finish(count) {
       clearTimeout(timer);
@@ -55,18 +58,22 @@ function send(payload) {
       resolve(count);
     }
     function receive(event) {
-      if (event.origin === location.origin && event.source === window
-        && event.data?.type === "DATAFOUNDRY_AMAZON_RECEIVED" && Number.isInteger(event.data.count)) {
-        finish(event.data.count);
-      }
+      if (event.origin !== location.origin || event.source !== window || !Number.isInteger(event.data?.count)) return;
+      if (requestId) {
+        if (event.data.type === "DATAFOUNDRY_AMAZON_ARCHIVED" && event.data.requestId === requestId) finish(event.data.count);
+      } else if (event.data.type === "DATAFOUNDRY_AMAZON_RECEIVED") finish(event.data.count);
     }
-    const timer = setTimeout(() => finish(0), 3500);
+    const timer = setTimeout(() => finish(0), requestId ? 25000 : 3500);
     window.addEventListener("message", receive);
-    window.postMessage({ type: "datafoundry:amazon-selection", payload }, location.origin);
+    window.postMessage(requestId
+      ? { type: "datafoundry:amazon-archive", payload, requestId }
+      : { type: "datafoundry:amazon-selection", payload }, location.origin);
   });
 }
 
-export async function transfer(payload) {
+// Request access only from an explicit user action. An automatic save must never
+// discover a new destination if the original page or its signed-in user changes.
+async function chooseReceiver() {
   if (!await chrome.permissions.request({ origins: localHosts })) {
     throw new Error("未授予本机访问权限。可下载 JSON 文件手动导入。");
   }
@@ -74,16 +81,43 @@ export async function transfer(payload) {
   const receivers = [];
   for (const { id } of tabs) {
     const [frame] = await chrome.scripting.executeScript({
-      target: { tabId: id }, func: hasReceiver
+      target: { tabId: id }, func: identifyReceiver
     }).catch(() => []);
-    if (frame?.result && frame.documentId) receivers.push({ tabId: id, documentIds: [frame.documentId] });
+    if (frame?.result && frame.documentId) {
+      receivers.push({ target: { tabId: id, documentIds: [frame.documentId] }, ...frame.result });
+    }
   }
   if (!receivers.length) throw new Error("请在本机浏览器打开 DataFoundry 的亚马逊选品页再试，也可下载 JSON。");
   if (receivers.length > 1) throw new Error("检测到多个选品页，请只保留一个再发送。");
-  const [frame] = await chrome.scripting.executeScript({
-    target: receivers[0], func: send, args: [payload]
-  });
+  return receivers[0];
+}
+
+export async function transfer(payload) {
+  const { target } = await chooseReceiver();
+  const [frame] = await chrome.scripting.executeScript({ target, func: send, args: [payload] });
   if (!frame?.result) throw new Error("未收到接收确认。请检查选品页面，必要时下载 JSON 导入。");
-  await chrome.tabs.update(receivers[0].tabId, { active: true }).catch(() => {});
+  await chrome.tabs.update(target.tabId, { active: true }).catch(() => {});
   return frame.result;
+}
+
+export async function connectArchive() {
+  const receiver = await chooseReceiver();
+  if (!receiver.receiverId) throw new Error("选品页暂不支持保存竞品，请更新并刷新页面。");
+  return receiver;
+}
+
+export async function archiveTo({ target, receiverId }, batches) {
+  if (!receiverId) throw new Error("请重新连接选品页。");
+  let saved = 0;
+  for (const payload of batches) {
+    const [frame] = await chrome.scripting.executeScript({
+      target, func: send, args: [payload, receiverId]
+    }).catch(() => []);
+    if (frame?.result !== payload.items.length) {
+      throw new Error((saved ? "前 " + saved + " 件已确认。" : "")
+        + "未确认本批入库，请检查选品页、登录状态和数据库连接，再点「全部存入竞品库」重试。");
+    }
+    saved += frame.result;
+  }
+  return saved;
 }

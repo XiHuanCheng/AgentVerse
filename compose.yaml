@@ -53,6 +53,7 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
       AV_POSTGRES_URL: postgres://agentverse:${AV_PG_PASSWORD}@postgres:5432/agentverse
+      AV_AMAZON_POSTGRES_URL: ${AV_AMAZON_POSTGRES_URL:-}
       AV_PG_SCHEMA: ${AV_PG_SCHEMA:-av_core}
       OTEL_SERVICE_NAME: agentverse-api
       AV_REDIS_URL: redis://:${AV_REDIS_PASSWORD}@redis:6379
