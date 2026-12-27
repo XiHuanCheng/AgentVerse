@@ -1,24 +1,7 @@
 import type { Product } from "./types";
-
-export type AmazonSite = "US" | "JP";
-
-// Version 1 of the collector's interchange format. Keep marketplace identity separate
-// from the operator's language and from the local catalog's SKU.
-export interface AmazonSample {
-  site: AmazonSite;
-  asin: string;
-  title: string;
-  url: string;
-  capturedAt: string;
-  price?: number;
-  sourcePrice?: number;
-  currency?: "USD" | "JPY";
-  rating?: number;
-  reviewCount?: number;
-  bullets: string[];
-  positive: string[];
-  negative: string[];
-}
+import type { Tier } from "./selection";
+import type { AmazonSample, AmazonSite } from "@datafoundry/contracts/amazon";
+export type { AmazonSample, AmazonSite } from "@datafoundry/contracts/amazon";
 
 export interface AmazonSettings {
   site: AmazonSite;
@@ -91,5 +74,15 @@ export interface AmazonBatch {
   samples: AmazonSample[];
   settings: AmazonSettings;
   demo: boolean;
+  fromLibrary?: boolean;
   limit: 10 | 20;
+}
+
+// View state belongs to one analysis. Keep choices across workflow steps,
+// separate from both the market data and the historical snapshots.
+export interface AmazonView {
+  group?: AmazonPick["group"];
+  variants?: Record<string, string>;
+  tiers?: Record<string, Tier>;
+  adopted?: Record<string, string>;
 }

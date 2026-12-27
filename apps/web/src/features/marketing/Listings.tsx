@@ -32,7 +32,7 @@ function Action({ w, strategy, close }: { w: Workspace; strategy: Strategy; clos
     const valid = strategy.point.trim() && strategy.price.trim() && strategy.offer.trim();
     return <button type="button" className={css.primary} disabled={!valid}
       onClick={() => w.accept({ ...strategy, point: strategy.point.trim(), price: strategy.price.trim(), offer: strategy.offer.trim() })}>
-      {t("采纳并制作", "Accept & create")}
+      {strategy.amazonBrief ? t("确认并制作", "Confirm & create") : t("采纳并制作", "Accept & create")}
     </button>;
   }
   if (strategy.stage === "making") {
@@ -73,12 +73,17 @@ function StrategyDetails({ product, strategy, w, close }: {
         <StageBadge stage={strategy.stage} t={t} />
       </div>
       {strategy.tier && <p>{strategy.tier} · {tierLabel(strategy.tier, t)}　{strategy.sku} · {strategy.spec}</p>}
-      {listing && <p>SKU {strategy.sku} · {strategy.spec}</p>}
+      {!strategy.tier && (listing || strategy.amazonBrief) && <p>SKU {strategy.sku} · {strategy.spec}</p>}
       <section className={css.advice}>
         <h4><Sparkles size={15} aria-hidden />{t("AI 推荐理由", "AI rationale")}</h4>
         <p>{strategy.reason}</p>
+        {strategy.amazonBrief && strategy.tier && <p>{{
+          A: t("优先准备主图和核心卖点，核实后重点推广。", "Prioritize the main image and verified benefits for promotion."),
+          B: t("先小批量测试，跟踪点击和转化后再扩大投放。", "Test a small batch and check clicks and conversion before scaling."),
+          C: t("先观察需求变化，补充竞品证据后再决定是否推广。", "Monitor demand and collect more evidence before promoting."),
+        }[strategy.tier]}</p>}
       </section>
-      {editable ? <fieldset className={css.fields}>
+      {editable && !strategy.amazonBrief ? <fieldset className={css.fields}>
         <legend>{t("调整上品方案", "Adjust strategy")}</legend>
         <label>{t("推荐平台", "Platform")}
           <select value={edited.channel} onChange={e => setEdited({ ...edited, channel: e.target.value })}>
@@ -105,8 +110,14 @@ function StrategyDetails({ product, strategy, w, close }: {
         <div><dt>{t("文案语种", "Language")}</dt><dd>{languageLabel(strategy.language, t)}</dd></div>
         <div><dt>{t("建议售价", "Price")}</dt><dd>{strategy.price}</dd></div>
         <div><dt>{t("优惠方案", "Offer")}</dt><dd>{strategy.offer}</dd></div>
-        <div className={css.full}><dt>{t("核心卖点", "Selling point")}</dt><dd>{strategy.point}</dd></div>
+        {editable ? <div className={css.full}><dt><label htmlFor="amazon-point">{t("核心卖点", "Key selling point")}</label></dt>
+          <dd><textarea id="amazon-point" required rows={3} value={edited.point}
+            onChange={e => setEdited({ ...edited, point: e.target.value })}/></dd></div>
+          : <div className={css.full}><dt>{t("核心卖点", "Selling point")}</dt><dd>{strategy.point}</dd></div>}
       </dl>}
+      {strategy.amazonBrief && strategy.stage === "pending" && <p>{t(
+        "请核对规格、价格和卖点。确认后进入制作上架，再选择模型生成 Listing。",
+        "Check the variant, price and selling point. After confirmation, choose a model in production to draft the listing.")}</p>}
       {listing && <section className={css.listing}>
         <h4>{t("已确认的 Amazon Listing", "Confirmed Amazon listing")}</h4>
         <dl className={css.fields}>
@@ -130,7 +141,7 @@ function StrategyDetails({ product, strategy, w, close }: {
           <ArrowUpRight size={15} aria-hidden />
         </button>)}
       </section>}
-      {strategy.stage === "making" && <p>{t(
+      {strategy.stage === "making" && !strategy.amazonBrief && <p>{t(
         "文案审核通过后可继续制作。审核入库一张图片或一条视频后，即可模拟上架。",
         "Use approved copy to create an image or video. Approve the visual to enable listing.")}</p>}
     </div>
@@ -184,7 +195,7 @@ export function Listings({ w, filter, strategyId, close, stages = allStages, bat
           <img src={p.imageUrl} alt="" loading="lazy" />
           <span><strong>{p.name}</strong>
             {s.tier && <small>{s.tier} · {tierLabel(s.tier, t)} · {s.spec}</small>}
-            {s.amazonListing && <small>{s.spec} · {s.sku}</small>}
+            {(s.amazonListing || s.amazonBrief) && <small>{s.sku}{!s.tier && " · " + s.spec}</small>}
             <small>{t(`库存 ${s.stock ?? p.stock} 件`, `${s.stock ?? p.stock} in stock`)}</small>
           </span>
         </button>

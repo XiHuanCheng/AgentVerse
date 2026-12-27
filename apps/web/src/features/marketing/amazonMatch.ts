@@ -1,3 +1,4 @@
+import { bathVariants, type Terms } from "./amazonCatalog";
 import { collectEvidence, evidenceFor, summarizeEvidence } from "./amazonEvidence";
 import { amazonMoney } from "./amazonListing";
 import type { AmazonAnalysis, AmazonPick, AmazonSample, AmazonSettings, AmazonSite, AmazonSku } from "./amazonTypes";
@@ -6,7 +7,6 @@ import type { Product, Translate } from "./types";
 
 // Local test inventory. Use the SKU as the join key: candidate order varies
 // with the old channel score. Competitor prices are never our selling prices.
-type Terms = [price: number, cost?: number, listed?: boolean];
 const local: Record<string, Record<AmazonSite, Terms>> = {
   "RH-ENTRY-4575": { US: [19, 12], JP: [2480, 1530, true] },
   "RH-ENTRY-6090": { US: [25, 20], JP: [3480, 2330] },
@@ -41,10 +41,10 @@ export function amazonPayPrice(price: number, discount: number, site: AmazonSite
   return Math.round(Math.round(price * scale) * (100 - discount) / 100) / scale;
 }
 
-function evaluate(item: Candidate, settings: AmazonSettings, t: Translate): AmazonSku {
+function evaluate(item: Pick<Candidate, "sku" | "spec" | "stock"> & { terms: Terms }, settings: AmazonSettings, t: Translate): AmazonSku {
   const { sku, spec, stock } = item;
   const { site, minMargin = 0, minProfit = 0 } = settings;
-  const [price, cost, listed = false] = local[sku][site];
+  const [price, cost, listed = false] = item.terms;
   const scale = units(site);
   const base = { sku, spec, stock, listed, price, cost, discount: 0, eligible: false };
   if (cost === undefined) {
@@ -136,7 +136,10 @@ export function analyzeAmazon(samples: AmazonSample[], products: Product[], sett
     const { score, matches, advantages } = match;
     const asins = match.families.flat();
     const relevant = comparableStyles(siteRows, match.families);
-    const skus = catalog.filter(item => item.productId === product.id && local[item.sku])
+    const variants = bathVariants(product, settings.site) ?? catalog
+      .filter(item => item.productId === product.id && local[item.sku])
+      .map(item => ({ ...item, terms: local[item.sku][settings.site] }));
+    const skus = variants
       .map(item => evaluate(item, settings, t))
       .map(sku => ({ sku, ...variantScore(sku, relevant) }))
       .sort((a, b) => Number(b.sku.eligible) - Number(a.sku.eligible)

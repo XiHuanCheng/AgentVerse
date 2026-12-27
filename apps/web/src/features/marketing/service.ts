@@ -2,7 +2,8 @@ import { catalog, localizedCopy, productChannels, recommendations, trafficAlert,
 import { currentBoard, generateBoard, makeDraft, readyForVideo, variantLabel } from "./draft";
 import { candidates, planFor, type Tier } from "./selection";
 import { imageOutput } from "./imageOutput";
-import type { AmazonBatch } from "./amazonTypes";
+import { amazonCatalog } from "./amazonCatalog";
+import type { AmazonBatch, AmazonView } from "./amazonTypes";
 import type { Alert, Asset, Draft, Language, Product, Strategy, Task, Translate, Vote } from "./types";
 
 type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & {
@@ -12,6 +13,7 @@ type Job = Pick<Task, "id" | "draft" | "retries" | "created" | "duration"> & {
 type ListingEdit = Partial<Pick<Strategy, "stage" | "assetIds" | "channel" | "point" | "offer" | "price" | "language">> & { alertId?: string };
 export interface Demo {
   amazonBatch?: AmazonBatch;
+  amazonView?: AmazonView;
   amazonPlans?: Strategy[];
   jobs: Job[];
   favorites: string[];
@@ -130,7 +132,8 @@ export function loadDemo(key: string, t: Translate): Demo {
     const value = localStorage.getItem(key);
     if (value) {
       const state: Demo = JSON.parse(value);
-      const products = catalog(t);
+      const base = catalog(t);
+      const products = amazonCatalog(base, t);
       const ids = new Set(products.map(p => p.id));
       const validDraft = (d: Draft) => ids.has(d.productId) && ["video","image","copy"].includes(d.kind)
         && languages.includes(d.language) && Array.isArray(d.shots) && typeof d.prompt === "string";
@@ -146,7 +149,7 @@ export function loadDemo(key: string, t: Translate): Demo {
           }
         }
         // Retain favorites, sources, votes and listing links saved by the original gallery.
-        const aliases = seedAliases(state.jobs, gallery(products, t));
+        const aliases = seedAliases(state.jobs, gallery(base, t));
         const canonicalId = (id: string) => aliases.get(id) ?? id;
         state.favorites = [...new Set(state.favorites.map(canonicalId))];
         for (const listing of Object.values(state.changes)) {
@@ -187,8 +190,13 @@ export function progress(job: Job, now: number): Pick<Task, "progress" | "status
 }
 
 export function present(state: Demo, t: Translate) {
-  const products = catalog(t);
-  const samples = gallery(products, t);
+  const base = catalog(t);
+  const samples = gallery(base, t);
+  // Keep the seed library intact. Only adopted Amazon styles and authored
+  // drafts need to appear outside the Amazon selection workspace.
+  const used = new Set([state.draft?.productId, ...(state.amazonPlans ?? []).map(p => p.productId),
+    ...state.jobs.map(j => j.draft.productId)]);
+  const products = base.concat(amazonCatalog([], t).filter(p => used.has(p.id)));
   const aliases = seedAliases(state.jobs, samples);
   const tasks = state.jobs.map(job => {
     const product = products.find(p => p.id === job.draft.productId)!;

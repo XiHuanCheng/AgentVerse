@@ -1,3 +1,4 @@
+import { bathStyles } from "./amazonCatalog";
 import type { AmazonSample, AmazonTheme } from "./amazonTypes";
 import type { Translate } from "./types";
 
@@ -31,7 +32,7 @@ const signals = {
   length: ["加长覆盖", "Extended coverage", /\blong (?:kitchen |floor )?(?:mat|rug|runner)|extra long|too short|加长|长垫|ロング|長め|短い/],
 } satisfies Record<string, Signal>;
 
-type Topic = keyof typeof signals;
+export type Topic = keyof typeof signals;
 type Kind = keyof typeof verified;
 
 // A material mentioned in a low-star review ("the coir sheds") isn't a
@@ -97,7 +98,7 @@ function normalize(text: string) {
 
 type Source = "claims" | "positive" | "negative";
 interface Evidence {
-  members: { asin: string; topics: Set<Topic> }[];
+  members: { asin: string; topics: Set<Topic>; thin: boolean; thick: boolean }[];
   exact: Kind[];
   similar: Kind[];
   claims: Set<Topic>;
@@ -160,7 +161,12 @@ export function collectEvidence(samples: AmazonSample[]): Evidence[] {
     const negative = detect(sample.negative);
     const reviews = sample.negative.map(normalize);
     const problems = new Set([...negative].filter(k => reviews.some(line => unmet[k]?.test(line))));
-    const member = { asin: sample.asin, topics: new Set([...claims, ...positive, ...negative]) };
+    // The general thickness topic covers both profiles. Use affirmative
+    // evidence to distinguish the two before matching a particular style.
+    const profile = normalize([title, details, ...sample.positive].join(" "));
+    const member = { asin: sample.asin, topics: new Set([...claims, ...positive, ...negative]),
+      thin: /\bthin\b|low (?:profile|pile)|薄型|薄手|超薄/.test(profile),
+      thick: /\bthick\b|厚/.test(profile) };
     const key = familyKey(sample, exact);
     const family = families.get(key);
     if (!family) {
@@ -193,14 +199,15 @@ export function summarizeEvidence(rows: Evidence[], t: Translate): AmazonTheme[]
 }
 
 export function evidenceFor(productId: string, rows: Evidence[], t: Translate) {
-  const kind = productId as Kind;
+  const style = bathStyles.get(productId);
+  const kind = style ? "bath" : productId as Kind;
   const exact = rows.filter(r => r.exact.includes(kind));
   const relevant = exact.length ? exact : rows.filter(r => r.similar.includes(kind));
   if (!relevant.length) return;
 
   // Recompute on the matching use case; unrelated reviews in a mixed import
   // must not become evidence for this product. One vote per style and topic.
-  const supported: Topic[] = verified[kind];
+  const supported: Topic[] = style?.features ?? verified[kind];
   const demand = topics.map(key => {
     const weight = relevant.reduce((n, row) => n + (row.positive.has(key) ? 2 : row.claims.has(key) ? 1 : 0), 0);
     const complaints = relevant.filter(r => r.negative.has(key)).length;
@@ -208,6 +215,11 @@ export function evidenceFor(productId: string, rows: Evidence[], t: Translate) {
     return { key, weight, complaints, support };
   }).filter(d => d.weight || d.complaints).sort((a, b) => b.weight + b.complaints - a.weight - a.complaints).slice(0, 10);
   const matched = demand.filter(d => d.weight > 0 && supported.includes(d.key));
+  // A generic mat or one title alone should not unlock the whole specialist
+  // range. A complaint by itself is never proof of a selling point.
+  if (style && (exact.length < 2 || !matched.some(d => d.key === style.features[0]))) return;
+  const profile = style?.profile;
+  if (profile && !exact.some(row => row.members.some(item => item[profile]))) return;
   const unverified = demand.filter(d => !supported.includes(d.key));
   const gap = unverified.find(d => d.complaints >= 2)
     ?? unverified.find(d => d.support >= 2 && d.support >= relevant.length / 2);

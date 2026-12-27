@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, FileText, Images, NotebookText, Video } from "lucide-react";
+import { ArrowLeft, ArrowRight, FileText, Images, NotebookText, Sparkles, Video } from "lucide-react";
 import type { AmazonListing, AmazonPick, AmazonSample, AmazonSite, AmazonSku, GeneratedListing, ListingMode } from "./amazonTypes";
 import { amazonMoney, listingInput, reviewSource } from "./amazonListing";
 import { requestAmazonListing } from "./amazonListingClient";
@@ -18,16 +18,77 @@ type Props = {
   onConfirm(listing: AmazonListing): void;
 };
 
+type ProductionProps = Omit<Props, "mode">;
+
+function currentVariant({ pick, sku }: ProductionProps) {
+  return sku.eligible && pick.skus.find(item => item.sku === sku.sku && item.spec === sku.spec && item.eligible);
+}
+
+function unavailable({ t, onBack }: ProductionProps) {
+  return <section className={css.editor}>
+    <p role="alert">{t("当前规格无法生成上架方案，请返回核对商品和规格。",
+      "This variant is unavailable. Go back and check the product and variant.")}</p>
+    <button type="button" className={css.secondary} onClick={onBack}>{t("返回", "Back")}</button>
+  </section>;
+}
+
+function scopeText({ market }: ReturnType<typeof listingInput>, t: Translate) {
+  const count = (key: "bullets" | "positive" | "negative") =>
+    market.reduce((total, row) => total + row[key].length, 0);
+  return t(`本次参考 ${market.length} 款竞品 · 卖点 ${count("bullets")} · 好评 ${count("positive")} · 差评 ${count("negative")}`,
+    `${market.length} styles · ${count("bullets")} claims · ${count("positive")} positive · ${count("negative")} negative`);
+}
+
+export function AmazonListingProduction(props: ProductionProps) {
+  const { pick, site } = props;
+  const sku = currentVariant(props);
+  if (!sku) return unavailable(props);
+  // Opening a different product or variant always requires a fresh click to generate.
+  const identity = JSON.stringify([site, pick.product.id, sku.sku, sku.spec]);
+  return <ProductionSetup key={identity} {...props} sku={sku} />;
+}
+
+function ProductionSetup(props: ProductionProps) {
+  const { pick, sku, samples, site, t, onBack } = props;
+  const [mode, setMode] = useState<ListingMode>("standard");
+  const [editing, setEditing] = useState(false);
+  if (editing) return <AmazonListingEditor {...props} mode={mode} onBack={() => setEditing(false)} />;
+  const input = listingInput(pick, sku, samples, site, mode, t("zh", "en") === "zh" ? "zh" : "en");
+  return <section className={css.editor}>
+    <header className={css.heading}>
+      <button type="button" className={css.back} aria-label={t("返回制作列表", "Back to production")} onClick={onBack}>
+        <ArrowLeft size={17} />
+      </button>
+      <h2>{t("制作 Amazon Listing", "Create Amazon listing")}</h2>
+      <span className={css.model}>{t("策略已确认", "Strategy confirmed")}</span>
+    </header>
+    <div className={css.setup}>
+      <ProductSummary {...props} />
+      <section className={css.settings}>
+        <h3><NotebookText size={17} />{t("核心卖点", "Key selling point")}</h3>
+        <p>{input.product.sellingPoint}</p>
+        <p className={css.references}>{scopeText(input, t)}</p>
+        <label className={css.mode}>{t("Listing 生成模式", "Listing mode")}
+          <select aria-label={t("Listing 生成模式", "Listing mode")} value={mode}
+            onChange={e => setMode(e.target.value as ListingMode)}>
+            <option value="standard">{t("标准 · GPT", "Standard · GPT")}</option>
+            <option value="fast">{t("快速 · DeepSeek", "Fast · DeepSeek")}</option>
+          </select>
+        </label>
+        <p className={css.source}>{t("点击生成后将本品资料、相关竞品标题、卖点和评价摘录发送给所选模型。成本与库存仅留在本机。",
+          "Generating sends product details, competitor titles, claims and review excerpts to the selected model. Cost and stock stay local.")}</p>
+        <button type="button" className={css.confirm} onClick={() => setEditing(true)}>
+          <Sparkles size={16} />{t("生成 Listing", "Generate listing")}
+        </button>
+      </section>
+    </div>
+  </section>;
+}
+
 export function AmazonListingEditor(props: Props) {
-  const { pick, site, sku, t, onBack } = props;
-  const current = pick.skus.find(item => item.sku === sku.sku && item.spec === sku.spec);
-  if (!current?.eligible || !sku.eligible) {
-    return <section className={css.editor}>
-      <p role="alert">{t("当前规格无法生成上架方案，请返回核对商品和规格。",
-        "This variant is unavailable. Go back and check the product and variant.")}</p>
-      <button type="button" className={css.secondary} onClick={onBack}>{t("返回选品", "Back to selection")}</button>
-    </section>;
-  }
+  const { pick, site } = props;
+  const current = currentVariant(props);
+  if (!current) return unavailable(props);
   // A different site or variant must never inherit the previous editor's copy.
   const identity = JSON.stringify([site, pick.product.id, current.sku, current.spec, props.mode]);
   return <GenerateDraft key={identity} {...props} sku={current} />;
@@ -39,10 +100,7 @@ function GenerateDraft(props: Props) {
   const [attempt, retry] = useState(0);
   const [error, setError] = useState("");
   const [result, setResult] = useState<GeneratedListing>();
-  const count = (key: "bullets" | "positive" | "negative") =>
-    input.market.reduce((total, row) => total + row[key].length, 0);
-  const scope = t(`本次参考 ${input.market.length} 款竞品 · 卖点 ${count("bullets")} · 好评 ${count("positive")} · 差评 ${count("negative")}`,
-    `${input.market.length} styles · ${count("bullets")} claims · ${count("positive")} positive · ${count("negative")} negative`);
+  const scope = scopeText(input, t);
   useEffect(() => {
     const request = new AbortController();
     let active = true;
@@ -72,10 +130,37 @@ function GenerateDraft(props: Props) {
         : <><progress aria-label={t("生成中", "Generating")} />
           <p role="status">{t("正在比对买家反馈和本品资料，撰写 Listing…", "Comparing reviews with product facts and drafting your listing…")}</p></>}
       <div className={css.actions}>
-        <button type="button" className={css.secondary} onClick={onBack}>{t("返回选品", "Back to selection")}</button>
+        <button type="button" className={css.secondary} onClick={onBack}>{t("返回制作设置", "Back to setup")}</button>
         {error && <button type="button" className={css.confirm} onClick={() => { setError(""); retry(n => n + 1); }}>{t("重新生成", "Retry")}</button>}
       </div>
     </div>
+  </section>;
+}
+
+function ProductSummary({ pick, sku, site, t }: Pick<Props, "pick" | "sku" | "site" | "t">) {
+  const jp = site === "JP";
+  const siteLabel = jp ? t("亚马逊日本站", "Amazon Japan") : t("亚马逊美国站", "Amazon US");
+  const money = (amount: number) => amazonMoney(site, amount);
+  const salePrice = amazonPayPrice(sku.price, sku.discount, site);
+  return <section className={css.summary}>
+    <div className={css.item}>
+      <img src={pick.product.imageUrl} alt={pick.product.name} />
+      <div>
+        <p className={css.market}>{siteLabel} · {jp ? "JPY" : "USD"}</p>
+        <h3>{pick.product.name}</h3>
+        <p>{sku.spec} · {t("库存", "Stock")} {sku.stock}</p>
+        <p>SKU {sku.sku}</p>
+      </div>
+    </div>
+    <dl className={css.prices}>
+      <div><dt>{t("原价", "List price")}</dt><dd>{money(sku.price)}</dd></div>
+      <div><dt>{t("优惠", "Discount")}</dt><dd>{sku.discount ? t(`减 ${sku.discount}%`, `${sku.discount}% off`) : t("无优惠", "None")}</dd></div>
+      <div><dt>{t("预计成交价", "Sale price")}</dt><dd>{money(salePrice)}</dd></div>
+      <div><dt>{t("单件利润", "Profit per unit")}</dt>
+        <dd>{sku.profit == null ? "—" : money(sku.profit)}{sku.margin != null && <small> · {sku.margin.toFixed(1)}%</small>}</dd>
+      </div>
+    </dl>
+    <p className={css.source}>{t("商品、价格与库存来自本机模拟商品库。", "Product data, prices and stock come from the local demo catalog.")}</p>
   </section>;
 }
 
@@ -85,11 +170,8 @@ function ListingForm({ pick, sku, site, samples, t, onBack, onConfirm, result, s
   const [leaving, setLeaving] = useState(false);
   const jp = site === "JP";
   const language = jp ? "ja" : "en";
-  const siteLabel = jp ? t("亚马逊日本站", "Amazon Japan") : t("亚马逊美国站", "Amazon US");
-  const money = (amount: number) => amazonMoney(site, amount);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const valid = [draft.title, ...draft.bullets, draft.description, draft.images, draft.video].every(value => value.trim());
-  const salePrice = amazonPayPrice(sku.price, sku.discount, site);
   function edit(changes: Partial<AmazonListing>) {
     setLeaving(false);
     setDraft(current => ({ ...current, ...changes }));
@@ -111,7 +193,7 @@ function ListingForm({ pick, sku, site, samples, t, onBack, onConfirm, result, s
   return <section className={css.editor} aria-label={t("亚马逊上架方案", "Amazon listing plan")}>
     <header className={css.head}>
       <div className={css.heading}>
-        <button type="button" className={css.back} aria-label={t("返回选品", "Back to selection")}
+        <button type="button" className={css.back} aria-label={t("返回制作设置", "Back to setup")}
           onClick={() => changed ? setLeaving(true) : onBack()}><ArrowLeft size={17} /></button>
         <h2>{t("Amazon Listing 上架方案", "Amazon listing plan")}</h2>
         <span className={css.badge}>{jp ? t("日文", "Japanese") : t("英文", "English")}</span>
@@ -128,26 +210,7 @@ function ListingForm({ pick, sku, site, samples, t, onBack, onConfirm, result, s
       </div>}
     </header>
     <div className={css.layout}>
-      <section className={css.summary}>
-        <div className={css.item}>
-          <img src={pick.product.imageUrl} alt={pick.product.name} />
-          <div>
-            <p className={css.market}>{siteLabel} · {jp ? "JPY" : "USD"}</p>
-            <h3>{pick.product.name}</h3>
-            <p>{sku.spec} · {t("库存", "Stock")} {sku.stock}</p>
-            <p>SKU {sku.sku}</p>
-          </div>
-        </div>
-        <dl className={css.prices}>
-          <div><dt>{t("原价", "List price")}</dt><dd>{money(sku.price)}</dd></div>
-          <div><dt>{t("优惠", "Discount")}</dt><dd>{sku.discount ? t(`减 ${sku.discount}%`, `${sku.discount}% off`) : t("无优惠", "None")}</dd></div>
-          <div><dt>{t("预计成交价", "Sale price")}</dt><dd>{money(salePrice)}</dd></div>
-          <div><dt>{t("单件利润", "Profit per unit")}</dt>
-            <dd>{sku.profit == null ? "—" : money(sku.profit)}{sku.margin != null && <small> · {sku.margin.toFixed(1)}%</small>}</dd>
-          </div>
-        </dl>
-        <p className={css.source}>{t("商品、价格与库存来自本机模拟商品库。", "Product data, prices and stock come from the local demo catalog.")}</p>
-      </section>
+      <ProductSummary pick={pick} sku={sku} site={site} t={t} />
       <section className={css.copy}>
         <h3><FileText size={17} />{t("商品文案", "Listing copy")}</h3>
         {field("title", t("商品标题", "Product title"), 1)}

@@ -1,7 +1,7 @@
 import type { Translate } from "../../workbench/previews/shared";
 export type { Translate };
 import type { Tier } from "./selection";
-import type { AmazonListing } from "./amazonTypes";
+import type { AmazonListing, AmazonPick, AmazonSample, AmazonSite, AmazonSku } from "./amazonTypes";
 export type Vote = "up" | "down";
 export type Kind = "image" | "video" | "copy";
 export type AssetKind = "product" | "scene" | "video" | "copy" | "clip";
@@ -35,6 +35,7 @@ export interface Asset {
 }
 export type Stage = "pending" | "making" | "ready" | "listed" | "fix" | "rejected";
 export interface Strategy {
+  amazonBrief?: { pick: AmazonPick; sku: AmazonSku; site: AmazonSite; samples: AmazonSample[] };
   amazonListing?: AmazonListing;
   tier?: Tier; stock?: number; sku?: string; spec?: string;
   id: string; productId: string; market: string; channel: string; language: Language;

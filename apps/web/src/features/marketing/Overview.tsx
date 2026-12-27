@@ -35,7 +35,7 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
     <section>
       <header className={css.heading}><h2><Sparkles size={18}/>{t("今日上品策略", "Today’s recommendations")}</h2>
         <div className={css.headingActions}>
-          <button className={css.pick} type="button" onClick={() => go({ tab: "listings", amazon: true })}>
+          <button className={css.pick} type="button" onClick={() => go({ tab: "listings", analyze: true })}>
             <PackageSearch size={15}/>{t("AI 选品", "AI product selection")}
           </button>
           {more("listings")}
@@ -53,7 +53,9 @@ export function Overview({ w, go }: { w: Workspace; go(route: Route): void }) {
               <h3>{s.tier && s.tier + " · "}{p.name}{s.spec && " · " + s.spec}</h3>
               <p>{s.reason}</p>
               <footer><span>{s.price} · {t("库存 ", "Stock ")}{s.stock ?? p.stock}</span>
-                <button type="button" onClick={() => w.accept(s)}>{t("采纳并制作", "Accept & create")}<ArrowRight size={14}/></button>
+                {s.amazonBrief ? <button type="button" onClick={() => go({ tab: "listings", step: "strategy", id: s.id })}>
+                  {t("审核上品策略", "Review strategy")}<ArrowRight size={14}/></button>
+                  : <button type="button" onClick={() => w.accept(s)}>{t("采纳并制作", "Accept & create")}<ArrowRight size={14}/></button>}
               </footer>
             </div>
           </article>;

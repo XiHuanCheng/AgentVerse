@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { URL } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { catalog, localizedCopy } from "./data";
+import { amazonCatalog } from "./amazonCatalog";
 import { generateBoard, makeDraft, readyForVideo } from "./draft";
 import {
   accept, approve, enqueue, followUp, loadDemo, present, progress, publish,
@@ -39,6 +40,27 @@ function produce(state: Demo, strategyId: string, jobId: string, options: Partia
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it("restores adopted Amazon styles and their assets without expanding the seed gallery", () => {
+  const state = seed(now, zh);
+  const product = amazonCatalog([], zh)[0];
+  const plan = { ...present(state, zh).strategies[0], id: "amazon-plan", productId: product.id, channel: "Amazon" };
+  const draft = makeDraft(product, { channel: "Amazon", strategyId: plan.id, kind: "image", variant: "detail" }, zh);
+  const next = enqueue({ ...state, amazonPlans: [plan] }, draft, "amazon-job", now);
+  localStorage.setItem("extended", JSON.stringify(next));
+  const restored = present(loadDemo("extended", zh), zh);
+  expect(restored.products).toHaveLength(products.length + 1);
+  expect(restored.assets).toHaveLength(111);
+  expect(restored.strategies[0].productId).toBe(product.id);
+  expect(restored.tasks[0].result.url).toBe(product.imageUrl);
+  const expanded = amazonCatalog(restored.products, zh);
+  expect(expanded).toHaveLength(amazonCatalog(products, zh).length);
+  for (const p of amazonCatalog([], zh)) {
+    for (const url of [p.imageUrl, p.productUrl]) {
+      expect(statSync(new URL("../../../public" + url, import.meta.url)).size).toBeGreaterThan(1000);
+    }
+  }
 });
 
 it("seeds Ruihe products, assets, tasks, listing strategies and alerts with valid references", () => {
