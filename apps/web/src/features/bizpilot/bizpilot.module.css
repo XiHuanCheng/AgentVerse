@@ -184,25 +184,58 @@
 .split {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(310px, 37%, 430px);
+  display: flex;
   overflow: hidden;
-}
-
-.splitCollapsed {
-  grid-template-columns: minmax(0, 1fr);
+  position: relative;
 }
 
 /* Left Cockpit */
 .cockpit {
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 440px;
   min-height: 0;
   overflow-y: auto;
   padding: 16px 20px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  border-right: 1px solid var(--bp-line);
+  container-type: inline-size;
+}
+
+.resizer {
+  flex: none;
+  width: 7px;
+  margin-inline: -3px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 5;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.resizer::before {
+  content: "";
+  width: 1px;
+  height: 100%;
+  background: var(--bp-line);
+  transition: width 0.12s, background-color 0.12s;
+}
+
+.resizer:hover::before,
+.resizer[data-dragging="true"]::before {
+  width: 3px;
+  background: var(--bp-accent);
+}
+
+.resizer:focus-visible {
+  outline: none;
+}
+
+.resizer:focus-visible::before {
+  width: 3px;
+  background: var(--bp-accent);
 }
 
 .roleBanner {
@@ -565,11 +598,14 @@
 
 /* Right AI Copilot Pane */
 .copilot {
+  flex: none;
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  min-width: 320px;
+  max-width: 620px;
   min-height: 0;
   background: #ffffff;
+  container-type: inline-size;
 }
 
 .copilotHeader {
@@ -1056,17 +1092,37 @@
   color: var(--bp-ink);
 }
 
-@media (max-width: 680px) {
-  .split {
+@container (max-width: 720px) {
+  .capGrid {
     grid-template-columns: 1fr;
-    overflow-y: auto;
-  }
-  .cockpit {
-    border-right: 0;
-    border-bottom: 1px solid var(--bp-line);
-    overflow: visible;
   }
   .kpiGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 350px) {
+  .a2uiFields {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .split {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .cockpit {
+    min-width: 0;
+    border-bottom: 1px solid var(--bp-line);
+    overflow: visible;
+  }
+  .resizer {
+    display: none;
+  }
+  .copilot {
+    width: 100% !important;
+    min-width: 0;
+    max-width: none;
   }
 }

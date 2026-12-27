@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -21,6 +21,21 @@ import {
 import { buildScenarioResponse, createBizPilotData, MCP_SERVERS } from "./data";
 import type { A2UIFormSpec, BizRoleId, BusinessRecord, CopilotMessage } from "./types";
 import css from "./bizpilot.module.css";
+
+const COPILOT_WIDTH_KEY = "agentverse:bizpilot:copilot-width";
+const DEFAULT_COPILOT_WIDTH = 380;
+const MIN_COPILOT_WIDTH = 320;
+const MAX_COPILOT_WIDTH = 620;
+const MIN_COCKPIT_WIDTH = 440;
+
+function clampCopilotWidth(desired: number, containerWidth?: number): number {
+  const maxByContainer =
+    containerWidth && containerWidth > 0
+      ? Math.max(MIN_COPILOT_WIDTH, containerWidth - MIN_COCKPIT_WIDTH)
+      : MAX_COPILOT_WIDTH;
+  const upper = Math.min(MAX_COPILOT_WIDTH, maxByContainer);
+  return Math.round(Math.max(MIN_COPILOT_WIDTH, Math.min(desired, upper)));
+}
 
 function nowTime() {
   const d = new Date();
@@ -64,6 +79,75 @@ export function BizPilotWorkspace({
   const [formValues, setFormValues] = useState<Record<string, Record<string, string>>>({});
   const [draft, setDraft] = useState("");
   const [copilotOpen, setCopilotOpen] = useState(true);
+  const [copilotWidth, setCopilotWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(COPILOT_WIDTH_KEY));
+      return Number.isFinite(saved) && saved >= MIN_COPILOT_WIDTH
+        ? clampCopilotWidth(saved)
+        : DEFAULT_COPILOT_WIDTH;
+    } catch {
+      return DEFAULT_COPILOT_WIDTH;
+    }
+  });
+  const [dragging, setDragging] = useState(false);
+  const splitRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const syncToContainer = () => {
+      const containerWidth = splitRef.current?.clientWidth ?? 0;
+      if (containerWidth > 0) {
+        setCopilotWidth(prev => clampCopilotWidth(prev, containerWidth));
+      }
+    };
+    syncToContainer();
+    window.addEventListener("resize", syncToContainer);
+    return () => window.removeEventListener("resize", syncToContainer);
+  }, []);
+
+  const persistWidth = (width: number) => {
+    try {
+      localStorage.setItem(COPILOT_WIDTH_KEY, String(width));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = copilotWidth;
+    const containerWidth = splitRef.current?.clientWidth ?? 0;
+    setDragging(true);
+    let latestWidth = startWidth;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta = startX - moveEvent.clientX;
+      latestWidth = clampCopilotWidth(startWidth + delta, containerWidth);
+      setCopilotWidth(latestWidth);
+    };
+
+    const onUp = () => {
+      setDragging(false);
+      persistWidth(latestWidth);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const adjustWidthByKey = (delta: number) => {
+    const containerWidth = splitRef.current?.clientWidth ?? 0;
+    setCopilotWidth(prev => {
+      const next = clampCopilotWidth(prev + delta, containerWidth);
+      persistWidth(next);
+      return next;
+    });
+  };
 
   const currentRole = seed.roles.find(item => item.id === role) ?? seed.roles[0];
   const roleAlerts = seed.alerts.filter(item => item.role === role);
@@ -284,8 +368,8 @@ export function BizPilotWorkspace({
         </div>
       </header>
 
-      {/* Main Split: Left Role Cockpit + Right AI Copilot */}
-      <div className={`${css.split} ${copilotOpen ? "" : css.splitCollapsed}`}>
+      {/* Main Split: Left Role Cockpit + Resizable Right AI Copilot */}
+      <div className={css.split} ref={splitRef} style={dragging ? { userSelect: "none", cursor: "col-resize" } : undefined}>
         <main className={css.cockpit}>
           <div className={css.roleBanner}>
             <div className={css.roleBannerMeta}>
@@ -475,9 +559,42 @@ export function BizPilotWorkspace({
           </div>
         </main>
 
-        {/* Right AI Copilot */}
+        {/* Draggable Resizer + Right AI Copilot */}
         {copilotOpen && (
-        <aside className={css.copilot} aria-label={t("BizPilot AI 副驾驶", "BizPilot AI Copilot")}>
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("拖动调节左右分栏宽度，双击恢复默认", "Drag to resize panels, double-click to reset")}
+              aria-valuemin={MIN_COPILOT_WIDTH}
+              aria-valuemax={MAX_COPILOT_WIDTH}
+              aria-valuenow={copilotWidth}
+              tabIndex={0}
+              className={css.resizer}
+              data-dragging={dragging}
+              title={t("拖动调节宽度 · 双击恢复默认", "Drag to resize · Double-click to reset")}
+              onPointerDown={handleResizeStart}
+              onDoubleClick={() => {
+                const containerWidth = splitRef.current?.clientWidth ?? 0;
+                const reset = clampCopilotWidth(DEFAULT_COPILOT_WIDTH, containerWidth);
+                setCopilotWidth(reset);
+                persistWidth(reset);
+              }}
+              onKeyDown={event => {
+                if (event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  adjustWidthByKey(24);
+                } else if (event.key === "ArrowRight") {
+                  event.preventDefault();
+                  adjustWidthByKey(-24);
+                }
+              }}
+            />
+            <aside
+              className={css.copilot}
+              style={{ width: `${copilotWidth}px` }}
+              aria-label={t("BizPilot AI 副驾驶", "BizPilot AI Copilot")}
+            >
           <div className={css.copilotHeader}>
             <div className={css.copilotTitle}>
               <Bot size={18} color="#ef5918" aria-hidden />
@@ -716,7 +833,8 @@ export function BizPilotWorkspace({
               {t("执行", "Run")}
             </button>
           </div>
-        </aside>
+            </aside>
+          </>
         )}
       </div>
     </section>
