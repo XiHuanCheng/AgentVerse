@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@copilotkit/react-core": "1.60.1",
+    "@datafoundry/contracts": "0.2.0",
     "eventsource-parser": "3.1.0",
     "lucide-react": "0.525.0",
     "mdast-util-from-markdown": "2.0.3",

@@ -9,6 +9,7 @@ import { createModelProvider } from "@datafoundry/providers";
 import { AmazonListingError, generateAmazonListing } from "../apps/api/src/amazon-listing.ts";
 import { AmazonModelError, generateAmazonText } from "../apps/api/src/amazon-model.ts";
 import { loadServerModelEnv } from "../apps/api/src/server-model-env.ts";
+import { amazonCollectionRoute } from "../apps/api/src/modules/marketing/amazon-collection-route.ts";
 
 const env = loadServerModelEnv();
 function previewProvider(mode, key) {
@@ -59,6 +60,17 @@ createServer(async (req, res) => {
   const fail = (status, message, code = "INTERNAL_ERROR") =>
     end(status, "application/json", JSON.stringify({ success: false, error: { code, message } }));
   if (req.headers.host !== host) return fail(403, "仅限本机");
+  const path = req.url.split("?")[0].split("/").filter(Boolean);
+  if (path.slice(0, 4).join("/") === "api/v1/marketing/amazon-collections") {
+    if ((req.method !== "GET" || req.headers.origin) && req.headers.origin !== "http://" + host) {
+      return fail(403, "仅限本机预览页面");
+    }
+    // A fixed demo owner keeps preview data apart from signed-in workspaces.
+    const result = await amazonCollectionRoute(req, path.slice(4), {
+      userId: "local-preview", workspaceId: "amazon-model-preview"
+    });
+    return end(result.status, "application/json", JSON.stringify(result.body));
+  }
   if (req.method === "GET") {
     if (files.has(req.url)) return end(200, req.url === "/" ? "text/html; charset=utf-8" :
       req.url.endsWith(".css") ? "text/css" : "text/javascript", files.get(req.url));

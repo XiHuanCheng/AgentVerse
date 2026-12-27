@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import { catalog } from "./data";
+import { amazonCatalog } from "./amazonCatalog";
+import { exampleSamples } from "./amazonImport";
 import { amazonPayPrice, amazonPriceSummary, analyzeAmazon } from "./amazonMatch";
 import type { AmazonSample, AmazonSettings } from "./amazonTypes";
 import type { Translate } from "./types";
@@ -15,6 +17,43 @@ function sample(title: string, other: Partial<AmazonSample> = {}): AmazonSample 
 function run(samples: AmazonSample[], settings = defaults, t = zh) {
   return analyzeAmazon(samples, catalog(t), settings, t);
 }
+
+const inventory = amazonCatalog(catalog(zh), zh);
+const japan = { site: "JP", minMargin: 15, minProfit: 300 } as const;
+const mats = ["浴室吸水地垫 防滑", "速干浴垫 柔软", "浴垫 厚手", "バスマット 薄手 暖かい"]
+  .map((title, i) => sample(title, { site: "JP", asin: "B00000000" + i }));
+
+it.each([
+  { name: "US demo", rows: exampleSamples("US"), settings: defaults },
+  { name: "JP demo", rows: exampleSamples("JP"), settings: japan },
+  { name: "JP specialist catalog", rows: mats, settings: japan },
+])("matches seven new and three live styles with distinct inventory for $name", ({ rows, settings }) => {
+  const { picks } = analyzeAmazon(rows, inventory, settings, zh);
+  expect(picks.filter(p => p.group === "new")).toHaveLength(7);
+  expect(picks.filter(p => p.group === "live")).toHaveLength(3);
+  expect(new Set(picks.map(p => p.product.imageUrl)).size).toBe(10);
+  expect(new Set(picks.flatMap(p => p.skus.map(s => s.sku))).size).toBe(20);
+  for (const pick of picks) {
+    expect(pick.skus[0].eligible).toBe(true);
+    expect(pick.skus.some(s => s.listed)).toBe(pick.group === "live");
+    expect(pick.skus.reduce((n, s) => n + s.stock, 0)).toBe(pick.product.stock);
+    expect(pick.asins.every(asin => rows.some(s => s.asin === asin))).toBe(true);
+  }
+});
+
+it("keeps the extended range subject to evidence, available stock and profit floors", () => {
+  const matched = (rows: AmazonSample[]) => analyzeAmazon(rows, inventory, japan, zh).picks;
+  expect(matched([mats[0], mats[0]]).map(p => p.product.id)).toEqual(["bath"]);
+  expect(matched([sample("Mouse mat", { site: "JP" })])).toEqual([]);
+  expect(matched(mats.slice(0, 2)).some(p => p.product.id === "bath-knit")).toBe(false);
+  expect(matched(mats.slice(0, 3)).filter(p => p.product.id === "bath-loft")).toHaveLength(1);
+  expect(matched(mats.slice(0, 3)).some(p => p.product.id === "bath-pine")).toBe(false);
+  for (const item of analyzeAmazon(mats, inventory, { ...japan, minProfit: 99999 }, zh).picks) {
+    expect(item.group).toBe("excluded");
+  }
+  const empty = inventory.map(p => ({ ...p, stock: 0 }));
+  expect(analyzeAmazon(mats, empty, japan, zh).picks.every(p => p.group === "excluded")).toBe(true);
+});
 
 it.each([
   ["Coir Doormat, Heavy Duty Front Door Mat, Non-Slip, Dirt Trapper", "entry"],

@@ -32,3 +32,28 @@ export function merge(rows, incoming) {
 export function selection(rows) {
   return { version: 1, items: rows.filter(row => row.selected).map(row => row.item) };
 }
+
+// Keep each marketplace separate. The wire limit applies to UTF-8 bytes,
+// including the envelope and separators, not JS character count.
+export const batchLimit = 2 * 1024 * 1024;
+export function archiveBatches(...groups) {
+  const batches = [];
+  const overhead = JSON.stringify({ version: 1, items: [] }).length;
+  for (const rows of groups) {
+    let items = [];
+    let bytes = overhead;
+    for (const { item } of rows) {
+      const size = new Blob([JSON.stringify(item)]).size;
+      if (size + overhead > batchLimit) throw new Error("单件商品资料超过 2 MB，无法入库。");
+      if (items.length === 100 || bytes + size + (items.length ? 1 : 0) > batchLimit) {
+        batches.push({ version: 1, items });
+        items = [];
+        bytes = overhead;
+      }
+      bytes += size + (items.length ? 1 : 0);
+      items.push(item);
+    }
+    if (items.length) batches.push({ version: 1, items });
+  }
+  return batches;
+}

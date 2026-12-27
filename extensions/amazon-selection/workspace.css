@@ -12,6 +12,12 @@ h1 { font-size:25px; margin:26px 0 2px }
 p { margin:4px 0 14px; color:var(--quiet) }
 #notice:not(:empty) { padding:10px 14px; border-radius:8px; background:#edf3fe; color:#224d89; margin:14px 0; overflow-wrap:anywhere }
 #notice.warn:not(:empty) { background:var(--soft); color:#98360f }
+#library { padding:14px 20px; margin:16px 0 }
+#library .tools { margin:0; gap:16px }
+#library .tools div { flex:1 1 320px }
+#archiveHelp { margin:3px 0 0; font-size:13px }
+#archiveStatus:not(:empty) { margin-top:8px; color:#15643e; overflow-wrap:anywhere }
+#archiveStatus.warn { color:#98360f }
 .tools { justify-content:space-between; flex-wrap:wrap; margin:16px 0 }
 .pair { flex-wrap:wrap; gap:8px }
 button { color:#394559; background:white; border:1px solid #d7dce4; font:inherit; font-weight:550; padding:7px 14px; border-radius:8px; cursor:pointer }

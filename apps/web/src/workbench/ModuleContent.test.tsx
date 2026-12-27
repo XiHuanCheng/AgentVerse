@@ -3,7 +3,8 @@ import React, { act } from "react";
 import { ROUTE_MODELS } from "@datafoundry/contracts";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { requestAmazonListing } from "../features/marketing";
+import { requestAmazonListing } from "../features/marketing/amazonListingClient";
+import { loadDemo, storageKey } from "../features/marketing/service";
 import ModuleContent from "./ModuleContent";
 
 vi.mock("./previews/preview.module.css", () => ({ default: {} }));
@@ -12,10 +13,13 @@ vi.mock("../features/bizpilot/bizpilot.module.css", () => ({ default: {} }));
 
 vi.mock("../features/marketing/posters.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/marketing.module.css", () => ({ default: {} }));
-vi.mock("../features/marketing/selection.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/amazonSelection.module.css", () => ({ default: {} }));
+vi.mock("../features/marketing/amazonProgress.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/amazonListing.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/amazonListingClient", () => ({ requestAmazonListing: vi.fn() }));
+vi.mock("../features/marketing/amazonCollectionsClient", () => ({
+  saveCollection: vi.fn(async (items: unknown[]) => ({ saved: items.length, created: 1 })),
+}));
 vi.mock("../features/marketing/creativeChat.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/creators/creators.module.css", () => ({ default: {} }));
 vi.mock("../features/marketing/creators/details.module.css", () => ({ default: {} }));
@@ -199,9 +203,30 @@ it("runs the rug campaign from strategy through approval, listing and remediatio
   expect(host.textContent).not.toContain("Ruihe · Sample data");
 });
 
-async function acceptAmazonPick() {
+const listingMode = () => host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]');
+
+function reviewAmazonPick() {
+  expect(listingMode()).toBeNull();
+  click("采纳到上品策略");
+  expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("上品策略");
+  const review = host.querySelector<HTMLDialogElement>('dialog[open][aria-label="上品策略详情"]')!;
+  expect(review).not.toBeNull();
+  expect(listingMode()).toBeNull();
   expect(requestAmazonListing).not.toHaveBeenCalled();
-  click("采纳并制作");
+  return review;
+}
+
+function confirmAmazonStrategy() {
+  click("确认并制作");
+  expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("制作上架");
+  expect(host.textContent).toContain("制作 Amazon Listing");
+  expect(requestAmazonListing).not.toHaveBeenCalled();
+  return listingMode()!;
+}
+
+async function generateAmazonListing() {
+  expect(requestAmazonListing).not.toHaveBeenCalled();
+  click("生成 Listing");
   expect(host.querySelector('progress[aria-label="生成中"]')).not.toBeNull();
   await act(async () => {
     await new Promise<void>(resolve => queueMicrotask(resolve));
@@ -213,6 +238,11 @@ async function acceptAmazonPick() {
 it("offers three Listing tiers and two explicit standard providers in English without generating", () => {
   render("marketing", "en");
   click("AI product selection");
+  click("Skip");
+  expect(host.querySelector('select[aria-label="Listing mode"]')).toBeNull();
+  click("Review strategy");
+  expect(host.querySelector('select[aria-label="Listing mode"]')).toBeNull();
+  click("Confirm & create");
   const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing mode"]')!;
   expect(Array.from(mode.options, option => option.textContent)).toEqual(["Advanced · Doubao", "Standard", "Fast · DeepSeek"]);
   const provider = host.querySelector<HTMLSelectElement>('select[aria-label="Standard model"]')!;
@@ -220,9 +250,12 @@ it("offers three Listing tiers and two explicit standard providers in English wi
   expect(requestAmazonListing).not.toHaveBeenCalled();
 });
 
-it.each(["advanced", "standard-qwen"] as const)("only sends the explicitly selected %s route upon acceptance", async route => {
+it.each(["advanced", "standard-qwen"] as const)("only sends the explicitly selected %s route on generation", async route => {
   render("marketing");
   click("AI 选品");
+  click("跳过");
+  reviewAmazonPick();
+  confirmAmazonStrategy();
   const selector = route === "advanced" ? "Listing 生成模式" : "标准模型";
   const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${selector}"]`)!;
   act(() => { select.value = route; select.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -233,14 +266,78 @@ it.each(["advanced", "standard-qwen"] as const)("only sends the explicitly selec
     expect(select.selectedOptions[0].textContent).toContain("按量计费");
     expect(host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!.value).toBe("standard");
   }
-  const request = await acceptAmazonPick();
+  const request = await generateAmazonListing();
   expect(request.mode).toBe(route);
   expect(host.textContent).toContain(`${route === "advanced" ? "高级" : "标准"} · ${ROUTE_MODELS[route].modelName}`);
 });
 
-it("opens with actionable example results, discloses missing product claims and defaults to free GLM", async () => {
+it("opens listings directly, keeps a manual tier across groups and passes it to strategy review", () => {
+  render("marketing");
+  click("商品上架");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  expect(host.textContent).not.toContain("多平台选品");
+  expect(host.textContent).toContain("自家商品推荐");
+  const tier = () => host.querySelector<HTMLSelectElement>('select[aria-label="确认层级 RH-ENTRY-4575"]')!;
+  const first = tier();
+  expect([...first.options].map(option => option.value)).toEqual(["A", "B", "C"]);
+  expect(host.querySelectorAll('article select[aria-label^="确认层级 "]')).toHaveLength(7);
+  act(() => { first.value = "B"; first.dispatchEvent(new Event("change", { bubbles: true })); });
+  click("在售优化");
+  expect(host.querySelectorAll('article select[aria-label^="确认层级 "]')).toHaveLength(3);
+  click("潜力新品");
+  expect(tier().value).toBe("B");
+  const review = reviewAmazonPick();
+  expect(review.textContent).toContain("B · 测试");
+  expect(review.textContent).toContain("RH-ENTRY-4575");
+  confirmAmazonStrategy();
+});
+
+it("clears the tier filter when reclassifying a visible Amazon recommendation", () => {
+  render("marketing");
+  click("商品上架");
+  const tier = () => host.querySelector<HTMLSelectElement>('select[aria-label="确认层级 RH-ENTRY-4575"]')!;
+  const activeFilter = () => host.querySelector('[aria-label="按层级筛选"] [aria-pressed="true"]')?.textContent;
+  const original = tier().value;
+  click(tier().selectedOptions[0].textContent!);
+  expect(activeFilter()).toContain(original);
+  const selected = tier();
+  const next = original === "A" ? "B" : "A";
+  act(() => { selected.value = next; selected.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(activeFilter()).toBe("全部 7");
+  expect(host.querySelectorAll("article")).toHaveLength(7);
+  expect(tier().value).toBe(next);
+});
+
+it("returns to Amazon results immediately and reopens the same strategy without duplicating it", () => {
   render("marketing");
   click("AI 选品");
+  expect(host.querySelector('[role="progressbar"][aria-label="选品进度"]')).not.toBeNull();
+  click("跳过");
+  expect(host.textContent).not.toContain("多平台选品");
+  const review = reviewAmazonPick();
+  const plans = () => loadDemo(storageKey("preview"), zh => zh).amazonPlans;
+  const original = plans();
+  expect(original).toMatchObject([{ sku: "RH-ENTRY-4575", stage: "pending" }]);
+  act(() => review.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+  expect(host.textContent).toContain("本次选品1");
+  click("待审核");
+  expect(buttons("button").filter(b => b.textContent === "采纳并制作").length).toBeGreaterThan(1);
+  click("本次选品");
+  expect(buttons("button").filter(b => b.textContent === "确认并制作")).toHaveLength(1);
+  click("选品分层");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  expect(host.querySelector("article")?.textContent).toContain("RH-ENTRY-4575");
+  expect(host.querySelector("article")?.textContent).not.toContain("采纳到上品策略");
+  click("查看上品策略");
+  expect(host.querySelector('dialog[open][aria-label="上品策略详情"]')?.textContent).toContain("RH-ENTRY-4575");
+  expect(plans()).toEqual(original);
+  expect(requestAmazonListing).not.toHaveBeenCalled();
+});
+
+it("discloses missing claims and sends the reviewed selling point only on explicit generation with free GLM", async () => {
+  render("marketing");
+  click("AI 选品");
+  click("跳过");
   expect(host.textContent).toContain("模拟竞品");
   expect(host.textContent).toContain("导入采集文件");
   const first = host.querySelector("article")!;
@@ -249,14 +346,22 @@ it("opens with actionable example results, discloses missing product claims and 
   expect(first.textContent).toContain("2 款尺寸相近");
   expect(first.textContent).toContain("竞品标价中位数 $20.00");
   expect(first.textContent).toContain("RH-ENTRY-4575");
-  const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!;
+  const review = reviewAmazonPick();
+  expect(review.textContent).toContain("RH-ENTRY-4575");
+  const point = review.querySelector<HTMLTextAreaElement>("#amazon-point")!;
+  const edited = "椰棕纤维，适合玄关刮沙除尘";
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(point, edited);
+    point.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const mode = confirmAmazonStrategy();
   expect(mode.value).toBe("standard");
   expect(mode.selectedOptions[0].textContent).toBe("标准");
   const provider = host.querySelector<HTMLSelectElement>('select[aria-label="标准模型"]')!;
   expect(provider.selectedOptions[0].textContent).toBe("智谱 GLM-4.7-Flash · 免费");
-  const request = await acceptAmazonPick();
-  expect(request).toMatchObject({ mode: "standard", product: { sku: "RH-ENTRY-4575", spec: "45 × 75 cm" } });
-  expect(host.textContent).toContain("标准 · glm-4.7-flash");
+  const request = await generateAmazonListing();
+  expect(request).toMatchObject({ mode: "standard", product: { sku: "RH-ENTRY-4575", spec: "45 × 75 cm", sellingPoint: edited } });
+  expect(host.textContent).toContain("标准 · " + ROUTE_MODELS.standard.modelName);
   const title = host.querySelector<HTMLTextAreaElement>('textarea[lang="en"]')!;
   expect(title.value).toContain("45 × 75 cm");
   expect(title.value).not.toMatch(/thin|low profile/i);
@@ -270,30 +375,33 @@ it("previews a same-window batch, saves only on confirmation and keeps the chose
     url: "https://www.amazon.com/dp/B000000011", capturedAt: "2026-04-21T03:04:05Z",
     price: 120, bullets: ["Non-slip backing"], positive: ["Collects dirt"], negative: [],
   }] };
-  const receive = (origin: string) => act(() => {
+  const receive = (origin: string) => act(async () => {
     window.dispatchEvent(new MessageEvent("message", { source: window, origin,
       data: { type: "datafoundry:amazon-selection", payload } }));
   });
-  receive("https://unrelated.example");
+  await receive("https://unrelated.example");
   expect(host.textContent).not.toContain("B000000011");
-  receive(location.origin);
+  await receive(location.origin);
   expect(host.textContent).toContain("采集预览");
   expect(host.textContent).toContain("B000000011");
   click("取消");
   expect(host.textContent).not.toContain("B000000011");
-  receive(location.origin);
+  await receive(location.origin);
   // happy-dom flags even 3 and 15 as step mismatches for step="0.01".
   act(() => { host.querySelector('button[type="submit"]')!.closest("form")!
     .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  click("跳过");
   expect(host.textContent).toContain("资料不全");
   expect(host.textContent).toContain("弧线玄关地垫");
   expect(host.textContent).not.toContain("浴室吸水地垫");
   click("60 × 90 cm");
   expect(host.textContent).toContain("$23.75");
-  const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!;
+  const review = reviewAmazonPick();
+  expect(review.textContent).toContain("RH-ENTRY-6090");
+  const mode = confirmAmazonStrategy();
   act(() => { mode.value = "fast"; mode.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(mode.selectedOptions[0].textContent).toBe("快速 · DeepSeek");
-  const request = await acceptAmazonPick();
+  const request = await generateAmazonListing();
   expect(request).toMatchObject({
     mode: "fast", product: { sku: "RH-ENTRY-6090", spec: "60 × 90 cm" },
     market: [{ bullets: ["Non-slip backing"], positive: ["Collects dirt"], negative: [] }],
@@ -313,33 +421,35 @@ it("previews a same-window batch, saves only on confirmation and keeps the chose
   render("plane");
   render("marketing");
   click("商品上架");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  expect(host.textContent).toContain("插件导入");
+  expect(host.textContent).toContain("B000000011");
   click("制作上架");
   expect(host.textContent).toContain("60 × 90 cm");
   click("运营总览");
   click("AI 选品");
+  click("跳过");
   expect(host.textContent).toContain("插件导入");
   click("新建分析");
   click("返回上次分析");
   expect(host.textContent).toContain("弧线玄关地垫");
 });
 
-it("takes a manually tiered SKU through strategy, copy edits and persistent result feedback", () => {
+it("keeps a previously tiered SKU usable through strategy, copy edits and persistent result feedback", () => {
   vi.useFakeTimers();
+  const key = storageKey("preview");
+  const state = loadDemo(key, zh => zh);
+  state.picks = { "pick-rug-th": "B" };
+  localStorage.setItem(key, JSON.stringify(state));
   render("marketing");
-  click("AI 选品");
-  click("多平台选品");
-  expect(host.querySelectorAll("article")).toHaveLength(24);
-  const tier = host.querySelector<HTMLSelectElement>('select[aria-label="确认层级 RH-RUG-160230"]')!;
-  act(() => { tier.value = "B"; tier.dispatchEvent(new Event("change", { bubbles: true })); });
-  click("确认分层并生成策略");
+  click("商品上架");
+  click("上品策略");
   expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("上品策略");
   expect(host.textContent).toContain("B · 测试 · 160 × 230 cm");
   expect(host.textContent).toContain("ส่งฟรี");
-  expect(host.textContent).toContain("本次选品1");
-  expect(buttons("button").filter(b => b.textContent === "采纳并制作")).toHaveLength(1);
   click("待审核");
-  expect(buttons("button").filter(b => b.textContent === "采纳并制作").length).toBeGreaterThan(1);
-  click("本次选品");
+  input("search", "RH-RUG-160230");
+  expect(buttons("button").filter(b => b.textContent === "采纳并制作")).toHaveLength(1);
   click("详情");
   expect(host.querySelector("dialog[open]")?.textContent).toContain("小批量包邮测试");
   click("采纳并制作");

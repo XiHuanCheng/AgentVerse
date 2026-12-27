@@ -110,6 +110,7 @@ import {
 
 import { creatorAssist, marketingRoute } from "./modules/marketing/index.js";
 import { AmazonListingError, generateAmazonListing } from "./amazon-listing.js";
+import { amazonCollectionRoute } from "./modules/marketing/amazon-collection-route.js";
 import { AmazonModelError, createAmazonGenerator } from "./amazon-model.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
@@ -201,6 +202,9 @@ const routeConfigRequest = async (
   if (root === "marketing") {
     if (segments.length === 2 && segments[1] === "creator-assist") {
       return creatorAssist(request, readJsonBody, () => resolveDemoModel(context));
+    }
+    if (segments[1] === "amazon-collections") {
+      return amazonCollectionRoute(request, segments.slice(2), context);
     }
     if (segments.length === 2 && segments[1] === "amazon-listing") {
       if (request.method !== "POST") return methodNotAllowed();

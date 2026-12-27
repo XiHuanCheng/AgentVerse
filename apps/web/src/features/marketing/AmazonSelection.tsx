@@ -1,26 +1,48 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, ExternalLink, FileUp, PackageSearch, PlugZap, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, ExternalLink, FileUp, Library, PackageSearch, PlugZap, RefreshCw } from "lucide-react";
 import { createClientId } from "../../workbench/workspace-state";
-import { AmazonListingEditor } from "./AmazonListingEditor";
-import { amazonMoney } from "./amazonListing";
+import { AmazonSelectionProgress } from "./AmazonSelectionProgress";
+import { AmazonCollections, ArchiveNotice, receiveArchive, useAmazonArchive } from "./AmazonCollections";
+import { amazonMoney, listingSamples } from "./amazonListing";
+import { amazonCatalog } from "./amazonCatalog";
 import { analyzeAmazon, amazonPayPrice, amazonPriceSummary } from "./amazonMatch";
 import { exampleSamples, importLimit, parseAmazonImport } from "./amazonImport";
 import { hasForeignPrice, normalizeAmazonPrices } from "./amazonPricing";
-import type { AmazonBatch, AmazonListing, AmazonPick, AmazonSample, AmazonSite, AmazonSku, ListingMode } from "./amazonTypes";
+import type { AmazonBatch, AmazonPick, AmazonSample, AmazonSite, AmazonSku, AmazonView } from "./amazonTypes";
+import { tierLabel, type Tier } from "./selection";
 import type { Product, Strategy, Translate } from "./types";
 import css from "./amazonSelection.module.css";
 
 export interface AmazonSession {
   batch?: AmazonBatch;
+  view?: AmazonView;
+  remember?(view: AmazonView): void;
   save(batch?: AmazonBatch): void;
   confirm(strategy: Strategy): void;
 }
 
-type Preview = ReturnType<typeof parseAmazonImport> & { demo: boolean };
+type Preview = ReturnType<typeof parseAmazonImport> & { demo: boolean; fromLibrary?: boolean };
 type Group = AmazonPick["group"];
+const tiers: Tier[] = ["A", "B", "C"];
+
+function suggestedTier(pick: AmazonPick): Tier {
+  const styles = pick.families?.length ?? pick.asins.length;
+  if (styles < 2 || !pick.matches.length || pick.group === "backup") return "C";
+  if (pick.score >= 65 && pick.matches.length >= 2) return "A";
+  return pick.score >= 65 || (pick.score >= 60 && pick.matches.length >= 2) ? "B" : "C";
+}
+
+type Review = {
+  view: AmazonView;
+  remember(view: AmazonView): void;
+  propose(pick: AmazonPick, sku: AmazonSku, tier?: Tier): void;
+  strategies?: Strategy[];
+  open?(item: Strategy): void;
+};
 type Props = {
   t: Translate; products: Product[]; session: AmazonSession;
-  legacy(): void; back(): void;
+  resume?: boolean; strategies?: Strategy[]; open?(item: Strategy): void;
+  back(): void;
 };
 
 function Source({ sample, t }: { sample: AmazonSample; t: Translate }) {
@@ -75,7 +97,8 @@ function Evidence({ samples, t }: { samples: AmazonSample[]; t: Translate }) {
 function defaultProfit(site: AmazonSite) { return site === "US" ? "3" : "300"; }
 function places(site: AmazonSite) { return site === "US" ? "0.01" : "1"; }
 
-export function AmazonSelection({ t, products, session, legacy, back }: Props) {
+export function AmazonSelection({ t, products: baseProducts, session, back, resume, strategies, open }: Props) {
+  const products = useMemo(() => amazonCatalog(baseProducts, t), [baseProducts, t]);
   // An unsaved example lets a first-time visitor try a real decision. Only
   // explicitly confirmed batches ever replace the last analysis in storage.
   const rawBatch = useMemo<AmazonBatch>(() => session.batch ?? {
@@ -86,6 +109,10 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
     ...rawBatch, samples: normalizeAmazonPrices(rawBatch.samples, rawBatch.settings.usdJpy),
   }), [rawBatch]);
   const [starting, setStarting] = useState(false);
+  const [receiverId] = useState(() => createClientId("amazon"));
+  const [library, setLibrary] = useState(false);
+  const archive = useAmazonArchive();
+  const { save: saveCollection } = archive;
   const [preview, setPreview] = useState<Preview>();
   const [ignored, setIgnored] = useState<string[]>([]);
   const [site, setSite] = useState(batch.settings.site);
@@ -93,10 +120,12 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
   const [margin, setMargin] = useState(String(batch.settings.minMargin ?? ""));
   const [profit, setProfit] = useState(String(batch.settings.minProfit ?? ""));
   const [rate, setRate] = useState("");
-  const [mode, setMode] = useState<ListingMode>("standard");
+  const [scanning, setScanning] = useState(!resume);
+  const finishScan = useCallback(() => setScanning(false), []);
   const [error, setError] = useState("");
-  const [group, setGroup] = useState<Group>();
-  const [editing, setEditing] = useState<{ pick: AmazonPick; sku: AmazonSku }>();
+  const [localView, setLocalView] = useState<AmazonView>({});
+  const view = session.view ?? localView;
+  const remember = session.remember ?? setLocalView;
   const input = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLElement>(null);
   const analysis = useMemo(() => analyzeAmazon(batch.samples, products, batch.settings, t), [batch, products, t]);
@@ -107,52 +136,57 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
     setSite(next);
     setIgnored([]);
   }
-  function load(data: unknown) {
-    const result = parseAmazonImport(data);
-    setPreview({ ...result, demo: false });
+  function showImport(result: ReturnType<typeof parseAmazonImport>, fromLibrary: boolean) {
+    finishScan();
+    setLibrary(false);
+    setPreview({ ...result, demo: false, fromLibrary });
     resetSite(result.samples[0].site);
     setError("");
+    if (!fromLibrary) void saveCollection(result.samples);
     return result.samples.length;
   }
   const invalid = t("无法导入，请使用插件导出的 JSON 文件（最多 100 款、2 MB）。", "Use a collector JSON file with up to 100 items and 2 MB.");
   async function read(file?: File) {
     if (!file) return;
     if (file.size > importLimit) return setError(invalid);
-    try { load(JSON.parse((await file.text()).replace(/^\uFEFF/, ""))); }
+    try { showImport(parseAmazonImport(JSON.parse((await file.text()).replace(/^\uFEFF/, ""))), false); }
     catch { setError(invalid); }
   }
   useEffect(() => {
-    if (editing) return;
     const receive = (event: MessageEvent) => {
-      if (event.source !== window || event.origin !== location.origin || event.data?.type !== "datafoundry:amazon-selection") return;
+      if (event.source !== window || event.origin !== location.origin) return;
+      if (event.data?.type === "datafoundry:amazon-archive") {
+        void receiveArchive(event.data, saveCollection);
+        return;
+      }
+      if (event.data?.type !== "datafoundry:amazon-selection") return;
       try {
         if (new Blob([JSON.stringify(event.data.payload)]).size > importLimit) throw new Error("LIMIT");
-        const count = load(event.data.payload);
+        const count = showImport(parseAmazonImport(event.data.payload), false);
         window.postMessage({ type: "DATAFOUNDRY_AMAZON_RECEIVED", count }, location.origin);
       } catch { setError(invalid); }
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [editing, invalid, site]);
+  }, [invalid, site, saveCollection, finishScan]);
   useEffect(() => {
     if (top.current) top.current.closest<HTMLElement>('[role="tabpanel"]')?.scrollTo?.(0, 0);
-  }, [editing, preview, batch, starting]);
+  }, [scanning, preview, batch, starting, library]);
 
-  function confirm(listing: AmazonListing) {
-    if (!editing) return;
-    const { pick, sku } = editing;
+  function propose(pick: AmazonPick, sku: AmazonSku, tier?: Tier) {
     const destination = batch.settings.site;
     const jp = destination === "JP";
     const salePrice = amazonMoney(destination, amazonPayPrice(sku.price, sku.discount, destination));
-    const product = products.find(p => p.id === pick.product.id);
-    if (!product || !sku.eligible || !pick.skus.some(row => row.sku === sku.sku)) return;
+    const { product } = pick;
+    if (!sku.eligible || !pick.skus.includes(sku)) return;
     session.confirm({
       id: createClientId("amazon-" + destination + "-" + sku.sku),
-      productId: product.id, spec: sku.spec, sku: sku.sku, stock: sku.stock,
+      productId: product.id, spec: sku.spec, sku: sku.sku, stock: sku.stock, tier,
       language: jp ? "ja" : "en", market: jp ? t("日本", "Japan") : t("美国", "US"), channel: "Amazon",
       price: amazonMoney(destination, sku.price),
       offer: sku.discount ? t("优惠 ", "Discount ") + sku.discount + "% · " + salePrice : t("原价", "Regular price"),
-      point: product.sellingPoint, reason: pick.reason, stage: "pending", assetIds: [], amazonListing: listing
+      point: product.sellingPoint, reason: pick.reason, stage: "pending", assetIds: [],
+      amazonBrief: { pick, sku, site: destination, samples: listingSamples(pick, batch.samples, destination) },
     });
   }
 
@@ -179,33 +213,36 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
     </option>)}
   </select></label>;
 
-  if (editing) return <section ref={top}>
-    <AmazonListingEditor {...editing} site={batch.settings.site} samples={batch.samples} mode={mode}
-      t={t} onBack={() => setEditing(undefined)} onConfirm={confirm}/>
-  </section>;
-
-  return <section ref={top} className={css.page} data-amazon-selection-receiver="v1">
+  return <section ref={top} className={css.page} data-amazon-selection-receiver="v1" data-amazon-archive-receiver={receiverId}>
     <header className={css.row}>
       <div className={css.inline}>
-        <button type="button" aria-label={t("返回运营总览", "Back to overview")} onClick={back}><ArrowLeft size={19}/></button>
-        <h2>{t("亚马逊 AI 选品", "Amazon product selection")}</h2>
+        <button type="button" aria-label={library ? t("返回选品", "Back to selection") : t("返回运营总览", "Back to overview")}
+          onClick={library ? () => setLibrary(false) : back}><ArrowLeft size={19}/></button>
+        <h2>{library ? t("亚马逊竞品库", "Amazon competitor library") : t("亚马逊 AI 选品", "Amazon product selection")}</h2>
       </div>
       <div className={css.inline}>
-        <button type="button" className={css.secondary} onClick={legacy}>{t("多平台选品", "Other platforms")}</button>
-        {!preview && <button type="button" className={css.secondary} onClick={() => { setStarting(!starting); setError(""); }}>
-          <RefreshCw size={15}/>{starting ? session.batch ? t("返回上次分析", "Last results") : t("返回示例推荐", "Example results") : t("新建分析", "New analysis")}</button>}
-        {!starting && !preview && chooseFile}
+        {library ? chooseFile : <>
+          {!preview && <button type="button" className={css.secondary} onClick={() => { finishScan(); setStarting(!starting); setError(""); }}>
+            <RefreshCw size={15}/>{starting ? session.batch ? t("返回上次分析", "Last results") : t("返回示例推荐", "Example results") : t("新建分析", "New analysis")}</button>}
+          <button type="button" className={css.secondary} onClick={() => { finishScan(); setLibrary(true); setError(""); archive.dismiss(); }}>
+            <Library size={16}/>{t("竞品库", "Competitor library")}</button>
+          {!starting && !preview && chooseFile}
+        </>}
       </div>
     </header>
     <input hidden ref={input} type="file" accept=".json,application/json" aria-label={t("采集 JSON", "Collector JSON")}
       onChange={e => { void read(e.target.files?.[0]); e.target.value = ""; }}/>
     {error && <p role="alert" className={css.warning}><CircleAlert size={16}/>{error}</p>}
+    <ArchiveNotice t={t} archive={archive}/>
+    {library ? <AmazonCollections t={t} archive={archive}
+      local={rawBatch.demo || rawBatch.fromLibrary ? undefined : rawBatch.samples}
+      reuse={result => showImport(result, true)}/> : <>
     {starting && !preview && <>
       <div className={css.intro}>
         <div className={css.intake}>
           <span className={css.tag}><PlugZap size={15}/> Chrome {t("采集助手", "collector")}</span>
           <h3>{t("从真实竞品中寻找选品机会", "Discover opportunities from Amazon")}</h3>
-          <p>{t("用插件在亚马逊搜索页、榜单或详情页勾选商品，点击发送到本页。也可导入插件导出的 JSON。", "Select Amazon products in the extension and send them here, or import an exported JSON file.")}</p>
+          <p>{t("用插件将商品发送到本页，或导入采集文件。有效竞品会自动保存到竞品库，下次可直接选用。", "Send items from the extension or import an exported file. Valid items are saved to your competitor library for reuse.")}</p>
           <div className={css.inline}>{chooseFile}
             <details className={css.help}><summary>{t("如何安装插件", "Install extension")}</summary>
               <p>{t("打开 chrome://extensions 开启开发者模式，选择「加载已解压的扩展程序」，加载项目中的 extensions/amazon-selection。直传仅支持本机网页，请只打开一个选品页。", "In chrome://extensions enable developer mode and load extensions/amazon-selection as an unpacked extension. Direct transfer requires a single local selection page.")}</p>
@@ -220,20 +257,22 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
             {t("预览示例", "Preview examples")}<ArrowRight size={15}/></button></div>
         </aside>
       </div>
-      <p className={css.muted}>{t("本品售价、成本和库存使用本机测试数据。选品在浏览器内完成，采纳后由所选模型生成 Listing。", "Your prices, costs and stock use local test data. Matching runs in this browser. Your chosen model writes the listing when you accept a pick.")}</p>
+      <p className={css.muted}>{t("本品售价、成本和库存使用本机测试数据。选品在浏览器内完成，确认上品策略后再进入制作。", "Prices, costs and stock use local test data. Matching runs in your browser. Confirm a strategy before production.")}</p>
     </>}
     {preview && <form className={css.panel} onSubmit={e => {
       e.preventDefault();
       if (!selected.length) return;
-      session.save({ samples: selected, demo: preview.demo, limit, settings: { site, usdJpy,
+      session.save({ samples: selected, demo: preview.demo, fromLibrary: preview.fromLibrary, limit, settings: { site, usdJpy,
         minProfit: profit ? Number(profit) : undefined, minMargin: margin ? Number(margin) : undefined } });
       setStarting(false);
+      setScanning(true);
       setPreview(undefined);
-      setGroup(undefined);
+      setLocalView({});
       setError("");
     }}>
       <div className={css.row}>
-        <h3>{preview.demo ? t("模拟竞品预览", "Sample preview") : t("采集预览", "Import preview")} · {selected.length}/{available.length}</h3>
+        <h3>{preview.demo ? t("模拟竞品预览", "Sample preview") : preview.fromLibrary
+          ? t("竞品库预览", "Library preview") : t("采集预览", "Import preview")} · {selected.length}/{available.length}</h3>
         <div className={css.inline}>{siteSelect}{chooseFile}</div>
       </div>
       <p className={css.muted}>{t("仅分析当前站点勾选项。利润门槛为本机试算，留空可关闭。", "Only selected items in this market are analyzed. Leave a local profit floor blank to disable it.")}</p>
@@ -263,8 +302,9 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
         <button type="submit" disabled={!selected.length} className={css.primary}><PackageSearch size={17}/>{t("确认并分析", "Analyze selection")}</button>
       </div>
     </form>}
-    {!starting && !preview && <Results t={t} batch={batch} {...analysis} group={group} setGroup={setGroup}
-      mode={mode} setMode={setMode} edit={(pick, sku) => setEditing({ pick, sku })}
+    {!starting && !preview && (scanning
+      ? <AmazonSelectionProgress t={t} batch={batch} picks={analysis.picks} finish={finishScan}/>
+      : <Results t={t} batch={batch} {...analysis} review={{ view, remember, propose, strategies, open }}
       revise={() => {
         setSite(batch.settings.site);
         setProfit(String(batch.settings.minProfit ?? ""));
@@ -272,25 +312,32 @@ export function AmazonSelection({ t, products, session, legacy, back }: Props) {
         setLimit(batch.limit);
         setIgnored([]);
         setRate(String(rawBatch.settings.usdJpy ?? ""));
-        setPreview({ samples: rawBatch.samples, demo: rawBatch.demo, merged: 0, rejected: 0 });
-      }}/>}
+        setPreview({ samples: rawBatch.samples, demo: rawBatch.demo, fromLibrary: rawBatch.fromLibrary, merged: 0, rejected: 0 });
+      }}/>)}
+    </>}
   </section>;
 }
 
-function Results({ t, batch, themes, picks, families, group, setGroup, mode, setMode, edit, revise }: {
-  t: Translate; batch: AmazonBatch; group?: Group; setGroup(value: Group): void;
-  mode: ListingMode; setMode(value: ListingMode): void;
-  edit(pick: AmazonPick, sku: AmazonSku): void; revise(): void;
+function Results({ t, batch, themes, picks, families, review, revise }: {
+  t: Translate; batch: AmazonBatch; review: Review; revise(): void;
 } & ReturnType<typeof analyzeAmazon>) {
+  const { view, remember } = review;
+  const [filter, setFilter] = useState<Tier>();
   const { samples, settings, demo, limit } = batch;
-  const tier = mode === "standard-qwen" ? "standard" : mode;
   const tabs: [Group, string][] = [
     ["new", t("潜力新品", "New products")], ["live", t("在售优化", "Live listings")],
     ["backup", t("潜力备选", "Alternatives")], ["cost", t("待补成本", "Cost needed")],
     ["excluded", t("暂不推荐", "On hold")]
   ];
   const groups = tabs.map(([id, label]) => ({ id, label, items: picks.filter(p => p.group === id) }));
-  const active = groups.find(g => g.id === group) ?? groups.find(g => g.items.length) ?? groups[0];
+  const active = groups.find(g => g.id === view.group) ?? groups.find(g => g.items.length) ?? groups[0];
+  const tiered = active.id === "new" || active.id === "live";
+  const ranked = active.items.slice(0, limit).map((pick, index) => {
+    const sku = pick.skus.find(s => s.sku === view.variants?.[pick.product.id]) ?? pick.skus[0];
+    const adopted = review.strategies?.find(item => item.id === view.adopted?.[sku.sku] && item.stage !== "rejected");
+    const tier = tiered ? adopted?.tier ?? view.tiers?.[pick.product.id] ?? suggestedTier(pick) : undefined;
+    return { pick, index, sku, tier, adopted };
+  });
   const styles = families?.length ?? samples.length;
   const count = (key: "positive" | "negative" | "bullets") => countStyles(samples, families, row => row[key].length > 0);
   const incomplete = count("bullets") < styles || count("positive") < styles || count("negative") < styles;
@@ -299,7 +346,8 @@ function Results({ t, batch, themes, picks, families, group, setGroup, mode, set
     <div className={css.market}>
       <div className={css.row}>
         <div className={css.inline}>
-          <span className={css.tag}>{demo ? t("模拟竞品", "Example data") : t("插件导入", "Imported")} · {settings.site === "US" ? t("美国站", "US") : t("日本站", "Japan")} · {styleCount(samples.length, styles, t)}</span>
+          <span className={css.tag}>{demo ? t("模拟竞品", "Example data") : batch.fromLibrary
+            ? t("竞品库", "Competitor library") : t("插件导入", "Imported")} · {settings.site === "US" ? t("美国站", "US") : t("日本站", "Japan")} · {styleCount(samples.length, styles, t)}</span>
           <span className={css.muted}>{t("本机测试商品 · 利润为模拟试算", "Local test catalog · Simulated profit")}</span>
         </div>
         <button type="button" className={css.link} onClick={revise}>{t("调整样本与门槛", "Edit samples & thresholds")}</button>
@@ -328,38 +376,29 @@ function Results({ t, batch, themes, picks, families, group, setGroup, mode, set
         <details className={css.themeLine}><summary>{t("全部竞品原文", "All source text")}</summary><Evidence samples={samples} t={t}/></details>
       </details>
     </div>
-    <div className={css.row}>
+    <div className={css.ranking}>
       <h3>{t("自家商品推荐", "Catalog matches")} · Top {limit}</h3>
       <div className={css.tabs} role="group" aria-label={t("推荐分组", "Recommendation groups")}>
       {groups.filter(g => g.id === "new" || g.id === "live" || g.items.length).map(g =>
-        <button type="button" key={g.id} aria-pressed={active.id === g.id} onClick={() => setGroup(g.id)}>
+        <button type="button" key={g.id} aria-pressed={active.id === g.id} onClick={() => {
+          setFilter(undefined);
+          remember({ ...view, group: g.id });
+        }}>
           {g.label} <span>{Math.min(limit, g.items.length)}</span>
         </button>)}
       </div>
-      <div className={css.inline}>
-        <label className={css.mode}>{t("Listing 生成模式", "Listing mode")}
-          <select aria-label={t("Listing 生成模式", "Listing mode")} value={tier} onChange={e => setMode(e.target.value as ListingMode)}>
-            <option value="advanced">{t("高级 · 豆包", "Advanced · Doubao")}</option>
-            <option value="standard">{t("标准", "Standard")}</option>
-            <option value="fast">{t("快速 · DeepSeek", "Fast · DeepSeek")}</option>
-          </select>
-        </label>
-        {tier === "standard" && <label className={css.mode}>{t("标准模型", "Standard model")}
-          <select aria-label={t("标准模型", "Standard model")} value={mode} onChange={e => setMode(e.target.value as ListingMode)}>
-            <option value="standard">{t("智谱 GLM-4.7-Flash · 免费", "GLM-4.7-Flash · Free")}</option>
-            <option value="standard-qwen">{t("千问 Qwen3.7-Plus · 按量计费", "Qwen3.7-Plus · Metered")}</option>
-          </select>
-        </label>}
-      </div>
-      <small className={css.notice}>
-        {mode === "advanced" && t("豆包 Seed 2.1 Lite 按量计费，试用额度以火山方舟账户为准。", "Doubao Seed 2.1 Lite is metered. Trial credits depend on your Volcengine Ark account. ")}
-        {mode === "fast" && t("DeepSeek 按 API 规则计费。", "DeepSeek API pricing applies. ")}
-        {t("采纳时将本品资料、相关竞品卖点与评价摘录发给所选模型，不发送成本或库存。", "Accepting a pick sends product details, relevant competitor features and review excerpts to the selected model. Cost and stock stay private.")}
-      </small>
     </div>
     <div className={css.list}>
-      {active.items.slice(0, limit).map((pick, index) =>
-        <Recommendation key={pick.product.id} t={t} pick={pick} index={index} batch={batch} edit={edit}/>)}
+      {tiered && ranked.length > 0 && <div className={css.tiers} role="group" aria-label={t("按层级筛选", "Filter by tier")}>
+        <button type="button" aria-pressed={!filter} onClick={() => setFilter(undefined)}>{t("全部", "All")} {ranked.length}</button>
+        {tiers.map(value => {
+          const size = ranked.filter(item => item.tier === value).length;
+          return <button type="button" key={value} disabled={!size} aria-pressed={filter === value}
+            onClick={() => setFilter(value)}>{value} {tierLabel(value, t)} {size}</button>;
+        })}
+      </div>}
+      {ranked.filter(item => !filter || item.tier === filter).map(item =>
+        <Recommendation key={item.pick.product.id} t={t} {...item} batch={batch} review={review} clear={() => setFilter(undefined)}/>)}
       {!active.items.length && <p className={css.empty}>{picks.length
         ? t("本组暂无合适商品，可切换其他分组或调整筛选门槛。", "No matches in this group. Try another group or threshold.")
         : t("自家商品库没有对应款式。试试玄关地垫、浴室垫、边几等家居用品。", "No match in this catalog. Try doormats, bath mats or side tables.")}</p>}
@@ -367,15 +406,14 @@ function Results({ t, batch, themes, picks, families, group, setGroup, mode, set
   </>;
 }
 
-function Recommendation({ t, pick, index, batch, edit }: {
-  t: Translate; pick: AmazonPick; index: number; batch: AmazonBatch;
-  edit(pick: AmazonPick, sku: AmazonSku): void;
+function Recommendation({ t, pick, index, batch, review, sku, tier, adopted, clear }: {
+  t: Translate; pick: AmazonPick; index: number; batch: AmazonBatch; review: Review;
+  sku: AmazonSku; tier?: Tier; adopted?: Strategy; clear(): void;
 }) {
-  const [chosen, setChosen] = useState(pick.skus[0].sku);
+  const { view, remember, propose, open } = review;
   const [verified, setVerified] = useState(false);
   const { site } = batch.settings;
   const { product, skus, breakdown } = pick;
-  const sku = skus.find(s => s.sku === chosen) ?? skus[0];
   const cash = (n: number) => amazonMoney(site, n);
   const related = batch.samples.filter(s => pick.asins.includes(s.asin));
   const reviewed = countStyles(related, pick.families, row => row.positive.length + row.negative.length > 0);
@@ -390,13 +428,26 @@ function Recommendation({ t, pick, index, batch, edit }: {
     <div className={css.product}>
       <div className={css.image}><img src={product.imageUrl} alt={product.name}/><b>#{index + 1}</b></div>
       <div className={css.info}>
-        <div className={css.inline}><h3>{product.name}</h3><span className={css.tag}>
+        <div className={css.inline}><h3>{product.name}</h3>
+          {tier && <select className={css.tier} data-tier={tier} aria-label={t("确认层级 ", "Confirm tier ") + sku.sku}
+            value={tier} disabled={!!adopted || !sku.eligible} onChange={e => {
+              clear();
+              remember({ ...view, tiers: { ...view.tiers, [product.id]: e.target.value as Tier } });
+            }}>
+            {tiers.map(value => <option key={value} value={value}>{value} {tierLabel(value, t)}</option>)}
+          </select>}
+          <span className={css.tag}>
           {!sku.eligible ? t("待核对规格", "Check variant") : pick.group === "live" && !sku.listed
-            ? t("新增规格机会", "New variant") : pick.action}
+            ? t("新增规格机会", "New variant") : tier === "C" ? t("跟踪需求", "Monitor demand")
+            : pick.group === "new" && tier === "A" ? t("优先上架", "Prioritize launch")
+            : pick.group === "new" && tier === "B" ? t("小批试卖", "Small trial") : pick.action}
         </span></div>
         <p>{pick.reason}</p>
         <div className={css.inline}>{skus.map(s =>
-          <button type="button" key={s.sku} aria-pressed={sku.sku === s.sku} className={css.size} onClick={() => setChosen(s.sku)}>
+          <button type="button" key={s.sku} aria-pressed={sku.sku === s.sku} className={css.size} onClick={() => {
+            clear();
+            remember({ ...view, variants: { ...view.variants, [product.id]: s.sku } });
+          }}>
             {s.spec}{s.listed && t(" · 在售", " · Live")}{!s.eligible && (s.cost === undefined ? t(" · 待补成本", " · Need cost") : t(" · 未达标", " · Ineligible"))}
           </button>)}</div>
         <small>{sku.sku} · {t("库存 ", "Stock ")}{sku.stock} · {sku.reason}</small>
@@ -407,8 +458,11 @@ function Recommendation({ t, pick, index, batch, edit }: {
           : t("单件利润 ", "Unit profit ") + cash(sku.profit) + " · " + sku.margin?.toFixed(1) + "%"}</small>
         {pick.group === "backup" && <label className={css.check}>
           <input type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)}/>{t("我已核对用途", "Use verified")}</label>}
-        <button className={css.primary} type="button" disabled={!sku.eligible || (pick.group === "backup" && !verified)}
-          onClick={() => edit(pick, sku)}>{t("采纳并制作", "Prepare listing")}<ArrowRight size={16}/></button>
+        {adopted && open ? <button className={css.secondary} type="button" onClick={() => open(adopted)}>
+          {adopted.stage === "pending" ? t("查看上品策略", "Review strategy") : adopted.amazonBrief
+            ? t("继续制作", "Continue") : t("查看制作详情", "View production")}<ArrowRight size={16}/></button>
+          : <button className={css.primary} type="button" disabled={!sku.eligible || (pick.group === "backup" && !verified)}
+            onClick={() => propose(pick, sku, tier)}>{t("采纳到上品策略", "Review strategy")}<ArrowRight size={16}/></button>}
       </div>
     </div>
     <details className={css.detail}>
@@ -419,6 +473,9 @@ function Recommendation({ t, pick, index, batch, edit }: {
         </span>
       </summary>
       {breakdown && <p>{t("用途匹配", "Use")} {breakdown.use}/45 · {t("同类样本占比", "Share")} {breakdown.share}/15 · {t("需求匹配", "Demand fit")} {breakdown.demand}/30 · {t("差异化", "Differentiation")} {breakdown.advantage}/10</p>}
+      {tier && <p>{t("建议层级 ", "Suggested tier ")}{suggestedTier(pick)} · {t(
+        "至少两款同类样本。65 分起，命中两项需求可主推，命中一项可测试。60–64 分且命中两项也可测试。其余先观察。",
+        "With two comparable styles, 65+ points and two matching needs qualify for promotion. Test with 65+ and one match or 60+ and two matches. Otherwise watch.")}</p>}
       {total === 1 && <p>{t("只有一款同类样本，需求匹配分减半。", "Only one matching item, demand points halved.")}</p>}
       <p>{t("自家依据", "Catalog evidence")} · {product.sellingPoint}</p>
       {median != null && <div className={css.comparison}>

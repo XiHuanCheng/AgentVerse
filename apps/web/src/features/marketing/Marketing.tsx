@@ -18,7 +18,7 @@ import css from "./marketing.module.css";
 
 export type Route =
   | { tab: "tasks"; id?: string; filter?: Status | "active" }
-  | { tab: "listings"; id?: string; filter?: Stage; step?: ListingStep; batch?: string[]; amazon?: boolean }
+  | { tab: "listings"; id?: string; filter?: Stage; step?: ListingStep; batch?: string[]; analyze?: boolean; productionId?: string }
   | { tab: "alerts"; id?: string; filter?: "active" }
   | { tab: "overview" | "studio" | "assets"; id?: string };
 
@@ -68,7 +68,8 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
     const timer = window.setTimeout(() => notify(""), 3200);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [route.tab, step, posters, route.tab === "listings" && route.amazon]);
+  useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [route.tab, step, posters,
+    route.tab === "listings" && route.productionId]);
   useEffect(() => { submitting.current = false; }, [route]);
 
   function create(input: Partial<Draft>) {
@@ -144,7 +145,17 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
     },
     retry: taskId => run(tasks.find(job => job.id === taskId)!.draft, taskId),
     accept(strategy) {
-      update(s => demo.accept(s, strategy));
+      if (strategy.amazonBrief && !strategy.amazonListing) {
+        if (strategy.stage === "pending") update(s => demo.accept(s, strategy));
+        go({ tab: "listings", step: "production", productionId: strategy.id });
+        return;
+      }
+      update(s => {
+        const next = demo.accept(s, strategy);
+        if (!strategy.amazonBrief || !strategy.amazonListing) return next;
+        return { ...next, amazonPlans: next.amazonPlans?.map(item => item.id !== strategy.id ? item
+          : { ...item, amazonListing: strategy.amazonListing, amazonBrief: undefined }) };
+      });
       const { productId, language, channel, point, offer, market } = strategy;
       const name = products.find(p => p.id === productId)!.name;
       const copy = strategy.assetIds.map(id => data.assets.find(asset => asset.id === id && asset.kind === "copy")).find(Boolean);
@@ -243,18 +254,14 @@ export function Marketing({ scopeKey, locale }: { scopeKey: string; locale: "zh-
         {route.tab === "studio" && <Studio w={w} onPoster={draft => switchMode(true, draft)}/>}
         {route.tab === "tasks" && <Tasks w={w} taskId={route.id} filter={route.filter} close={close} />}
         {route.tab === "listings" && <ListingFlow w={w} route={route} go={go} close={close}
-          amazon={{ batch: state.amazonBatch,
-            save: amazonBatch => update(s => ({ ...s, amazonBatch })),
+          amazon={{ batch: state.amazonBatch, view: state.amazonView,
+            remember: amazonView => update(s => ({ ...s, amazonView })),
+            save: amazonBatch => update(s => ({ ...s, amazonBatch, amazonView: undefined })),
             confirm: strategy => {
-              update(s => ({ ...s, amazonPlans: [strategy, ...(s.amazonPlans ?? [])] }));
-              w.accept(strategy);
-            } }}
-          add={picks => {
-            update(s => demo.addPicks(s, picks));
-            const n = Object.keys(picks).length;
-            notify(t("已生成 " + n + " 条上品策略，请审核", n + " strategies ready for review"));
-            go({ tab: "listings", step: "strategy", batch: Object.keys(picks) });
-          }} />}
+              update(s => ({ ...s, amazonPlans: [strategy, ...(s.amazonPlans ?? [])],
+                amazonView: { ...s.amazonView, adopted: { ...s.amazonView?.adopted, [strategy.sku!]: strategy.id } } }));
+              go({ tab: "listings", step: "strategy", id: strategy.id, batch: [strategy.id] });
+            } }} />}
         {route.tab === "alerts" && <Alerts w={w} alertId={route.id} filter={route.filter} close={close} />}
       </div>
     </div>

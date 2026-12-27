@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AmazonListingEditor } from "./AmazonListingEditor";
+import { AmazonListingEditor, AmazonListingProduction } from "./AmazonListingEditor";
 import { amazonMoney, listingInput, reviewSource } from "./amazonListing";
 import { requestAmazonListing } from "./amazonListingClient";
 import type { AmazonListing, AmazonPick, AmazonSite, AmazonSku } from "./amazonTypes";
@@ -94,6 +94,57 @@ it("sends only relevant, bounded evidence per style and local product facts", ()
   expect(JSON.stringify(input)).not.toMatch(/cost|stock|https|price|B123456789|waterproof|machine washable|example.com/);
 });
 
+async function prepare(sku = small) {
+  const sample = { site: "US" as const, title: "Door mat", asin: pick.asins[0], url: "", capturedAt: "",
+    bullets: ["Absorbent"], positive: ["Great fit", "Great fit"], negative: ["Slides", "Small"] };
+  await act(async () => root.render(<React.StrictMode>
+    <AmazonListingProduction pick={pick} sku={sku} site="US" t={zh} onBack={back} onConfirm={confirm}
+      samples={[sample, { ...sample, asin: "B123400000" }]} />
+  </React.StrictMode>));
+}
+
+it("previews the confirmed strategy and exact model inputs before requesting a listing", async () => {
+  await prepare(large);
+  expect(host.textContent).toContain(pick.product.sellingPoint);
+  expect(host.textContent).toContain("$23.75");
+  expect(host.textContent).toContain("本次参考 1 款竞品 · 卖点 1 · 好评 1 · 差评 2");
+  const mode = host.querySelector<HTMLSelectElement>('select[aria-label="Listing 生成模式"]')!;
+  expect(mode.value).toBe("standard");
+  act(() => {
+    mode.value = "fast";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(generate).not.toHaveBeenCalled();
+  await act(async () => button("生成 Listing").click());
+  expect(generate).toHaveBeenCalledOnce();
+  expect(generate.mock.calls[0][0]).toMatchObject({
+    mode: "fast", product: { sku: large.sku }, market: [{ positive: ["Great fit"], negative: ["Slides", "Small"] }],
+  });
+  act(() => button("返回制作设置").click());
+  expect(host.querySelector("select")?.value).toBe("fast");
+  expect(back).not.toHaveBeenCalled();
+  act(() => button("返回制作列表").click());
+  expect(back).toHaveBeenCalledOnce();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("aborts on return and never sends a new request merely because the SKU changed", async () => {
+  generate.mockImplementation(() => new Promise(() => {}));
+  await prepare();
+  await act(async () => button("生成 Listing").click());
+  act(() => button("返回制作设置").click());
+  expect(generate.mock.calls[0][1].aborted).toBe(true);
+  await act(async () => button("生成 Listing").click());
+  await prepare(large);
+  expect(generate.mock.calls[1][1].aborted).toBe(true);
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(button("生成 Listing").disabled).toBe(false);
+  expect(host.textContent).toContain(large.sku);
+  await prepare({ ...small, eligible: false });
+  expect(host.querySelector('[role="alert"]')).toBeTruthy();
+  expect(host.querySelector("select")).toBeNull();
+});
+
 it("exposes generation failures without substituting a template and retries only on request", async () => {
   generate.mockRejectedValueOnce(new Error("智谱未配置"));
   await render();
@@ -164,11 +215,11 @@ it("preserves manual edits across UI languages, but resets them on SKU or site c
 it("protects edited text on back, and refuses unavailable or unrelated variants", async () => {
   await render();
   edit(0, "Check the title");
-  act(() => button("返回选品").click());
+  act(() => button("返回制作设置").click());
   expect(back).not.toHaveBeenCalled();
   act(() => button("继续编辑").click());
   expect(host.querySelector("textarea")?.value).toBe("Check the title");
-  act(() => button("返回选品").click());
+  act(() => button("返回制作设置").click());
   act(() => button("放弃修改并返回").click());
   expect(back).toHaveBeenCalledOnce();
   for (const sku of [{ ...small, eligible: false }, { ...small, sku: "B123456789" }]) {

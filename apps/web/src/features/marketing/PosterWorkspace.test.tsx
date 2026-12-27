@@ -9,8 +9,8 @@ import { makeDraft } from "./draft";
 
 vi.mock("./posters.module.css", () => ({ default: {} }));
 vi.mock("./marketing.module.css", () => ({ default: {} }));
-vi.mock("./selection.module.css", () => ({ default: {} }));
 vi.mock("./amazonSelection.module.css", () => ({ default: {} }));
+vi.mock("./amazonProgress.module.css", () => ({ default: {} }));
 vi.mock("./amazonListing.module.css", () => ({ default: {} }));
 vi.mock("./creativeChat.module.css", () => ({ default: {} }));
 vi.mock("./videoReferences.module.css", () => ({ default: {} }));
